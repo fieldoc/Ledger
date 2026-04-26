@@ -114,8 +114,16 @@ class MainActivity : ComponentActivity() {
 
     private fun applyWindowMode(mode: AppMode?) {
         appliedMode = mode
-        if (mode == AppMode.WALL) {
+        // Keep the screen on whenever the device is acting as a fixture: WALL mode (kiosk) or
+        // pre-mode-selection (the user is staring at ModeSelectorScreen on a wall-mounted tablet
+        // and shouldn't need to keep waking it). Only PHONE mode follows the OS screen timeout.
+        if (mode != AppMode.PHONE) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
+        if (mode == AppMode.WALL) {
             WindowCompat.setDecorFitsSystemWindows(window, false)
             val controller = WindowInsetsControllerCompat(window, window.decorView)
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -130,7 +138,6 @@ class MainActivity : ComponentActivity() {
                     or View.SYSTEM_UI_FLAG_FULLSCREEN
                 )
         } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             WindowCompat.setDecorFitsSystemWindows(window, true)
             WindowInsetsControllerCompat(window, window.decorView)
                 .show(WindowInsetsCompat.Type.systemBars())

@@ -364,6 +364,9 @@ fun TaskWallScreen(
     var lastInteractionTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var lowLightStartTimeMs by remember { mutableStateOf<Long?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    val isAnyOverlayOpen = showSettings ||
+        voiceState !is VoiceInputState.Idle ||
+        dayOrganizerState !is DayOrganizerState.Idle
     var ambientPromptOffsetXDp by remember { mutableIntStateOf(0) }
     var ambientPromptOffsetYDp by remember { mutableIntStateOf(0) }
     val clickScope = rememberCoroutineScope()
@@ -616,8 +619,10 @@ fun TaskWallScreen(
         }
     }
 
-    // Ambient mode timeout
-    LaunchedEffect(lastInteractionTimeMs) {
+    // Ambient mode timeout — paused while an overlay (settings / voice / day organizer) is open,
+    // since the user is actively driving an overlay even if not interacting with the wall behind it.
+    LaunchedEffect(lastInteractionTimeMs, isAnyOverlayOpen) {
+        if (isAnyOverlayOpen) return@LaunchedEffect
         delay(AMBIENT_MODE_THRESHOLD_MS)
         val now = System.currentTimeMillis()
         if (now - lastInteractionTimeMs >= AMBIENT_MODE_THRESHOLD_MS) {
@@ -629,8 +634,9 @@ fun TaskWallScreen(
         }
     }
 
-    // Periodic sleep schedule check
-    LaunchedEffect(sleepStartHour, sleepEndHour) {
+    // Periodic sleep schedule check — skipped while an overlay is open.
+    LaunchedEffect(sleepStartHour, sleepEndHour, isAnyOverlayOpen) {
+        if (isAnyOverlayOpen) return@LaunchedEffect
         while (true) {
             delay(60_000)
             if (ambientTier == AmbientTier.QUIET && isInSleepSchedule(sleepStartHour, sleepEndHour)) {
@@ -680,7 +686,7 @@ fun TaskWallScreen(
                         }
                         val lowLightDurationMs = now - (lowLightStartTimeMs ?: now)
                         val inactivityDurationMs = now - lastInteractionTimeMs
-                        if (ambientTier == AmbientTier.ACTIVE && lowLightDurationMs >= 30_000L && inactivityDurationMs >= 30_000L) {
+                        if (ambientTier == AmbientTier.ACTIVE && !isAnyOverlayOpen && lowLightDurationMs >= 30_000L && inactivityDurationMs >= 30_000L) {
                             ambientTier = if (isInSleepSchedule(sleepStartHour, sleepEndHour)) AmbientTier.SLEEP else AmbientTier.QUIET
                         }
                     } else {
