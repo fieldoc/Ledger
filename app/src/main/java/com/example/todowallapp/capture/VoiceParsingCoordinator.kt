@@ -240,7 +240,9 @@ class VoiceParsingCoordinator(
     fun clearMetadata() {
         lastResponse = null
         rescheduleRetryContext = null
-        lastTranscript = null
+        // lastTranscript intentionally NOT cleared here — it has a different
+        // lifecycle (held across parse failures so retryLastParse can run).
+        // It's cleared on success, on empty-input guard, and on destroy.
     }
 
     /** Cancel in-flight work. Call from ViewModel.onCleared(). */
@@ -253,5 +255,6 @@ class VoiceParsingCoordinator(
     fun destroy() {
         cancelParse()
         clearMetadata()
+        lastTranscript = null
     }
 }
