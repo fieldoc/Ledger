@@ -3,10 +3,12 @@ package com.example.todowallapp.capture
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.GeminiCaptureRepository
+import com.example.todowallapp.capture.repository.GeminiError
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.security.GeminiKeyStore
 import com.example.todowallapp.voice.VoiceCaptureManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -154,6 +156,9 @@ class VoiceParsingCoordinator(
             val apiKey = geminiKeyStore.getApiKey()
             if (apiKey == null) {
                 clearMetadata()
+                // Preserve the invariant: lastTranscript is only set across a
+                // retryable parse failure. Adding a fallback Preview is not retryable.
+                lastTranscript = null
                 voiceCaptureManager.showPreviewFallback(
                     normalizedText,
                     clarification = "No Gemini API key \u2014 add one in Settings for smart parsing"
@@ -216,6 +221,7 @@ class VoiceParsingCoordinator(
                     voiceCaptureManager.showPreview(validatedResponse)
                 },
                 onFailure = { error ->
+                    if (error is CancellationException) throw error
                     clearMetadata()
                     voiceCaptureManager.setRetryableError(errorToMessage(error))
                 }
@@ -224,13 +230,13 @@ class VoiceParsingCoordinator(
     }
 
     private fun errorToMessage(error: Throwable): String = when (error) {
-        is com.example.todowallapp.capture.repository.GeminiError.Overloaded ->
+        is GeminiError.Overloaded ->
             "Gemini's busy — try again in a minute"
-        is com.example.todowallapp.capture.repository.GeminiError.BadApiKey ->
+        is GeminiError.BadApiKey ->
             "Gemini API key looks wrong — check Settings"
-        is com.example.todowallapp.capture.repository.GeminiError.NoNetwork ->
+        is GeminiError.NoNetwork ->
             "No connection — check the wall is online"
-        is com.example.todowallapp.capture.repository.GeminiError.BadResponse ->
+        is GeminiError.BadResponse ->
             "Gemini sent something unexpected — try again"
         else ->
             "Couldn't reach Gemini — try again"
