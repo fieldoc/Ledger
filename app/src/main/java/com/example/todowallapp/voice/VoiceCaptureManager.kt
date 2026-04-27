@@ -34,7 +34,7 @@ sealed class VoiceInputState {
         val targetListId: String? get() = response.tasks.firstOrNull()?.targetListId
         val clarification: String? get() = response.clarification
     }
-    data class Error(val message: String) : VoiceInputState()
+    data class Error(val message: String, val canRetry: Boolean = false) : VoiceInputState()
 }
 
 class VoiceCaptureManager(private val context: Context) {
@@ -420,6 +420,10 @@ class VoiceCaptureManager(private val context: Context) {
 
     fun setError(message: String) {
         _state.value = VoiceInputState.Error(message)
+    }
+
+    fun setRetryableError(message: String) {
+        _state.value = VoiceInputState.Error(message, canRetry = true)
     }
 
     fun destroy() {

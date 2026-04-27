@@ -41,8 +41,19 @@ class VoiceParsingCoordinator(
 
     private var parseJob: Job? = null
 
+    // Stashed transcript so retryLastParse() can re-run parsing on the same text.
+    // Set in handleRawTranscription, cleared on successful parse / clearMetadata.
+    private var lastTranscript: String? = null
+
     // Non-null when the user tapped Retry on a low-confidence RESCHEDULE preview
     private var rescheduleRetryContext: RescheduleRetryContext? = null
+
+    // Stashed configure() closures so retryLastParse can re-invoke handleRawTranscription
+    // without the caller needing to repass them.
+    private var captureScope: CoroutineScope? = null
+    private var captureListProvider: (() -> List<ExistingListRef>)? = null
+    private var captureTaskProvider: (() -> List<ExistingTaskRef>)? = null
+    private var captureListIdValidator: ((String?) -> String?)? = null
 
     // Day planning context providers (set by ViewModel)
     var calendarEventsProvider: (suspend () -> List<String>)? = null
@@ -82,6 +93,10 @@ class VoiceParsingCoordinator(
         taskProvider: () -> List<ExistingTaskRef> = { emptyList() },
         listIdValidator: (String?) -> String?
     ) {
+        captureScope = scope
+        captureListProvider = listProvider
+        captureTaskProvider = taskProvider
+        captureListIdValidator = listIdValidator
         voiceCaptureManager.rawResultCallback = { rawText ->
             handleRawTranscription(
                 rawText = rawText,
@@ -93,6 +108,26 @@ class VoiceParsingCoordinator(
         }
     }
 
+    /**
+     * Re-run parsing on the most recently stashed transcript. No-op if no transcript
+     * is stashed (i.e. there has been no retryable parse failure since the last
+     * successful parse or clearMetadata()).
+     */
+    fun retryLastParse() {
+        val scope = captureScope ?: return
+        val listProvider = captureListProvider ?: return
+        val taskProvider = captureTaskProvider ?: { emptyList() }
+        val listIdValidator = captureListIdValidator ?: return
+        val text = lastTranscript ?: return
+        handleRawTranscription(
+            rawText = text,
+            scope = scope,
+            listProvider = listProvider,
+            taskProvider = taskProvider,
+            listIdValidator = listIdValidator
+        )
+    }
+
     private fun handleRawTranscription(
         rawText: String,
         scope: CoroutineScope,
@@ -102,9 +137,14 @@ class VoiceParsingCoordinator(
     ) {
         val normalizedText = rawText.trim()
         if (normalizedText.isEmpty()) {
+            // Empty input is not retryable — there's no transcript to re-parse.
+            // Clear any previously-stashed transcript so the invariant
+            // "lastTranscript != null  <=>  a retryable parse failed" holds.
+            lastTranscript = null
             voiceCaptureManager.setError("Didn't catch that")
             return
         }
+        lastTranscript = normalizedText
 
         parseJob?.cancel()
         parseJob = scope.launch {
@@ -161,6 +201,9 @@ class VoiceParsingCoordinator(
 
             parseResult.fold(
                 onSuccess = { response ->
+                    // Successful parse \u2014 drop the stashed transcript so a later
+                    // retryLastParse() call is a no-op.
+                    lastTranscript = null
                     // Validate list IDs through the validator
                     val validatedResponse = response.copy(
                         tasks = response.tasks.map { task ->
@@ -172,21 +215,32 @@ class VoiceParsingCoordinator(
                     lastResponse = validatedResponse
                     voiceCaptureManager.showPreview(validatedResponse)
                 },
-                onFailure = { _ ->
+                onFailure = { error ->
                     clearMetadata()
-                    voiceCaptureManager.showPreviewFallback(
-                        normalizedText,
-                        clarification = "AI parsing failed \u2014 task will be added as-is"
-                    )
+                    voiceCaptureManager.setRetryableError(errorToMessage(error))
                 }
             )
         }
+    }
+
+    private fun errorToMessage(error: Throwable): String = when (error) {
+        is com.example.todowallapp.capture.repository.GeminiError.Overloaded ->
+            "Gemini's busy — try again in a minute"
+        is com.example.todowallapp.capture.repository.GeminiError.BadApiKey ->
+            "Gemini API key looks wrong — check Settings"
+        is com.example.todowallapp.capture.repository.GeminiError.NoNetwork ->
+            "No connection — check the wall is online"
+        is com.example.todowallapp.capture.repository.GeminiError.BadResponse ->
+            "Gemini sent something unexpected — try again"
+        else ->
+            "Couldn't reach Gemini — try again"
     }
 
     /** Cancel any in-flight parse and reset stored response. */
     fun clearMetadata() {
         lastResponse = null
         rescheduleRetryContext = null
+        lastTranscript = null
     }
 
     /** Cancel in-flight work. Call from ViewModel.onCleared(). */
