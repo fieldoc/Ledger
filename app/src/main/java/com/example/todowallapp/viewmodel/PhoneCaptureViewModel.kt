@@ -305,6 +305,10 @@ class PhoneCaptureViewModel(
         voiceCaptureManager.stopListening()
     }
 
+    fun retryVoiceParse() {
+        voiceParsingCoordinator.retryLastParse()
+    }
+
     fun cancelVoiceInput() {
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
