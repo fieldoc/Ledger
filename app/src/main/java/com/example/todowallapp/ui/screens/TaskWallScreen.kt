@@ -265,6 +265,7 @@ fun TaskWallScreen(
     voiceState: VoiceInputState = VoiceInputState.Idle,
     onStartUnifiedVoice: () -> Unit = {},
     onStopVoice: () -> Unit = {},
+    onRetryVoice: () -> Unit = {},
     onCancelVoice: () -> Unit = {},
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
@@ -370,6 +371,7 @@ fun TaskWallScreen(
     var contextMenuTask by remember { mutableStateOf<Task?>(null) }
     var contextMenuSelectedIndex by remember { mutableIntStateOf(0) }
     var voicePreviewFocus by remember { mutableIntStateOf(0) } // 0=Confirm, 1=Cancel
+    var voiceErrorFocus by remember { mutableIntStateOf(0) } // 0=Retry, 1=Dismiss
     var lastEncoderClickTimeMs by remember { mutableLongStateOf(0L) }
     var pendingClickJob by remember { mutableStateOf<Job?>(null) }
     // New overlay states
@@ -848,6 +850,9 @@ fun TaskWallScreen(
         if (voiceState is VoiceInputState.Preview) {
             voicePreviewFocus = 0
         }
+        if (voiceState is VoiceInputState.Error) {
+            voiceErrorFocus = 0
+        }
     }
 
     BackHandler(enabled = dayOrganizerState !is DayOrganizerState.Idle) { onCancelDayOrganizer() }
@@ -910,8 +915,24 @@ fun TaskWallScreen(
                     return@onKeyEvent true
                 }
                 if (voiceState is VoiceInputState.Error) {
-                    if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key in CONFIRM_KEYS) {
-                        onDismissVoiceError()
+                    if (keyEvent.type == KeyEventType.KeyDown) {
+                        val errorState = voiceState as VoiceInputState.Error
+                        when (keyEvent.key) {
+                            Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
+                                if (errorState.canRetry) {
+                                    voiceErrorFocus = if (voiceErrorFocus == 0) 1 else 0
+                                    performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                }
+                            }
+                            Key.Enter, Key.NumPadEnter -> {
+                                if (errorState.canRetry && voiceErrorFocus == 0) {
+                                    onRetryVoice()
+                                } else {
+                                    onDismissVoiceError()
+                                }
+                                performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+                            }
+                        }
                     }
                     return@onKeyEvent true
                 }
@@ -1654,16 +1675,12 @@ fun TaskWallScreen(
                     is VoiceInputState.Error -> {
                         Card(
                             modifier = Modifier
-                                .fillMaxWidth(0.6f)
-                                .padding(32.dp)
-                                .clickable { onDismissVoiceError() },
+                                .fillMaxWidth(0.7f)
+                                .padding(32.dp),
                             colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
                             shape = RoundedCornerShape(16.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
+                            Column(modifier = Modifier.padding(24.dp)) {
                                 Text(
                                     "Voice Error",
                                     style = MaterialTheme.typography.labelMedium,
@@ -1671,17 +1688,65 @@ fun TaskWallScreen(
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(
-                                    state.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.textSecondary,
-                                    textAlign = TextAlign.Center
+                                    text = state.message,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.textPrimary
                                 )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text(
-                                    "Click to dismiss",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary.copy(alpha = 0.5f)
-                                )
+                                if (state.canRetry) {
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                    // Retry row
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) { onRetryVoice() },
+                                        color = if (voiceErrorFocus == 0) colors.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Retry",
+                                            modifier = Modifier.padding(12.dp),
+                                            color = if (voiceErrorFocus == 0) colors.accentPrimary else colors.textPrimary,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    // Dismiss row
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) { onDismissVoiceError() },
+                                        color = if (voiceErrorFocus == 1) colors.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Dismiss",
+                                            modifier = Modifier.padding(12.dp),
+                                            color = if (voiceErrorFocus == 1) colors.accentPrimary else colors.textSecondary,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        "Click to dismiss",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) { onDismissVoiceError() }
+                                            .padding(vertical = 8.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary.copy(alpha = 0.5f),
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
                             }
                         }
                     }

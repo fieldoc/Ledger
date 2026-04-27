@@ -47,6 +47,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -185,6 +186,7 @@ fun CalendarScreen(
     voiceState: VoiceInputState = VoiceInputState.Idle,
     onStartUnifiedVoice: () -> Unit = {},
     onStopVoice: () -> Unit = {},
+    onRetryVoice: () -> Unit = {},
     onCancelVoice: () -> Unit = {},
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
@@ -278,6 +280,7 @@ fun CalendarScreen(
     var eventActionTarget by remember { mutableStateOf<CalendarEvent?>(null) }
     var eventActionFocus by remember { mutableIntStateOf(0) }
     var voicePreviewFocus by remember { mutableIntStateOf(0) }
+    var voiceErrorFocus by remember { mutableIntStateOf(0) } // 0=Retry, 1=Dismiss
 
     // 3-day view state — columns are [selectedDate, +1, +2]
     var threeDaySelectedColumn by remember(selectedDate) { mutableIntStateOf(0) } // 0=today, 1=+1, 2=+2
@@ -301,6 +304,13 @@ fun CalendarScreen(
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
+    }
+
+    // Reset voice error focus when entering Error state
+    LaunchedEffect(voiceState) {
+        if (voiceState is VoiceInputState.Error) {
+            voiceErrorFocus = 0
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -344,8 +354,21 @@ fun CalendarScreen(
                             }
                         }
                         is VoiceInputState.Error -> {
-                            if (keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar)) {
-                                onDismissVoiceError()
+                            val errorState = voiceState as VoiceInputState.Error
+                            when (keyEvent.key) {
+                                Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
+                                    if (errorState.canRetry) {
+                                        voiceErrorFocus = if (voiceErrorFocus == 0) 1 else 0
+                                    }
+                                }
+                                Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
+                                    if (errorState.canRetry && voiceErrorFocus == 0) {
+                                        onRetryVoice()
+                                    } else {
+                                        onDismissVoiceError()
+                                    }
+                                }
+                                else -> {}
                             }
                         }
                         else -> {}
@@ -1198,23 +1221,63 @@ fun CalendarScreen(
                     }
                     is VoiceInputState.Error -> {
                         Card(
-                            modifier = Modifier.fillMaxWidth(0.5f).padding(32.dp),
+                            modifier = Modifier
+                                .fillMaxWidth(0.7f)
+                                .padding(32.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = LocalWallColors.current.surfaceCard
                             ),
                             shape = RoundedCornerShape(16.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
+                            Column(modifier = Modifier.padding(24.dp)) {
                                 Text(
-                                    state.message,
-                                    color = LocalWallColors.current.urgencyOverdue,
-                                    style = MaterialTheme.typography.bodyMedium
+                                    text = state.message,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = LocalWallColors.current.textPrimary
                                 )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(onClick = onDismissVoiceError) { Text("Dismiss") }
+                                if (state.canRetry) {
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                    // Retry row
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) { onRetryVoice() },
+                                        color = if (voiceErrorFocus == 0) LocalWallColors.current.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Retry",
+                                            modifier = Modifier.padding(12.dp),
+                                            color = if (voiceErrorFocus == 0) LocalWallColors.current.accentPrimary else LocalWallColors.current.textPrimary,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    // Dismiss row
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) { onDismissVoiceError() },
+                                        color = if (voiceErrorFocus == 1) LocalWallColors.current.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Dismiss",
+                                            modifier = Modifier.padding(12.dp),
+                                            color = if (voiceErrorFocus == 1) LocalWallColors.current.accentPrimary else LocalWallColors.current.textSecondary,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                    }
+                                } else {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Button(onClick = onDismissVoiceError) { Text("Dismiss") }
+                                }
                             }
                         }
                     }
