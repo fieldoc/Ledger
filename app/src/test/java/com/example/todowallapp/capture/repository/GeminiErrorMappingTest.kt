@@ -53,4 +53,16 @@ class GeminiErrorMappingTest {
         assertTrue(result.exceptionOrNull() is GeminiError.BadApiKey)
         assertEquals("BadApiKey must NOT retry", 1, calls)
     }
+
+    @Test
+    fun `mapResponseCodeToError covers all branches`() {
+        assertTrue(mapResponseCodeToError(400, "x") is GeminiError.BadResponse)
+        assertTrue(mapResponseCodeToError(401, "x") is GeminiError.BadApiKey)
+        assertTrue(mapResponseCodeToError(403, "x") is GeminiError.BadApiKey)
+        assertTrue(mapResponseCodeToError(429, "x") is GeminiError.Overloaded)
+        assertTrue(mapResponseCodeToError(500, "x") is GeminiError.Overloaded)  // 500 is transient, retryable
+        assertTrue(mapResponseCodeToError(503, "x") is GeminiError.Overloaded)
+        assertTrue(mapResponseCodeToError(418, "x") is GeminiError.Unknown)
+        assertEquals(503, (mapResponseCodeToError(503, "x") as GeminiError.Overloaded).httpCode)
+    }
 }

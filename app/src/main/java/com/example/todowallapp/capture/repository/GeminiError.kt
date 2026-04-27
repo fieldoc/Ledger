@@ -6,13 +6,14 @@ package com.example.todowallapp.capture.repository
  * [GeminiCaptureRepository] callers.
  *
  * Categories:
- * - [Overloaded] (429/503): server is at capacity or per-minute rate limit hit.
- *   Retryable; also triggers the model fallback chain in voice paths.
+ * - [Overloaded] (429/500/503): server is at capacity, transient 5xx, or
+ *   per-minute rate limit hit. Retryable; also triggers the model fallback
+ *   chain in voice paths.
  * - [BadApiKey] (401/403): the supplied API key is missing/invalid/lacks scope.
  *   Not retryable; user must fix in Settings.
  * - [NoNetwork]: connection failed (DNS, TCP, connect/read timeout). Retryable.
- * - [BadResponse] (400/500/non-JSON body): Gemini returned something we couldn't
- *   parse or rejected our request. Retry is unlikely to help.
+ * - [BadResponse] (400/non-JSON body): Gemini rejected our request as malformed
+ *   or returned something we couldn't parse. Retry is unlikely to help.
  * - [Unknown]: any other failure. Retryable in case it's transient.
  */
 sealed class GeminiError(message: String) : Exception(message) {

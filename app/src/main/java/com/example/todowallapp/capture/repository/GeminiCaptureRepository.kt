@@ -1311,6 +1311,20 @@ USER'S CLARIFICATION:
 
 // ── Unified HTTP client ──────────────────────────────────────────────
 
+/**
+ * Maps an HTTP response code from the Gemini API to a typed [GeminiError].
+ * Lifted to file scope (and marked `internal`) so the response-code branches
+ * are testable without going through a real HTTP call. 429/500/503 all route
+ * to [GeminiError.Overloaded] because 5xx and rate-limit responses are
+ * usually transient and worth retrying.
+ */
+internal fun mapResponseCodeToError(responseCode: Int, sanitized: String): GeminiError = when (responseCode) {
+    400 -> GeminiError.BadResponse("Invalid request to Gemini API: $sanitized")
+    401, 403 -> GeminiError.BadApiKey("Gemini API key or permission error: $sanitized")
+    429, 503, 500 -> GeminiError.Overloaded(responseCode, "Gemini rate limit or unavailable ($responseCode): $sanitized")
+    else -> GeminiError.Unknown("Gemini request failed ($responseCode): $sanitized")
+}
+
 private class HttpGeminiApiClient(
     private val gson: Gson
 ) : GeminiApiClient {
@@ -1351,6 +1365,14 @@ private class HttpGeminiApiClient(
                 val elapsed = System.currentTimeMillis() - attemptStart
                 lastException = GeminiError.NoNetwork("Network failure: ${e.message}")
                 Log.w(TAG, "Gemini request attempt ${attempt + 1}/3 failed after ${elapsed}ms (network): ${e.message}")
+                if (attempt == 2) break
+            } catch (e: Exception) {
+                // Backstop: any other unexpected throwable (NPE, RuntimeException,
+                // JsonIOException, etc.) is wrapped as GeminiError.Unknown and
+                // treated as retryable so callers always see one consistent type.
+                val elapsed = System.currentTimeMillis() - attemptStart
+                lastException = GeminiError.Unknown("Unexpected error: ${e.message}")
+                Log.w(TAG, "Gemini request attempt ${attempt + 1}/3 failed after ${elapsed}ms (unexpected): ${e.message}")
                 if (attempt == 2) break
             }
         }
@@ -1394,14 +1416,7 @@ private class HttpGeminiApiClient(
                 }.getOrNull().orEmpty().ifBlank { "Unknown error" }
 
                 val sanitized = sanitizeErrorMessage(errorMessage, apiKey)
-
-                when (responseCode) {
-                    400 -> throw GeminiError.BadResponse("Invalid request to Gemini API: $sanitized")
-                    401, 403 -> throw GeminiError.BadApiKey("Gemini API key or permission error: $sanitized")
-                    429, 503 -> throw GeminiError.Overloaded(responseCode, "Gemini rate limit or unavailable ($responseCode): $sanitized")
-                    500 -> throw GeminiError.BadResponse("Gemini server error ($responseCode): $sanitized")
-                    else -> throw GeminiError.Unknown("Gemini request failed ($responseCode): $sanitized")
-                }
+                throw mapResponseCodeToError(responseCode, sanitized)
             }
 
             body
@@ -1412,8 +1427,6 @@ private class HttpGeminiApiClient(
         throw GeminiError.NoNetwork("Connection timed out: ${e.message}")
     } catch (e: java.io.IOException) {
         throw GeminiError.NoNetwork("Network error: ${e.message}")
-    } catch (e: GeminiError) {
-        throw e // re-throw typed errors from the response-code mapping
     }
 
     private fun sanitizeErrorMessage(message: String, apiKey: String): String {
