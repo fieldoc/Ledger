@@ -1321,7 +1321,7 @@ private class HttpGeminiApiClient(
         config: GeminiRequestConfig
     ): String {
         val retryDelays = listOf(0L, 2000L, 4000L)
-        var lastException: Exception? = null
+        var lastException: GeminiError? = null
         val callStart = System.currentTimeMillis()
 
         for (attempt in 0..2) {
@@ -1334,27 +1334,36 @@ private class HttpGeminiApiClient(
                 val elapsed = System.currentTimeMillis() - attemptStart
                 Log.d(TAG, "Gemini request succeeded on attempt ${attempt + 1}/3 in ${elapsed}ms")
                 return result
-            } catch (e: RetryableGeminiException) {
+            } catch (e: GeminiError.BadApiKey) {
+                Log.w(TAG, "Gemini request failed (BadApiKey, not retrying): ${e.message}")
+                throw e
+            } catch (e: GeminiError.BadResponse) {
+                Log.w(TAG, "Gemini request failed (BadResponse, not retrying): ${e.message}")
+                throw e
+            } catch (e: GeminiError) {
+                // Overloaded / NoNetwork / Unknown — retryable
                 val elapsed = System.currentTimeMillis() - attemptStart
                 lastException = e
                 Log.w(TAG, "Gemini request attempt ${attempt + 1}/3 failed after ${elapsed}ms (retryable): ${e.message}")
                 if (attempt == 2) break
-            } catch (e: Exception) {
+            } catch (e: java.io.IOException) {
+                // Network-layer failure that escaped doRequest's wrapping.
                 val elapsed = System.currentTimeMillis() - attemptStart
-                Log.w(TAG, "Gemini request failed after ${elapsed}ms (non-retryable): ${e.message}")
-                throw e
+                lastException = GeminiError.NoNetwork("Network failure: ${e.message}")
+                Log.w(TAG, "Gemini request attempt ${attempt + 1}/3 failed after ${elapsed}ms (network): ${e.message}")
+                if (attempt == 2) break
             }
         }
         val totalElapsed = System.currentTimeMillis() - callStart
         Log.e(TAG, "Gemini request failed after all retries (total ${totalElapsed}ms): ${lastException?.message}")
-        throw lastException ?: IllegalStateException("Gemini request failed after retries")
+        throw lastException ?: GeminiError.Unknown("Gemini request failed after retries")
     }
 
     private fun doRequest(
         apiKey: String,
         requestBody: JsonObject,
         config: GeminiRequestConfig
-    ): String {
+    ): String = try {
         val endpoint = "$GEMINI_API_BASE/${config.model}:generateContent?key=$apiKey"
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -1364,7 +1373,7 @@ private class HttpGeminiApiClient(
             setRequestProperty("Content-Type", "application/json")
         }
 
-        return connection.useAndDisconnect {
+        connection.useAndDisconnect {
             OutputStreamWriter(outputStream).use { writer ->
                 writer.write(gson.toJson(requestBody))
             }
@@ -1387,16 +1396,24 @@ private class HttpGeminiApiClient(
                 val sanitized = sanitizeErrorMessage(errorMessage, apiKey)
 
                 when (responseCode) {
-                    400 -> error("Invalid request to Gemini API: $sanitized")
-                    401, 403 -> error("Gemini API key or permission error: $sanitized")
-                    429, 503 -> throw RetryableGeminiException("Gemini rate limit or unavailable ($responseCode): $sanitized")
-                    500 -> throw RetryableGeminiException("Gemini server error ($responseCode): $sanitized")
-                    else -> error("Gemini request failed ($responseCode): $sanitized")
+                    400 -> throw GeminiError.BadResponse("Invalid request to Gemini API: $sanitized")
+                    401, 403 -> throw GeminiError.BadApiKey("Gemini API key or permission error: $sanitized")
+                    429, 503 -> throw GeminiError.Overloaded(responseCode, "Gemini rate limit or unavailable ($responseCode): $sanitized")
+                    500 -> throw GeminiError.BadResponse("Gemini server error ($responseCode): $sanitized")
+                    else -> throw GeminiError.Unknown("Gemini request failed ($responseCode): $sanitized")
                 }
             }
 
             body
         }
+    } catch (e: java.net.UnknownHostException) {
+        throw GeminiError.NoNetwork("No connection: ${e.message}")
+    } catch (e: java.net.SocketTimeoutException) {
+        throw GeminiError.NoNetwork("Connection timed out: ${e.message}")
+    } catch (e: java.io.IOException) {
+        throw GeminiError.NoNetwork("Network error: ${e.message}")
+    } catch (e: GeminiError) {
+        throw e // re-throw typed errors from the response-code mapping
     }
 
     private fun sanitizeErrorMessage(message: String, apiKey: String): String {
@@ -1411,8 +1428,6 @@ private class HttpGeminiApiClient(
             disconnect()
         }
     }
-
-    private class RetryableGeminiException(message: String) : Exception(message)
 
     companion object {
         private const val TAG = "GeminiApiClient"
