@@ -64,11 +64,16 @@ data class ExistingTaskRef(
     val recurrenceInfo: String? = null
 )
 
+/** Free-tier preview model with most generous limits (15 RPM / 500 RPD). */
+internal const val GEMINI_MODEL_PRIMARY = "gemini-3.1-flash-lite-preview"
+/** Stable free-tier fallback used when primary returns Overloaded. */
+internal const val GEMINI_MODEL_FALLBACK = "gemini-2.5-flash"
+
 /**
  * Configuration for a Gemini API request: model, timeouts, etc.
  */
 data class GeminiRequestConfig(
-    val model: String = "gemini-3.1-flash-lite-preview",
+    val model: String = GEMINI_MODEL_PRIMARY,
     val connectTimeoutMs: Int = 20_000,
     val readTimeoutMs: Int = 35_000
 )
@@ -398,24 +403,27 @@ class GeminiCaptureRepository(
         sleepHour: Int = 23
     ): Result<ParsedVoiceResponse> = withContext(Dispatchers.IO) {
         runCatching {
-            val prompt = buildVoiceGeminiPrompt(
-                rawText = rawText,
-                existingLists = existingLists,
-                existingTasks = existingTasks,
-                todayDate = todayDate,
-                currentTime = currentTime,
-                calendarEvents = calendarEvents,
-                weatherSummary = weatherSummary,
-                wakeHour = wakeHour,
-                sleepHour = sleepHour
-            )
-            val requestBody = buildRequestBody(prompt)
-            val response = apiClient.generateContent(
-                apiKey = apiKey,
-                requestBody = requestBody
-            )
-            val responseText = extractTextFromGeminiResponse(response)
-            parseVoiceResponseJson(responseText, rawText, existingLists, existingTasks)
+            withVoiceModelFallback { config ->
+                val prompt = buildVoiceGeminiPrompt(
+                    rawText = rawText,
+                    existingLists = existingLists,
+                    existingTasks = existingTasks,
+                    todayDate = todayDate,
+                    currentTime = currentTime,
+                    calendarEvents = calendarEvents,
+                    weatherSummary = weatherSummary,
+                    wakeHour = wakeHour,
+                    sleepHour = sleepHour
+                )
+                val requestBody = buildRequestBody(prompt)
+                val response = apiClient.generateContent(
+                    apiKey = apiKey,
+                    requestBody = requestBody,
+                    config = config
+                )
+                val responseText = extractTextFromGeminiResponse(response)
+                parseVoiceResponseJson(responseText, rawText, existingLists, existingTasks)
+            }
         }
     }
 
@@ -434,18 +442,46 @@ class GeminiCaptureRepository(
         todayDate: LocalDate = LocalDate.now()
     ): Result<ParsedVoiceResponse> = withContext(Dispatchers.IO) {
         runCatching {
-            val prompt = buildRescheduleRetryGeminiPrompt(
-                originalTranscript = originalTranscript,
-                targetTaskTitle = targetTaskTitle,
-                firstParsedDate = firstParsedDate,
-                clarificationTranscript = clarificationTranscript,
-                existingLists = existingLists,
-                todayDate = todayDate
-            )
-            val requestBody = buildRequestBody(prompt)
-            val response = apiClient.generateContent(apiKey = apiKey, requestBody = requestBody)
-            val responseText = extractTextFromGeminiResponse(response)
-            parseVoiceResponseJson(responseText, clarificationTranscript, existingLists, existingTasks)
+            withVoiceModelFallback { config ->
+                val prompt = buildRescheduleRetryGeminiPrompt(
+                    originalTranscript = originalTranscript,
+                    targetTaskTitle = targetTaskTitle,
+                    firstParsedDate = firstParsedDate,
+                    clarificationTranscript = clarificationTranscript,
+                    existingLists = existingLists,
+                    todayDate = todayDate
+                )
+                val requestBody = buildRequestBody(prompt)
+                val response = apiClient.generateContent(
+                    apiKey = apiKey,
+                    requestBody = requestBody,
+                    config = config
+                )
+                val responseText = extractTextFromGeminiResponse(response)
+                parseVoiceResponseJson(responseText, clarificationTranscript, existingLists, existingTasks)
+            }
+        }
+    }
+
+    /**
+     * Run [block] against the primary model. If the primary throws
+     * [GeminiError.Overloaded] (after its own retry loop), retry once
+     * against the fallback model. All other [GeminiError] subtypes propagate
+     * immediately — switching models won't fix bad keys or malformed responses.
+     *
+     * If the fallback also fails, the PRIMARY error is rethrown — its message
+     * mentions the user-visible model and is more recognizable in logs.
+     */
+    private suspend fun <T> withVoiceModelFallback(block: suspend (GeminiRequestConfig) -> T): T {
+        val primaryConfig = GeminiRequestConfig(model = GEMINI_MODEL_PRIMARY)
+        return try {
+            block(primaryConfig)
+        } catch (primary: GeminiError.Overloaded) {
+            try {
+                block(GeminiRequestConfig(model = GEMINI_MODEL_FALLBACK))
+            } catch (_: GeminiError) {
+                throw primary
+            }
         }
     }
 
