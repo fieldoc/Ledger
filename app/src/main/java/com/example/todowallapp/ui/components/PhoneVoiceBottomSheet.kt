@@ -44,6 +44,7 @@ fun PhoneVoiceBottomSheet(
     onCancelListening: () -> Unit,
     onConfirm: (String?) -> Unit,
     onDismissError: () -> Unit,
+    onRetryParse: () -> Unit = {},
     amplitudeLevel: Float = 0f,
     modifier: Modifier = Modifier
 ) {
@@ -252,7 +253,7 @@ fun PhoneVoiceBottomSheet(
                     is VoiceInputState.Error -> {
                         ActionPill(
                             label = "Retry",
-                            onClick = onStartListening,
+                            onClick = if (voiceState.canRetry) onRetryParse else onStartListening,
                             primary = true,
                             modifier = Modifier.weight(1f)
                         )
