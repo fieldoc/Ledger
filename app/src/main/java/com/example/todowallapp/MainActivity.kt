@@ -492,6 +492,7 @@ private fun WallModeContent(
                         voiceState = voiceState,
                         onStartUnifiedVoice = viewModel::startUnifiedVoiceCapture,
                         onStopVoice = viewModel::stopVoiceInput,
+                        onRetryVoice = viewModel::retryVoiceParse,
                         onCancelVoice = viewModel::cancelVoiceInput,
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
@@ -687,6 +688,7 @@ private fun WallModeContent(
                         voiceState = voiceState,
                         onStartUnifiedVoice = viewModel::startUnifiedVoiceCapture,
                         onStopVoice = viewModel::stopVoiceInput,
+                        onRetryVoice = viewModel::retryVoiceParse,
                         onCancelVoice = viewModel::cancelVoiceInput,
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
@@ -876,6 +878,7 @@ private fun PhoneModeContent(
         onStopListening = phoneViewModel::stopVoiceInput,
         onCancelListening = phoneViewModel::cancelVoiceInput,
         onConfirm = { listId -> phoneViewModel.confirmVoiceTasks(listId) },
+        onRetryParse = phoneViewModel::retryVoiceParse,
         onDismissError = phoneViewModel::dismissVoiceError,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
     )
