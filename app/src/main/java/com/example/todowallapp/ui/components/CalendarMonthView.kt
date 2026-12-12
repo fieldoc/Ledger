@@ -46,9 +46,9 @@ fun CalendarMonthView(
     displayMonth: LocalDate,
     selectedDate: LocalDate,
     eventsForRange: Map<LocalDate, List<CalendarEvent>>,
-    weatherForecast: Map<LocalDate, WeatherCondition> = emptyMap(),
     onDaySelected: (LocalDate) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    weatherForecast: Map<LocalDate, WeatherCondition> = emptyMap()
 ) {
     val colors = LocalWallColors.current
     val today = LocalDate.now()
@@ -135,9 +135,9 @@ private fun CalendarDayCell(
     isSelected: Boolean,
     isToday: Boolean,
     events: List<CalendarEvent>,
-    weatherTint: Color = Color.Transparent,
     onDaySelected: (LocalDate) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    weatherTint: Color = Color.Transparent
 ) {
     val colors = LocalWallColors.current
     val shape = RoundedCornerShape(8.dp)

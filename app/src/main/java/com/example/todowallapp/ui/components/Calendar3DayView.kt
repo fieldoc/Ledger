@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.todowallapp.data.model.CalendarEvent
@@ -80,6 +81,8 @@ private const val START_HOUR = 7
  * Renders [startDate, startDate+1, startDate+2] — typically today + next two days.
  * Shared time column on the left with 3 side-by-side day columns.
  * Each day column shows half-hour slots with events.
+ *
+ * [taskListTitleByTaskId] is accepted for the existing CalendarScreen call but not used here.
  */
 @Composable
 fun Calendar3DayView(
@@ -88,15 +91,15 @@ fun Calendar3DayView(
     selectedDayOffset: Int,
     selectedSlotIndex: Int,
     selectedEventId: String?,
-    taskListTitleByTaskId: Map<String, String> = emptyMap(),
-    taskUrgencyByTaskId: Map<String, TaskUrgency> = emptyMap(),
     onSlotActivated: (LocalDate, LocalDateTime) -> Unit,
     onEventActivated: (CalendarEvent) -> Unit,
+    modifier: Modifier = Modifier,
+    taskListTitleByTaskId: Map<String, String> = emptyMap(),
+    taskUrgencyByTaskId: Map<String, TaskUrgency> = emptyMap(),
     onSlotRangeSelected: (SlotDragRange) -> Unit = {},
     weatherForecast: Map<LocalDate, WeatherCondition> = emptyMap(),
     planBlocks: List<PlanBlock> = emptyList(),
-    recentlyCreatedEventIds: Set<String> = emptySet(),
-    modifier: Modifier = Modifier
+    recentlyCreatedEventIds: Set<String> = emptySet()
 ) {
     val colors = LocalWallColors.current
     val dims = rememberLayoutDimensions()
@@ -287,7 +290,7 @@ fun Calendar3DayView(
             if (columnWidthDp > 0.dp) {
                 Box(
                     modifier = Modifier
-                        .offset(x = focusedLeft)
+                        .offset { IntOffset(focusedLeft.roundToPx(), 0) }
                         .width(columnWidthDp)
                         .fillMaxHeight()
                         .background(
@@ -560,7 +563,6 @@ private fun ThreeDaySlotCell(
     renderedEvent: CalendarEvent?,
     isOnTheHour: Boolean,
     isSelected: Boolean,
-    isInDragRange: Boolean = false,
     hasNow: Boolean,
     rowHeight: Dp,
     spanSlots: Int,
@@ -568,11 +570,12 @@ private fun ThreeDaySlotCell(
     now: LocalDateTime,
     selectedEventId: String?,
     taskUrgencyByTaskId: Map<String, TaskUrgency>,
-    ghostBlock: PlanBlock? = null,
-    recentlyCreatedEventIds: Set<String> = emptySet(),
     onSlotActivated: () -> Unit,
     onEventActivated: (CalendarEvent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isInDragRange: Boolean = false,
+    ghostBlock: PlanBlock? = null,
+    recentlyCreatedEventIds: Set<String> = emptySet()
 ) {
     val colors = LocalWallColors.current
     val hasEvents = slot.events.isNotEmpty()

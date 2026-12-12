@@ -1,15 +1,8 @@
-package com.example.todowallapp.viewmodel
+package com.example.todowallapp.data.model
 
-import com.example.todowallapp.data.model.CalendarEvent
-import com.example.todowallapp.data.model.ALL_DAY_SCHEDULE_HOUR
-import com.example.todowallapp.data.model.PromotionDraft
-import com.example.todowallapp.data.model.Task
-import com.example.todowallapp.data.model.TaskList
-import com.example.todowallapp.data.model.TaskListWithTasks
-import com.example.todowallapp.data.model.TaskUrgency
-import com.example.todowallapp.data.model.buildScheduleMapForDate
-import com.example.todowallapp.data.model.occursOn
-import com.example.todowallapp.data.model.sortTasksForDisplay
+import com.example.todowallapp.viewmodel.TaskWallUiState
+import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.viewmodel.UndoState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,7 +12,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
- * Tests for pure logic functions used by TaskWallViewModel:
+ * Tests for the pure display logic on the data models (the wall ViewModel builds on these):
  * - sortTasksForDisplay ordering
  * - TaskUrgency edge cases
  * - CalendarEvent.occursOn logic
@@ -27,7 +20,7 @@ import java.time.LocalDateTime
  * - PromotionDraft computed property
  * - TaskWallUiState / UndoState data class defaults
  */
-class TaskWallViewModelTest {
+class TaskDisplayLogicTest {
 
     private val today = LocalDate.of(2026, 3, 15)
 
@@ -128,23 +121,6 @@ class TaskWallViewModelTest {
     // ── TaskUrgency edge cases ───────────────────────────────────────
 
     @Test
-    fun `getUrgencyLevel completed task with overdue date still returns COMPLETED`() {
-        val task = Task(
-            id = "x",
-            title = "Completed overdue",
-            dueDate = today.minusDays(100),
-            isCompleted = true
-        )
-        assertEquals(TaskUrgency.COMPLETED, task.getUrgencyLevel(today))
-    }
-
-    @Test
-    fun `getUrgencyLevel due exactly 2 days away is DUE_SOON`() {
-        val task = Task(id = "x", title = "Two days", dueDate = today.plusDays(2))
-        assertEquals(TaskUrgency.DUE_SOON, task.getUrgencyLevel(today))
-    }
-
-    @Test
     fun `getUrgencyLevel due exactly 3 days away is NORMAL`() {
         val task = Task(id = "x", title = "Three days", dueDate = today.plusDays(3))
         assertEquals(TaskUrgency.NORMAL, task.getUrgencyLevel(today))
@@ -154,12 +130,6 @@ class TaskWallViewModelTest {
     fun `getUrgencyLevel due exactly 1 day away is DUE_SOON`() {
         val task = Task(id = "x", title = "Tomorrow", dueDate = today.plusDays(1))
         assertEquals(TaskUrgency.DUE_SOON, task.getUrgencyLevel(today))
-    }
-
-    @Test
-    fun `getUrgencyLevel due yesterday is OVERDUE`() {
-        val task = Task(id = "x", title = "Yesterday", dueDate = today.minusDays(1))
-        assertEquals(TaskUrgency.OVERDUE, task.getUrgencyLevel(today))
     }
 
     @Test

@@ -50,9 +50,9 @@ private val EventChipShape = RoundedCornerShape(8.dp)
 fun CalendarWeekView(
     eventsForRange: Map<LocalDate, List<CalendarEvent>>,
     selectedDate: LocalDate,
-    weatherForecast: Map<LocalDate, WeatherCondition> = emptyMap(),
     onDaySelected: (LocalDate) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    weatherForecast: Map<LocalDate, WeatherCondition> = emptyMap()
 ) {
     val today = LocalDate.now()
     val dims = rememberLayoutDimensions()
