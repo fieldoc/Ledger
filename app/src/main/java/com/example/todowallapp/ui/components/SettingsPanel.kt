@@ -95,6 +95,7 @@ fun SettingsPanel(
     onThemeSettingsChange: (mode: ThemeMode, lightStart: Int, lightEnd: Int) -> Unit,
     onSleepScheduleChange: (startHour: Int, endHour: Int) -> Unit,
     onSyncIntervalChange: (minutes: Int) -> Unit,
+    modifier: Modifier = Modifier,
     geminiKeyPresent: Boolean = false,
     isValidatingGeminiKey: Boolean = false,
     geminiKeyError: String? = null,
@@ -114,8 +115,7 @@ fun SettingsPanel(
     geminiGroundingEnabled: Boolean = false,
     onGeminiGroundingToggle: (Boolean) -> Unit = {},
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
-    onEnergyProfileChange: (EnergyProfile) -> Unit = {},
-    modifier: Modifier = Modifier
+    onEnergyProfileChange: (EnergyProfile) -> Unit = {}
 ) {
     val colors = LocalWallColors.current
     val items = remember(themeMode, geminiKeyPresent, hasCalendarScope) {
@@ -281,7 +281,6 @@ fun SettingsPanel(
                             when (focusedItem) {
                                 SettingsItemType.LIGHT_HOURS -> adjustLightHours(forward = false)
                                 SettingsItemType.SLEEP_SCHEDULE -> adjustSleepSchedule(forward = false)
-                                else -> Unit
                             }
                         } else if (!isEditingValue && focusedItem == SettingsItemType.SEARCH_GROUNDING) {
                             onGeminiGroundingToggle(!geminiGroundingEnabled)
@@ -297,7 +296,6 @@ fun SettingsPanel(
                             when (focusedItem) {
                                 SettingsItemType.LIGHT_HOURS -> adjustLightHours(forward = true)
                                 SettingsItemType.SLEEP_SCHEDULE -> adjustSleepSchedule(forward = true)
-                                else -> Unit
                             }
                         } else if (!isEditingValue && focusedItem == SettingsItemType.SEARCH_GROUNDING) {
                             onGeminiGroundingToggle(!geminiGroundingEnabled)

@@ -20,10 +20,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.AutoMode
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.DropdownMenu
@@ -65,6 +65,7 @@ fun PhoneSettingsSheet(
     geminiKeyPresent: Boolean,
     isValidatingKey: Boolean,
     error: String?,
+    modifier: Modifier = Modifier,
     weatherLocation: String = "",
     weatherApiKeyPresent: Boolean = false,
     onDismiss: () -> Unit,
@@ -77,8 +78,7 @@ fun PhoneSettingsSheet(
     onClearWeatherApiKey: () -> Unit = {},
     onSearchCities: (suspend (String) -> List<String>) = { emptyList() },
     onSwitchMode: () -> Unit,
-    onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    onSignOut: () -> Unit
 ) {
     if (!visible) return
 
@@ -406,7 +406,7 @@ fun PhoneSettingsSheet(
                     )
                     ActionRowItem(
                         text = "Sign Out",
-                        icon = Icons.Outlined.Logout,
+                        icon = Icons.AutoMirrored.Outlined.Logout,
                         onClick = onSignOut,
                         tint = colors.urgencyOverdue
                     )
@@ -463,8 +463,8 @@ private fun PillButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    isDestructive: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isDestructive: Boolean = false
 ) {
     val colors = LocalWallColors.current
     val contentColor = if (isDestructive) colors.urgencyOverdue else colors.accentPrimary

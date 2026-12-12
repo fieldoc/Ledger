@@ -67,6 +67,7 @@ import kotlinx.coroutines.delay
 fun PhoneHomeScreen(
     uiState: PhoneCaptureUiState,
     onTaskToggle: (Task) -> Unit,
+    modifier: Modifier = Modifier,
     onToggleListExpanded: ((String) -> Unit)? = null,
     onRetryPendingCapture: (String) -> Unit,
     onRemovePendingCapture: (String) -> Unit,
@@ -77,8 +78,7 @@ fun PhoneHomeScreen(
     onSaveCaptureForRetry: () -> Unit,
     onDismissMessage: () -> Unit,
     onDeleteTask: ((Task) -> Unit)? = null,
-    onUndoCompletion: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onUndoCompletion: (() -> Unit)? = null
 ) {
     var localExpandedListIds by rememberSaveable { mutableStateOf(emptySet<String>()) }
     val expandedListIds = if (onToggleListExpanded != null || uiState.expandedListIds.isNotEmpty()) {
@@ -501,8 +501,8 @@ private fun groupTasksForPhone(tasks: List<Task>): List<PhoneTaskGroup> {
     val parents = tasks.filter { it.parentId == null }
     val parentIds = parents.mapTo(mutableSetOf()) { it.id }
     val childrenByParent = tasks
-        .filter { it.parentId != null && it.parentId in parentIds }
-        .groupBy { it.parentId!! }
+        .filter { it.parentId in parentIds }
+        .groupBy { it.parentId }
 
     val orphanChildren = tasks.filter { it.parentId != null && it.parentId !in parentIds }
     val parentGroups = parents.map { parent ->

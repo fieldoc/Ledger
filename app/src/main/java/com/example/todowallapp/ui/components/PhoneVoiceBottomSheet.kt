@@ -44,9 +44,9 @@ fun PhoneVoiceBottomSheet(
     onCancelListening: () -> Unit,
     onConfirm: (String?) -> Unit,
     onDismissError: () -> Unit,
+    modifier: Modifier = Modifier,
     onRetryParse: () -> Unit = {},
-    amplitudeLevel: Float = 0f,
-    modifier: Modifier = Modifier
+    amplitudeLevel: Float = 0f
 ) {
     if (!visible) return
 
@@ -273,8 +273,8 @@ fun PhoneVoiceBottomSheet(
 private fun ActionPill(
     label: String,
     onClick: () -> Unit,
-    primary: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    primary: Boolean = false
 ) {
     val colors = LocalWallColors.current
     Surface(

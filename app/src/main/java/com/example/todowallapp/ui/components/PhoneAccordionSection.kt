@@ -129,7 +129,7 @@ fun PhoneAccordionSection(
 }
 
 @Composable
-fun PhoneAccordionHeader(
+private fun PhoneAccordionHeader(
     title: String,
     taskCount: Int,
     isExpanded: Boolean,

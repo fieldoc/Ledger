@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -147,11 +148,11 @@ fun ParsedCapturePreviewScreen(
                                         )
                                     }
                                     items(existingLists, key = { it.id }) { existing ->
-                                            PillTextAction(
-                                                text = existing.title,
-                                                onClick = { onAssignListToExisting(listDraft.localId, existing.id) },
-                                                selected = listDraft.existingListId == existing.id
-                                            )
+                                        PillTextAction(
+                                            text = existing.title,
+                                            onClick = { onAssignListToExisting(listDraft.localId, existing.id) },
+                                            selected = listDraft.existingListId == existing.id
+                                        )
                                     }
                                 }
                             }
@@ -277,23 +278,19 @@ private fun ParsedTaskEditorRow(
 private fun PillTextAction(
     text: String,
     onClick: () -> Unit,
-    selected: Boolean = false,
-    destructive: Boolean = false
+    selected: Boolean = false
 ) {
     val colors = LocalWallColors.current
     val actionShape = RoundedCornerShape(999.dp)
     val backgroundColor = when {
-        destructive -> colors.urgencyOverdueSubtle.copy(alpha = 0.2f)
         selected -> colors.accentPrimary.copy(alpha = 0.16f)
         else -> colors.surfaceBlack.copy(alpha = 0.2f)
     }
     val borderColor = when {
-        destructive -> colors.urgencyOverdue.copy(alpha = 0.4f)
         selected -> colors.accentPrimary.copy(alpha = 0.6f)
         else -> colors.borderColor.copy(alpha = 0.2f)
     }
     val textColor = when {
-        destructive -> colors.urgencyOverdue
         selected -> colors.accentPrimary
         else -> colors.textSecondary
     }
@@ -348,16 +345,19 @@ private fun BottomActionButton(
 }
 
 @Composable
-private fun wallOutlinedTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = LocalWallColors.current.textPrimary,
-    unfocusedTextColor = LocalWallColors.current.textPrimary,
-    focusedContainerColor = LocalWallColors.current.surfaceCard,
-    unfocusedContainerColor = LocalWallColors.current.surfaceCard,
-    cursorColor = LocalWallColors.current.accentPrimary,
-    focusedBorderColor = LocalWallColors.current.accentPrimary,
-    unfocusedBorderColor = LocalWallColors.current.borderColor,
-    focusedLabelColor = LocalWallColors.current.accentPrimary,
-    unfocusedLabelColor = LocalWallColors.current.textSecondary,
-    focusedPlaceholderColor = LocalWallColors.current.textMuted,
-    unfocusedPlaceholderColor = LocalWallColors.current.textMuted
-)
+private fun wallOutlinedTextFieldColors(): TextFieldColors {
+    val colors = LocalWallColors.current
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        focusedContainerColor = colors.surfaceCard,
+        unfocusedContainerColor = colors.surfaceCard,
+        cursorColor = colors.accentPrimary,
+        focusedBorderColor = colors.accentPrimary,
+        unfocusedBorderColor = colors.borderColor,
+        focusedLabelColor = colors.accentPrimary,
+        unfocusedLabelColor = colors.textSecondary,
+        focusedPlaceholderColor = colors.textMuted,
+        unfocusedPlaceholderColor = colors.textMuted
+    )
+}

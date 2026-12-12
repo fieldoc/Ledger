@@ -68,10 +68,10 @@ import androidx.compose.ui.text.font.FontWeight
 fun PhoneTaskItem(
     task: Task,
     onTaskToggle: (Task) -> Unit,
+    modifier: Modifier = Modifier,
     children: List<Task> = emptyList(),
     onToggleChildComplete: (Task) -> Unit = onTaskToggle,
-    onLongClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onLongClick: (() -> Unit)? = null
 ) {
     val colors = LocalWallColors.current
     val cardShape = RoundedCornerShape(8.dp)
