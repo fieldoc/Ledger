@@ -25,15 +25,18 @@ gradlew connectedAndroidTest   # needs a device or emulator
 
 `JAVA_HOME` is not set on this machine. From a shell, set it to Android Studio's bundled Java first (`C:/Program Files/Android/Android Studio/jbr`), which `gradle.properties` also points Gradle at. A full build, unit test and lint run takes about 5 minutes.
 
-JDK 11 target, compileSdk 37.1, minSdk 24. The manifest has a HOME intent filter on purpose (kiosk launcher), so a launcher chooser may appear during development.
+JDK 11 target, compileSdk 37.1, minSdk 24.
 
 ## Architecture
 
 Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptureViewModel`). Repositories return `Result<T>` and run on `Dispatchers.IO`. Data comes from Google Tasks and Calendar, Gemini, Open-Meteo and DataStore.
 
+- `TodoWallApplication` owns one `AppContainer` (`di/AppContainer.kt`), a hand-written container (no Hilt) holding the single `GoogleAuthManager` and every repository. Each ViewModel builds through its `companion object Factory`. Never construct a repository or auth manager anywhere else: the wall and phone share the same instances.
+- Voice commands (add, complete, delete, amend) run through `VoiceCommandExecutor`, shared by both ViewModels. Pure list logic is in `viewmodel/TaskListOps.kt`, wall settings in `WallSettingsRepository`.
+
 - `TaskWallUiState` is the single source of truth, with separate flows for voice input, the day organizer, undo, settings and online status.
 - Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion and 8 s for an accepted day plan.
-- Sync runs every 5 min. The Tasks API caps a list at 100 tasks and the app does not paginate.
+- Sync runs every 5 min. `getTasks` pages through every result, so there is no 100-task cap.
 - Calendar has three views: `MONTH` (default), `WEEK` and `THREE_DAY`. `CalendarScreen` is called from `MainActivity.kt`, not from `TaskWallScreen.kt`.
 - Kiosk mode in `MainActivity` re-applies immersive mode and keep-screen-on in `onResume` and `onWindowFocusChanged`.
 
@@ -43,7 +46,8 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - Times are parsed in `ZoneId.systemDefault()`. Due dates are `LocalDate`; completed and updated times are `LocalDateTime`. Core library desugaring is on for `java.time` below API 26.
 - Google sign-in needs the SHA-1 of both debug and release keystores registered in Google Cloud Console.
 - `play-services-auth` is pinned at 21.6.0 because 22.0.0 removed `GoogleSignIn`.
-- Gemini model names are constants at the top of `GeminiCaptureRepository.kt`. Preview models get retired, so check them if voice parsing starts failing.
+- Gemini model names are constants in `capture/repository/GeminiModels.kt`. Preview models get retired, so check them if voice parsing starts failing.
+- `ThemeMode` lives in `data/model/ThemeMode.kt`.
 - Put Claude hooks in `.claude/settings.local.json` (not tracked), never in `.claude/settings.json`.
 
 ## Git
