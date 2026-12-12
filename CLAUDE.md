@@ -23,6 +23,8 @@ gradlew lint
 gradlew connectedAndroidTest   # needs a device or emulator
 ```
 
+`JAVA_HOME` is not set on this machine. From a shell, set it to Android Studio's bundled Java first (`C:/Program Files/Android/Android Studio/jbr`), which `gradle.properties` also points Gradle at. A full build, unit test and lint run takes about 5 minutes.
+
 JDK 11 target, compileSdk 35, minSdk 23. The manifest has a HOME intent filter on purpose (kiosk launcher), so a launcher chooser may appear during development.
 
 ## Architecture
