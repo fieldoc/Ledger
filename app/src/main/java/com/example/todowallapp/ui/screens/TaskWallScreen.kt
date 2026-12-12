@@ -3,7 +3,6 @@ package com.example.todowallapp.ui.screens
 import com.example.todowallapp.ui.theme.LocalWallColors
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -39,25 +38,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -71,8 +60,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -85,11 +72,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -108,7 +95,6 @@ import com.example.todowallapp.ui.components.ViewSwitcherOption
 import com.example.todowallapp.ui.components.ViewSwitcherPill
 import com.example.todowallapp.ui.components.SettingsPanel
 import com.example.todowallapp.ui.components.UndoToast
-import com.example.todowallapp.ui.components.WaveformVisualizer
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.utils.AppHapticPattern
 import com.example.todowallapp.ui.utils.performAppHaptic
@@ -118,7 +104,6 @@ import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.viewmodel.ThemeMode
 import com.example.todowallapp.capture.DayOrganizerState
-import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.Job
@@ -128,14 +113,12 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlin.random.Random
 
-private enum class AmbientTier { ACTIVE, QUIET, SLEEP }
-private const val AMBIENT_MODE_THRESHOLD_MS = 30_000L
-
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 fun TaskWallScreen(
     taskLists: List<TaskListWithTasks>,
     onTaskToggle: (Task) -> Unit,
+    modifier: Modifier = Modifier,
     onTaskDelete: (Task) -> Unit = {},
     onScheduleTask: (Task) -> Unit = {},
     onRefresh: () -> Unit,
@@ -223,8 +206,7 @@ fun TaskWallScreen(
     // Plan undo
     planUndoState: TaskWallViewModel.PlanUndoState? = null,
     onUndoPlanAcceptance: () -> Unit = {},
-    onDismissPlanUndo: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onDismissPlanUndo: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -242,10 +224,8 @@ fun TaskWallScreen(
         }
     }
     var selectedFocusKey by remember { mutableStateOf<String?>(null) }
-    var ambientTier by remember { mutableStateOf(AmbientTier.ACTIVE) }
-    val isAmbientMode = ambientTier != AmbientTier.ACTIVE
-    var lastInteractionTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var lowLightStartTimeMs by remember { mutableStateOf<Long?>(null) }
+    val ambient = rememberAmbientTierState()
+    val isAmbientMode = ambient.tier != AmbientTier.ACTIVE
     var showSettings by remember { mutableStateOf(false) }
     val isAnyOverlayOpen = showSettings ||
         voiceState !is VoiceInputState.Idle ||
@@ -356,8 +336,8 @@ fun TaskWallScreen(
     val ambientPromptAlpha by if (isAmbientMode) {
         val ambientPromptTransition = rememberInfiniteTransition(label = "ambientPromptTransition")
         ambientPromptTransition.animateFloat(
-            initialValue = if (ambientTier == AmbientTier.SLEEP) 0.62f else 0.68f,
-            targetValue = if (ambientTier == AmbientTier.SLEEP) 0.88f else 0.95f,
+            initialValue = if (ambient.tier == AmbientTier.SLEEP) 0.62f else 0.68f,
+            targetValue = if (ambient.tier == AmbientTier.SLEEP) 0.88f else 0.95f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 4000),
                 repeatMode = RepeatMode.Reverse
@@ -502,31 +482,13 @@ fun TaskWallScreen(
         }
     }
 
-    // Ambient mode timeout — paused while an overlay (settings / voice / day organizer) is open,
-    // since the user is actively driving an overlay even if not interacting with the wall behind it.
-    LaunchedEffect(lastInteractionTimeMs, isAnyOverlayOpen) {
-        if (isAnyOverlayOpen) return@LaunchedEffect
-        delay(AMBIENT_MODE_THRESHOLD_MS)
-        val now = System.currentTimeMillis()
-        if (now - lastInteractionTimeMs >= AMBIENT_MODE_THRESHOLD_MS) {
-            ambientTier = if (isInSleepSchedule(sleepStartHour, sleepEndHour)) {
-                AmbientTier.SLEEP
-            } else {
-                AmbientTier.QUIET
-            }
-        }
-    }
-
-    // Periodic sleep schedule check — skipped while an overlay is open.
-    LaunchedEffect(sleepStartHour, sleepEndHour, isAnyOverlayOpen) {
-        if (isAnyOverlayOpen) return@LaunchedEffect
-        while (true) {
-            delay(60_000)
-            if (ambientTier == AmbientTier.QUIET && isInSleepSchedule(sleepStartHour, sleepEndHour)) {
-                ambientTier = AmbientTier.SLEEP
-            }
-        }
-    }
+    AmbientTierEffects(
+        state = ambient,
+        isAnyOverlayOpen = isAnyOverlayOpen,
+        sleepStartHour = sleepStartHour,
+        sleepEndHour = sleepEndHour,
+        lightMonitoringEnabled = ambientLightMonitoringEnabled
+    )
 
     LaunchedEffect(isAmbientMode) {
         if (!isAmbientMode) {
@@ -552,41 +514,8 @@ fun TaskWallScreen(
         }
     }
 
-    // Sensor handling
-    if (ambientLightMonitoringEnabled) {
-        DisposableEffect(Unit) {
-            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
-            val lightSensor = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)
-            if (lightSensor == null || sensorManager == null) return@DisposableEffect onDispose {}
-            
-            val listener = object : android.hardware.SensorEventListener {
-                override fun onSensorChanged(event: android.hardware.SensorEvent?) {
-                    val lux = event?.values?.firstOrNull() ?: return
-                    val now = System.currentTimeMillis()
-                    if (lux < 10f) {
-                        if (lowLightStartTimeMs == null) {
-                            lowLightStartTimeMs = now
-                        }
-                        val lowLightDurationMs = now - (lowLightStartTimeMs ?: now)
-                        val inactivityDurationMs = now - lastInteractionTimeMs
-                        if (ambientTier == AmbientTier.ACTIVE && !isAnyOverlayOpen && lowLightDurationMs >= 30_000L && inactivityDurationMs >= 30_000L) {
-                            ambientTier = if (isInSleepSchedule(sleepStartHour, sleepEndHour)) AmbientTier.SLEEP else AmbientTier.QUIET
-                        }
-                    } else {
-                        lowLightStartTimeMs = null
-                    }
-                }
-                override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
-            }
-            sensorManager.registerListener(listener, lightSensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
-            onDispose { sensorManager.unregisterListener(listener) }
-        }
-    }
-
     fun wakeUp() {
-        ambientTier = AmbientTier.ACTIVE
-        lastInteractionTimeMs = System.currentTimeMillis()
-        lowLightStartTimeMs = null
+        ambient.wakeUp(System.currentTimeMillis())
         onSetBrightness(-1f)
     }
 
@@ -716,7 +645,7 @@ fun TaskWallScreen(
     }
 
     val screenAlpha by animateFloatAsState(
-        targetValue = when (ambientTier) {
+        targetValue = when (ambient.tier) {
             AmbientTier.ACTIVE -> 1f
             AmbientTier.QUIET -> 0.42f
             AmbientTier.SLEEP -> 0f
@@ -726,8 +655,8 @@ fun TaskWallScreen(
     )
 
     // LCD brightness control for ambient tiers
-    LaunchedEffect(ambientTier) {
-        when (ambientTier) {
+    LaunchedEffect(ambient.tier) {
+        when (ambient.tier) {
             AmbientTier.SLEEP -> onSetBrightness(0.01f)
             AmbientTier.QUIET -> onSetBrightness(0.15f)
             AmbientTier.ACTIVE -> onSetBrightness(-1f)
@@ -774,8 +703,7 @@ fun TaskWallScreen(
                             }
                             is DayOrganizerState.Error -> {
                                 if (keyEvent.key in CONFIRM_KEYS) {
-                                    val errorState = dayOrganizerState as DayOrganizerState.Error
-                                    if (errorState.canRetry) onRetryDayOrganizer() else onCancelDayOrganizer()
+                                    if (dayOrganizerState.canRetry) onRetryDayOrganizer() else onCancelDayOrganizer()
                                 }
                             }
                             else -> {}
@@ -793,7 +721,7 @@ fun TaskWallScreen(
                             }
                             Key.Enter, Key.NumPadEnter -> {
                                 if (voicePreviewFocus == 0) {
-                                    onConfirmVoice((voiceState as VoiceInputState.Preview).targetListId)
+                                    onConfirmVoice(voiceState.targetListId)
                                 } else {
                                     onCancelVoice()
                                 }
@@ -805,16 +733,15 @@ fun TaskWallScreen(
                 }
                 if (voiceState is VoiceInputState.Error) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
-                        val errorState = voiceState as VoiceInputState.Error
                         when (keyEvent.key) {
                             Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
-                                if (errorState.canRetry) {
+                                if (voiceState.canRetry) {
                                     voiceErrorFocus = if (voiceErrorFocus == 0) 1 else 0
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
                             }
                             Key.Enter, Key.NumPadEnter -> {
-                                if (errorState.canRetry && voiceErrorFocus == 0) {
+                                if (voiceState.canRetry && voiceErrorFocus == 0) {
                                     onRetryVoice()
                                 } else {
                                     onDismissVoiceError()
@@ -901,11 +828,11 @@ fun TaskWallScreen(
                         KeyEventType.KeyDown -> {
                             when (keyEvent.key) {
                                 Key.DirectionDown, Key.DirectionLeft -> {
-                                    onMoveReorder(1)
+                                    val _ = onMoveReorder(1) // whether the task could move further is not needed here
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
                                 Key.DirectionUp, Key.DirectionRight -> {
-                                    onMoveReorder(-1)
+                                    val _ = onMoveReorder(-1)
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
                                 Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
@@ -1013,13 +940,16 @@ fun TaskWallScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .offset(x = ambientPromptOffsetXDp.dp, y = ambientPromptOffsetYDp.dp)
+                .offset {
+                    IntOffset(ambientPromptOffsetXDp.dp.roundToPx(), ambientPromptOffsetYDp.dp.roundToPx())
+                }
                 .padding(top = dims.topPadding, start = dims.horizontalPadding, end = dims.horizontalPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Focus breadcrumb
-            if (breadcrumbVisible.value > 0f && breadcrumbInfo != null) {
-                val (folderName, taskTitle) = breadcrumbInfo!!
+            val breadcrumb = breadcrumbInfo
+            if (breadcrumbVisible.value > 0f && breadcrumb != null) {
+                val (folderName, taskTitle) = breadcrumb
                 if (taskTitle.isNotEmpty()) {
                     Text(
                         text = buildAnnotatedString {
@@ -1114,7 +1044,7 @@ fun TaskWallScreen(
 
             when {
                 isLoading -> LoadingState(onRefresh = onRefresh, onStartVoice = startVoiceWithPermission)
-                ambientTier == AmbientTier.QUIET -> QuietModeContent(spotlight = spotlightTask)
+                ambient.tier == AmbientTier.QUIET -> QuietModeContent(spotlight = spotlightTask)
                 taskLists.isEmpty() -> EmptyState(isAmbientMode = isAmbientMode, onRefresh = onRefresh, onStartVoice = startVoiceWithPermission)
                 else -> {
                     LazyColumn(
@@ -1340,309 +1270,16 @@ fun TaskWallScreen(
         }
 
         // Voice overlay — renders when voice state is not Idle
-        AnimatedVisibility(
-            visible = voiceState !is VoiceInputState.Idle,
-            enter = fadeIn(animationSpec = tween(200)),
-            exit = fadeOut(animationSpec = tween(300))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.75f))
-                    .then(
-                        if (voiceState is VoiceInputState.Listening) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onStopVoice() }
-                        } else Modifier
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                when (val state = voiceState) {
-                    is VoiceInputState.Listening -> {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = voiceState is VoiceInputState.Listening,
-                            enter = fadeIn(tween(WallAnimations.SHORT)),
-                            exit = fadeOut(tween(WallAnimations.SHORT))
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                WaveformVisualizer(
-                                    amplitudeLevel = state.amplitudeLevel,
-                                    isActive = true,
-                                    modifier = Modifier.size(200.dp)
-                                )
-                                Spacer(Modifier.height(16.dp))
-                                Text(
-                                    text = "Speak naturally \u2014 click to finish",
-                                    color = colors.textMuted.copy(alpha = 0.45f),
-                                    fontSize = 12.sp,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                    is VoiceInputState.Processing -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                color = colors.accentPrimary,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                "Processing...",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.textSecondary
-                            )
-                        }
-                    }
-                    is VoiceInputState.Preview -> {
-                        val response = state.response
-                        val intentLabel = when (response.intent) {
-                            VoiceIntent.ADD -> if (response.tasks.size > 1) "Draft Tasks" else "Draft Task"
-                            VoiceIntent.COMPLETE -> "Complete Task"
-                            VoiceIntent.DELETE -> "Delete Task"
-                            VoiceIntent.RESCHEDULE -> "Reschedule Task"
-                            VoiceIntent.QUERY -> "Tasks Found"
-                            VoiceIntent.AMEND -> "Amended Task"
-                            VoiceIntent.DAY_PLAN -> "Plan Your Day"
-                        }
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth(0.7f)
-                                .padding(32.dp),
-                            colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(24.dp)) {
-                                Text(
-                                    intentLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.textSecondary
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                response.tasks.forEachIndexed { index, task ->
-                                    if (index > 0) {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Box(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .height(0.5.dp)
-                                                .background(colors.textSecondary.copy(alpha = 0.2f))
-                                        )
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                    }
-                                    Text(
-                                        task.title.ifBlank { response.rawTranscript },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = colors.textPrimary
-                                    )
-                                    if (task.dueDate != null || task.preferredTime != null) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        val dueParts = buildList {
-                                            task.dueDate?.let { add("Due: $it") }
-                                            task.preferredTime?.let { add(it.name.lowercase()) }
-                                        }
-                                        Text(
-                                            dueParts.joinToString(" \u00B7 "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.accentWarm
-                                        )
-                                    }
-                                    if (task.duplicateOf != null) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            "Similar task already exists",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.textSecondary.copy(alpha = 0.7f)
-                                        )
-                                    }
-                                    // Priority pip for HIGH priority draft tasks
-                                    if (response.intent == VoiceIntent.ADD &&
-                                        task.priority == TaskPriority.HIGH) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .background(
-                                                        color = colors.accentPrimary.copy(alpha = 0.7f),
-                                                        shape = CircleShape
-                                                    )
-                                            )
-                                            Text(
-                                                "High priority",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.accentPrimary.copy(alpha = 0.7f)
-                                            )
-                                        }
-                                    }
-                                    // Recurrence badge for recurring draft tasks
-                                    if (response.intent == VoiceIntent.ADD &&
-                                        task.recurrenceRule != null) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Repeat,
-                                                contentDescription = null,
-                                                tint = colors.textSecondary.copy(alpha = 0.6f),
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                task.recurrenceRule.toHumanReadable(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.textSecondary.copy(alpha = 0.6f)
-                                            )
-                                        }
-                                    }
-                                }
-                                val clarificationText = state.clarification
-                                if (clarificationText != null) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        clarificationText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(24.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                    val confirmLabel = when (response.intent) {
-                                        VoiceIntent.ADD -> if (response.tasks.size > 1) "Add All" else "Confirm"
-                                        VoiceIntent.COMPLETE -> "Complete"
-                                        VoiceIntent.DELETE -> "Delete"
-                                        VoiceIntent.RESCHEDULE -> "Reschedule"
-                                        VoiceIntent.QUERY -> "Dismiss"
-                                        VoiceIntent.AMEND -> "Confirm"
-                                        VoiceIntent.DAY_PLAN -> "Start Planning"
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (voicePreviewFocus == 0) colors.accentPrimary
-                                                else colors.surfaceExpanded
-                                            )
-                                            .clickable { onConfirmVoice(state.targetListId) }
-                                            .padding(vertical = 12.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            confirmLabel,
-                                            color = if (voicePreviewFocus == 0) Color.White
-                                                    else colors.textPrimary
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (voicePreviewFocus == 1) colors.urgencyOverdue.copy(alpha = 0.3f)
-                                                else colors.surfaceExpanded
-                                            )
-                                            .clickable { onCancelVoice() }
-                                            .padding(vertical = 12.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            "Cancel",
-                                            color = if (voicePreviewFocus == 1) colors.urgencyOverdue
-                                                    else colors.textSecondary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    is VoiceInputState.Error -> {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth(0.7f)
-                                .padding(32.dp),
-                            colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(24.dp)) {
-                                Text(
-                                    "Voice Error",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.urgencyOverdue
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = state.message,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colors.textPrimary
-                                )
-                                if (state.canRetry) {
-                                    Spacer(modifier = Modifier.height(20.dp))
-                                    // Retry row
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) { onRetryVoice() },
-                                        color = if (voiceErrorFocus == 0) colors.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Retry",
-                                            modifier = Modifier.padding(12.dp),
-                                            color = if (voiceErrorFocus == 0) colors.accentPrimary else colors.textPrimary,
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    // Dismiss row
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) { onDismissVoiceError() },
-                                        color = if (voiceErrorFocus == 1) colors.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Dismiss",
-                                            modifier = Modifier.padding(12.dp),
-                                            color = if (voiceErrorFocus == 1) colors.accentPrimary else colors.textSecondary,
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                    }
-                                } else {
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Text(
-                                        "Click to dismiss",
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) { onDismissVoiceError() }
-                                            .padding(vertical = 8.dp),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary.copy(alpha = 0.5f),
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    else -> {} // Idle handled by AnimatedVisibility
-                }
-            }
-        }
+        TaskWallVoiceOverlay(
+            voiceState = voiceState,
+            voicePreviewFocus = voicePreviewFocus,
+            voiceErrorFocus = voiceErrorFocus,
+            onStopVoice = onStopVoice,
+            onConfirmVoice = onConfirmVoice,
+            onCancelVoice = onCancelVoice,
+            onRetryVoice = onRetryVoice,
+            onDismissVoiceError = onDismissVoiceError
+        )
 
         // Day organizer overlay (when unified voice routes to day planning)
         DayOrganizerOverlay(
