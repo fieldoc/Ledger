@@ -1,81 +1,60 @@
 # CLAUDE.md
 
-Guidance for Claude Code working in this repo. Keep this file slim — deep details live in `docs/claude/*.md` and load on-demand (see **Rule Index** below). Files live outside `.claude/` so they are **not** auto-injected into every session.
-
 ## Project
 
-ToDoWallApp — Android (Kotlin + Compose) wall-mounted kiosk that holds Google Tasks, Google Calendar, voice capture, and AI-assisted day planning on an always-on display. Goal: **externalize mental load** so the user's mind doesn't have to rehearse tasks or schedules. Operated primarily via a rotary encoder (3 inputs only: rotate CW, rotate CCW, click).
+ToDoWallApp (GitHub repo name: Ledger) is an Android app in Kotlin and Jetpack Compose for an always-on wall display. It shows Google Tasks and Google Calendar, takes voice capture, and plans the day with Gemini. The goal is to **take mental load off the user**, so their mind doesn't have to keep rehearsing tasks and schedules.
 
-Two app modes selected at first launch (`ModeSelectorScreen`, persisted via `ModePreferenceRepository`):
-- **WALL** — immersive kiosk with encoder navigation (`TaskWallScreen`)
-- **PHONE** — touch-first UI with capture bar and bottom sheets (`PhoneHomeScreen`)
+The test for any new feature: *does it remove a specific kind of mental overhead without adding visual noise?* If it demands attention or creates anxiety, it doesn't belong on the wall.
 
-When evaluating new features, ask: *"Does this reduce a specific kind of mental overhead without adding visual noise?"* If it requires active attention or creates anxiety, it doesn't belong on the wall.
+Two modes are chosen at first launch (`ModeSelectorScreen`, saved by `ModePreferenceRepository`):
+- **WALL**: immersive kiosk driven by a rotary encoder (`TaskWallScreen`).
+- **PHONE**: touch-first UI with a capture bar and bottom sheets (`PhoneHomeScreen`).
 
-## Build & Test
+## Hard constraint: the encoder has three inputs
 
-```bash
+Rotate clockwise, rotate counter-clockwise, click. It is an ESP32 sending BLE keyboard codes, but there are no letter keys, no Escape and no hold or long-press. Double-click on a focused task opens its context menu. Never design a feature or suggest a shortcut that needs any other input. Full mapping in `docs/claude/design-philosophy.md`.
+
+## Build and test
+
+```
 gradlew assembleDebug
 gradlew test
-gradlew test --tests com.example.todowallapp.ExampleUnitTest
-gradlew connectedAndroidTest
 gradlew lint
-gradlew clean
+gradlew connectedAndroidTest   # needs a device or emulator
 ```
 
-**Requirements:** JDK 11 target, compileSdk 35, minSdk 23. Manifest has HOME intent filter (intentional for kiosk launcher use; may show launcher chooser during dev).
+JDK 11 target, compileSdk 35, minSdk 23. The manifest has a HOME intent filter on purpose (kiosk launcher), so a launcher chooser may appear during development.
 
 ## Architecture
 
-MVVM + Compose, single-Activity, single ViewModel per mode:
+Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptureViewModel`). Repositories return `Result<T>` and run on `Dispatchers.IO`. Data comes from Google Tasks and Calendar, Gemini, Open-Meteo and DataStore.
 
-```
-Compose UI (screens + components)
-    ↕ StateFlow (collectAsState)
-TaskWallViewModel  |  PhoneCaptureViewModel
-    ↓
-Repositories (GoogleTasksRepository, GoogleCalendarRepository,
-              WeatherRepository, ModePreferenceRepository, ...)
-    ↓
-Google Tasks/Calendar APIs  |  Gemini  |  DataStore  |  Open-Meteo
-```
+- `TaskWallUiState` is the single source of truth, with separate flows for voice input, the day organizer, undo, settings and online status.
+- Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion and 8 s for an accepted day plan.
+- Sync runs every 5 min. The Tasks API caps a list at 100 tasks and the app does not paginate.
+- Calendar has three views: `MONTH` (default), `WEEK` and `THREE_DAY`. `CalendarScreen` is called from `MainActivity.kt`, not from `TaskWallScreen.kt`.
+- Kiosk mode in `MainActivity` re-applies immersive mode and keep-screen-on in `onResume` and `onWindowFocusChanged`.
 
-- **Single source of truth**: `TaskWallUiState` (`StateFlow`) in the ViewModel. Separate flows for `VoiceInputState`, `DayOrganizerState` (via coordinator), `UndoState`, `PlanUndoState`, settings (sleep window, sync interval, energy profile), `isOnline`, `recentlyCreatedEventIds`.
-- **Auth**: `GoogleAuthManager` with `TasksScopes.TASKS` (+ Calendar scope, separate consent). Sealed `AuthState` (Loading / NotAuthenticated / Authenticated / Error). Silent sign-in on launch with 3s timeout.
-- **Repositories** return `Result<T>`, run on `Dispatchers.IO`.
-- **Optimistic updates** for task completion/uncompletion with revert on failure. 5s undo on completion, 8s on day-plan acceptance.
-- **Sync** auto-runs every 5 min (`syncIntervalMs`); selected list ID persisted in DataStore.
-- **Tasks API limits**: hard cap of 100 tasks per list (no pagination — known).
-- **Calendar**: three view modes — `MONTH` (default) / `WEEK` (7 days) / `DAY`. Drill: Month → Week → Day. Range fetch groups events client-side.
-- **Kiosk mode** (`MainActivity`): immersive via `WindowInsetsControllerCompat`, deprecated `SYSTEM_UI_FLAG_IMMERSIVE_STICKY` for compatibility, `FLAG_KEEP_SCREEN_ON`, re-applied on `onResume`/`onWindowFocusChanged`.
+## Gotchas
 
-## Inline Gotchas
+- The warm accent colour is `WallColors.accentWarm`. There is no `urgencyWarm`. Urgency tokens are `urgencyOverdue`, `urgencyDueToday`, `urgencyDueSoon` and `urgencyOverdueSubtle`.
+- Times are parsed in `ZoneId.systemDefault()`. Due dates are `LocalDate`; completed and updated times are `LocalDateTime`. Core library desugaring is on for `java.time` below API 26.
+- Google sign-in needs the SHA-1 of both debug and release keystores registered in Google Cloud Console.
+- Gemini model names are constants at the top of `GeminiCaptureRepository.kt`. Preview models get retired, so check them if voice parsing starts failing.
+- Put Claude hooks in `.claude/settings.local.json` (not tracked), never in `.claude/settings.json`.
 
-- **Encoder is 3 inputs only** — rotate CW / CCW / click. There are NO letter keys, no Escape, no hold/long-press. Never propose keyboard shortcuts. See `design-philosophy.md` for the full mapping.
-- **WallColors token reference**: warm accent is `WallColors.accentWarm`. There is **no** `urgencyWarm`. Full urgency tokens: `urgencyOverdue`, `urgencyDueToday`, `urgencyDueSoon`, `urgencyOverdueSubtle`.
-- **CalendarScreen call site**: `CalendarScreen(...)` is invoked from `MainActivity.kt` (~line 597), NOT from `TaskWallScreen.kt`.
-- **Time handling**: timestamps parsed in `ZoneId.systemDefault()`. Due dates → `LocalDate` (date-only). Completed/updated → `LocalDateTime`. Core library desugaring is on for `java.time` on pre-API 26.
-- **Hooks belong in `settings.local.json`** (gitignored), NOT `settings.json` (tracked). Use the narrowest matcher possible — `"Bash(git commit*)"` not `"Bash"`. Broad matchers add overhead to every shell call.
-- **OAuth setup**: SHA-1 fingerprint must be registered in Google Cloud Console for both debug and release keystores; OAuth consent screen must be configured.
+## Git
 
-## Code Navigation
+- Remote: `github.com/fieldoc/Ledger` (private). Conventional Commits with a scope, e.g. `fix(calendar): ...`.
+- **Everything lands on `main`.** Git here is for history and rollback, not for branches or PRs. A worktree or short branch is fine while working, but merge it into `main` in the same session once it works, then delete the branch and remove the worktree. Never leave finished work stranded on a side branch. Undo a bad change with a revert commit.
+- Before committing code, run `gradlew lint` and `gradlew test` and report the results.
+- Never stage `*.hprof`, `nul`, `bash.exe.stackdump`, `local.properties` or other machine-specific files.
+- A fresh worktree needs `local.properties` copied from the main checkout. Deep worktree paths can hit the Windows path-length limit in KSP or AAPT; if a build fails that way, build in the main checkout.
 
-`kotlin-lsp@claude-plugins-official` is active — transparent LSP, no explicit tool calls. Use `Grep` with `glob: "**/*.kt"` scoped to `app/src` for symbol searches; `Glob` for file discovery. See `docs/claude/kotlin-lsp.md` for the full decision guide. (Serena has been removed.)
+## Reference docs
 
----
-
-## Rule Index — load on-demand via Read
-
-These files are **not** auto-loaded. When a task matches a trigger, Read the file before making changes.
-
-| File | Load when touching… |
-|---|---|
-| [`docs/claude/design-philosophy.md`](docs/claude/design-philosophy.md) | anything under `ui/`, theming, motion, encoder UX, completion haptic/visual feel |
-| [`docs/claude/design-decisions.md`](docs/claude/design-decisions.md) | the 9 binding specs (drift-to-bottom, glow focus, accordion folders, urgency warm, ambient tiers, etc.) |
-| [`docs/claude/voice-pipeline.md`](docs/claude/voice-pipeline.md) | `voice/`, `capture/`, `GeminiCaptureRepository`, voice overlay UI |
-| [`docs/claude/day-organizer.md`](docs/claude/day-organizer.md) | `DayOrganizerCoordinator`, `DayOrganizerOverlay`, `DayPlan`/`PlanBlock`, ghost blocks, plan undo |
-| [`docs/claude/project-structure.md`](docs/claude/project-structure.md) | exploring a new area, deciding where a new file belongs, cross-package wiring |
-| [`docs/claude/worktree-git.md`](docs/claude/worktree-git.md) | committing, branching, opening PRs, working in `.claude/worktrees/`, merging/rebasing |
-| [`docs/claude/kotlin-lsp.md`](docs/claude/kotlin-lsp.md) | choosing between Grep/Glob for code searches |
-
-**Loading rule:** if unsure whether a task touches a rules file's domain, prefer to Read it. Cost is small; acting on stale or missing invariants (e.g. a binding design spec, the encoder hardware constraint, a Day Organizer wiring gap) regresses behaviour or wastes implementation time.
+Read the matching file before working in that area:
+- `docs/claude/design-philosophy.md`: anything visual, motion, encoder behaviour, completion feel.
+- `docs/claude/design-decisions.md`: the nine settled design specs (drift-to-bottom, glow focus, accordion folders, ambient tiers and so on). Departing from them is a bug.
+- `docs/claude/voice-pipeline.md`: `voice/`, `capture/`, the Gemini calls and the voice overlay.
+- `docs/claude/day-organizer.md`: the day planner and plan undo.

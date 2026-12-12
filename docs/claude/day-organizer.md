@@ -1,6 +1,6 @@
 # Day Organizer
 
-Load when touching `DayOrganizerCoordinator`, `DayOrganizerOverlay`, `DayPlan`, `PlanBlock`, ghost-block rendering in `CalendarDayView`, or plan-undo/sparkle-badge logic.
+Load when touching `DayOrganizerCoordinator`, `DayOrganizerOverlay`, `DayPlan`, `PlanBlock`, ghost-block rendering in `Calendar3DayView`, or plan-undo/sparkle-badge logic.
 
 ## Architecture
 
@@ -12,11 +12,7 @@ Load when touching `DayOrganizerCoordinator`, `DayOrganizerOverlay`, `DayPlan`, 
 ## UI
 
 - **`DayOrganizerOverlay`** renders the conversation UI and per-block, encoder-navigable plan preview.
-- **Ghost blocks** render in `CalendarDayView` during preview, before acceptance.
+- **Ghost blocks** render in `Calendar3DayView` during preview, before acceptance.
 - Accepted plans write events to Google Calendar via `GoogleCalendarRepository`.
 - Plan acceptance: **8-second undo** (`PlanUndoState`) and sets `isDayOrganized` sparkle badge on `ClockHeader`.
 - `recentlyCreatedEventIds` StateFlow drives a 3-second highlight on freshly-written events.
-
-## Known Gap (TaskWallScreen wiring)
-
-The `DayOrganizerOverlay` call in `TaskWallScreen` omits `onRetryFailed`, `onSetPendingRemove`, `onConfirmRemoveBlock`, and `taskNameById`. Block-removal and "from: task" labels silently no-op in wall mode. **`CalendarScreen` wires them correctly** — copy that call site as the reference when fixing wall mode.
