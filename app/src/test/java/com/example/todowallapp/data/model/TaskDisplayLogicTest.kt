@@ -1,7 +1,7 @@
 package com.example.todowallapp.data.model
 
 import com.example.todowallapp.viewmodel.TaskWallUiState
-import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.viewmodel.UndoState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

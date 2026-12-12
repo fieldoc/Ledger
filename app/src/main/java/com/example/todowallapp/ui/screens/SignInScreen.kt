@@ -43,6 +43,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
+/** Shown while signed out. [isLoading] swaps the button for a spinner; [error] appears below it. */
 @Composable
 fun SignInScreen(
     isLoading: Boolean,
@@ -50,6 +51,7 @@ fun SignInScreen(
     onSignInClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val wall = LocalWallColors.current
     var showContent by remember { mutableStateOf(false) }
 
     // Animate content appearance
@@ -67,7 +69,7 @@ fun SignInScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(LocalWallColors.current.surfaceBlack),
+            .background(wall.surfaceBlack),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -81,7 +83,7 @@ fun SignInScreen(
             Text(
                 text = "Ledger",
                 style = MaterialTheme.typography.displayMedium,
-                color = LocalWallColors.current.textPrimary,
+                color = wall.textPrimary,
                 fontWeight = FontWeight.Light
             )
 
@@ -90,7 +92,7 @@ fun SignInScreen(
             Text(
                 text = "Your tasks, held in place",
                 style = MaterialTheme.typography.bodyLarge,
-                color = LocalWallColors.current.textSecondary,
+                color = wall.textSecondary,
                 textAlign = TextAlign.Center
             )
 
@@ -100,14 +102,11 @@ fun SignInScreen(
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(48.dp),
-                    color = LocalWallColors.current.accentPrimary,
+                    color = wall.accentPrimary,
                     strokeWidth = 3.dp
                 )
             } else {
-                SignInButton(
-                    onClick = onSignInClick,
-                    enabled = !isLoading
-                )
+                SignInButton(onClick = onSignInClick)
             }
 
             // Error message
@@ -116,7 +115,7 @@ fun SignInScreen(
                 Text(
                     text = error,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LocalWallColors.current.urgencyOverdue,
+                    color = wall.urgencyOverdue,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
@@ -128,7 +127,7 @@ fun SignInScreen(
             Text(
                 text = "Connect to Google Tasks to sync\nyour tasks automatically",
                 style = MaterialTheme.typography.bodySmall,
-                color = LocalWallColors.current.textMuted,
+                color = wall.textMuted,
                 textAlign = TextAlign.Center
             )
         }
@@ -138,37 +137,35 @@ fun SignInScreen(
 @Composable
 private fun SignInButton(
     onClick: () -> Unit,
-    enabled: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val wall = LocalWallColors.current
+    val buttonShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp)
+    // Animated so a light/dark switch while this screen is up fades the button instead of jumping.
     val buttonBackground by animateColorAsState(
-        targetValue = if (enabled) LocalWallColors.current.accentPrimary.copy(alpha = 0.9f) else LocalWallColors.current.surfaceCard,
+        targetValue = wall.accentPrimary.copy(alpha = 0.9f),
         animationSpec = tween(WallAnimations.SHORT),
         label = "signInButtonBackground"
     )
     val buttonBorder by animateColorAsState(
-        targetValue = if (enabled) LocalWallColors.current.accentPrimary else LocalWallColors.current.dividerColor,
+        targetValue = wall.accentPrimary,
         animationSpec = tween(WallAnimations.SHORT),
         label = "signInButtonBorder"
     )
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(WallShapes.LargeCornerRadius.dp))
+            .clip(buttonShape)
             .background(buttonBackground)
-            .border(
-                width = 1.dp,
-                color = buttonBorder,
-                shape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp)
-            )
-            .clickable(enabled = enabled, role = Role.Button) { onClick() }
+            .border(width = 1.dp, color = buttonBorder, shape = buttonShape)
+            .clickable(role = Role.Button) { onClick() }
             .padding(horizontal = 32.dp, vertical = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = "Sign in with Google",
             style = MaterialTheme.typography.titleMedium,
-            color = if (enabled) LocalWallColors.current.surfaceBlack else LocalWallColors.current.textPrimary
+            color = wall.surfaceBlack
         )
     }
 }

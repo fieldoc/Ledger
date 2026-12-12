@@ -2,10 +2,15 @@ package com.example.todowallapp.viewmodel
 
 import android.util.Log
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.todowallapp.auth.AuthState
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.auth.SignedInAccount
+import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.RescheduleRetryContext
@@ -32,6 +37,7 @@ import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.TaskUrgency
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.WeatherCondition
 import com.example.todowallapp.data.repository.GoogleCalendarRepository
@@ -114,12 +120,6 @@ data class UndoState(
     val taskListId: String,
     val action: UndoAction = UndoAction.COMPLETE
 )
-
-enum class ThemeMode {
-    AUTO,
-    DARK,
-    LIGHT
-}
 
 /**
  * ViewModel for the Task Wall screen.
@@ -220,6 +220,24 @@ class TaskWallViewModel(
         private const val NEW_EVENT_HIGHLIGHT_MS = 3_000L
         private const val TRANSIENT_MESSAGE_MS = 2_000L
         private const val PROMOTION_ANCHOR_EXPIRY_MS = 7_200_000L
+
+        /** Builds the ViewModel from the app-wide [com.example.todowallapp.di.AppContainer]. */
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val container = (this[APPLICATION_KEY] as TodoWallApplication).container
+                TaskWallViewModel(
+                    authManager = container.authManager,
+                    tasksRepository = container.tasksRepository,
+                    calendarRepository = container.calendarRepository,
+                    geminiKeyStore = container.geminiKeyStore,
+                    geminiCaptureRepository = container.geminiCaptureRepository,
+                    weatherRepository = container.weatherRepository,
+                    settingsRepository = container.wallSettingsRepository,
+                    voiceCaptureManager = container.createVoiceCaptureManager(),
+                    connectivityMonitor = container.createConnectivityMonitor()
+                )
+            }
+        }
     }
 
     private var autoSyncJob: Job? = null

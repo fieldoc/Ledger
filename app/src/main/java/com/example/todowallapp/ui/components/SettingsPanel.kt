@@ -63,7 +63,7 @@ import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.theme.WallShapes
 import com.example.todowallapp.data.model.EnergyProfile
-import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.data.model.ThemeMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 

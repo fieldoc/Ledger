@@ -3,7 +3,7 @@ package com.example.todowallapp.ui
 import androidx.activity.ComponentActivity
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.todowallapp.capture.model.ListTarget
@@ -49,8 +49,9 @@ class PhoneModeUiTest {
             }
         }
 
-        composeRule.onNodeWithText("Wall Mode").assertIsDisplayed()
-        composeRule.onNodeWithText("Phone Mode").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Wall").assertIsDisplayed()
+        composeRule.onNodeWithText("Phone").assertIsDisplayed()
     }
 
     @Test
@@ -87,12 +88,13 @@ class PhoneModeUiTest {
             }
         }
 
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Pending Retries").assertIsDisplayed()
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
     }
 
     @Test
-    fun parsedCapturePreviewShowsAddAllAction() {
+    fun parsedCapturePreviewShowsAddTasksAction() {
         composeRule.setContent {
             LedgerTheme {
                 ParsedCapturePreviewScreen(
@@ -117,6 +119,7 @@ class PhoneModeUiTest {
             }
         }
 
-        composeRule.onNodeWithText("Add All").assertIsDisplayed()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Add Tasks").assertIsDisplayed()
     }
 }

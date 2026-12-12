@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.screens
 
+import android.content.res.Configuration
 import android.graphics.BlurMaskFilter
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -59,6 +60,10 @@ import com.example.todowallapp.ui.theme.WallAnimations
 
 private val FocusHaloEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 
+/**
+ * First-launch choice between WALL and PHONE mode. It is driven by the encoder: rotate moves the
+ * focus over Wall, Phone and Sign out, and click confirms. Touch works as well.
+ */
 @Composable
 fun ModeSelectorScreen(
     onSelectMode: (AppMode) -> Unit,
@@ -68,8 +73,7 @@ fun ModeSelectorScreen(
     var selectedIndex by remember { mutableIntStateOf(0) }
     val focusRequester = remember { FocusRequester() }
     val wall = LocalWallColors.current
-    val isLandscape =
-        LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()

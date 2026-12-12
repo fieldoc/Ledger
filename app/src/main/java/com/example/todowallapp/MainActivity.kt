@@ -2,6 +2,7 @@ package com.example.todowallapp
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
@@ -12,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -21,7 +23,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,26 +37,17 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.auth.AuthState
-import com.example.todowallapp.auth.GoogleAuthManager
 import com.example.todowallapp.capture.repository.ExistingListRef
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository
-import com.example.todowallapp.capture.repository.PendingCaptureStore
 import com.example.todowallapp.capture.repository.ScanCaptureResult
 import com.example.todowallapp.capture.repository.ScannerRepository
 import com.example.todowallapp.data.model.AppMode
-import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskUrgency
-import com.example.todowallapp.data.repository.GoogleCalendarRepository
-import com.example.todowallapp.data.repository.GoogleTasksRepository
-import com.example.todowallapp.data.repository.ModePreferenceRepository
-import com.example.todowallapp.data.model.WeatherCondition
-import com.example.todowallapp.data.repository.WallSettingsRepository
 import com.example.todowallapp.data.repository.WeatherRepository
-import com.example.todowallapp.security.GeminiKeyStore
-import com.example.todowallapp.util.ConnectivityMonitor
+import com.example.todowallapp.di.AppContainer
 import com.example.todowallapp.security.WeatherKeyStore
 import com.example.todowallapp.ui.components.PageIndicator
 import com.example.todowallapp.ui.components.PhoneSettingsSheet
@@ -71,33 +63,34 @@ import com.example.todowallapp.ui.screens.SignInScreen
 import com.example.todowallapp.ui.screens.TaskWallScreen
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.LedgerTheme
+import com.example.todowallapp.viewmodel.PhoneCaptureUiState
 import com.example.todowallapp.viewmodel.PhoneCaptureViewModel
 import com.example.todowallapp.viewmodel.TaskWallViewModel
-import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.viewmodel.UndoAction
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
-import com.example.todowallapp.voice.VoiceCaptureManager
 import com.example.todowallapp.voice.VoiceInputState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
 class MainActivity : ComponentActivity() {
-    private lateinit var authManager: GoogleAuthManager
     private var appliedMode: AppMode? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        authManager = GoogleAuthManager(this)
         enableEdgeToEdge()
         applyWindowMode(null)
 
+        val container = (application as TodoWallApplication).container
         setContent {
             TaskWallApp(
-                authManager = authManager,
+                container = container,
                 onModeUiChanged = ::applyWindowMode
             )
         }
@@ -150,65 +143,30 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun TaskWallApp(
-    authManager: GoogleAuthManager,
+    container: AppContainer,
     onModeUiChanged: (AppMode?) -> Unit
 ) {
     val context = LocalContext.current
-    val appContext = context.applicationContext
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
 
-    val tasksRepository = remember { GoogleTasksRepository(appContext) }
-    val calendarRepository = remember { GoogleCalendarRepository(appContext) }
-    val modeRepository = remember { ModePreferenceRepository(appContext) }
-    val scannerRepository = remember { ScannerRepository() }
-    val geminiCaptureRepository = remember { GeminiCaptureRepository() }
-    val geminiKeyStore = remember { GeminiKeyStore(appContext) }
-    val pendingCaptureStore = remember { PendingCaptureStore(appContext) }
-    val weatherKeyStore = remember { WeatherKeyStore(appContext) }
-    val weatherRepository = remember { WeatherRepository(appContext, weatherKeyStore) }
-    val wallViewModel: TaskWallViewModel = viewModel(
-        factory = remember {
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-                    return TaskWallViewModel(
-                        authManager = authManager,
-                        tasksRepository = tasksRepository,
-                        calendarRepository = calendarRepository,
-                        geminiKeyStore = GeminiKeyStore(appContext),
-                        geminiCaptureRepository = GeminiCaptureRepository(),
-                        weatherRepository = weatherRepository,
-                        settingsRepository = WallSettingsRepository(appContext),
-                        voiceCaptureManager = VoiceCaptureManager(appContext),
-                        connectivityMonitor = ConnectivityMonitor(appContext)
-                    ) as T
-                }
-            }
-        }
-    )
+    val authManager: AuthManager = container.authManager
+    val modeRepository = container.modePreferenceRepository
+    val scannerRepository = container.scannerRepository
+    val weatherKeyStore = container.weatherKeyStore
+    val weatherRepository = container.weatherRepository
+    val wallViewModel: TaskWallViewModel = viewModel(factory = TaskWallViewModel.Factory)
+    val phoneViewModel: PhoneCaptureViewModel = viewModel(factory = PhoneCaptureViewModel.Factory)
 
-    val phoneViewModel: PhoneCaptureViewModel = viewModel(
-        factory = remember {
-            PhoneCaptureViewModel.Factory(
-                context = appContext,
-                tasksRepository = tasksRepository,
-                geminiRepository = geminiCaptureRepository,
-                geminiKeyStore = geminiKeyStore,
-                pendingCaptureStore = pendingCaptureStore
-            )
-        }
-    )
-
-    val wallUiState by wallViewModel.uiState.collectAsState()
-    val wallVoiceState by wallViewModel.voiceState.collectAsState()
-    val phoneUiState by phoneViewModel.uiState.collectAsState()
-    val phoneVoiceState by phoneViewModel.voiceState.collectAsState()
-    val selectedMode by modeRepository.modePreferenceFlow.collectAsState(initial = null)
-    val themeMode by wallViewModel.themeMode.collectAsState()
-    val lightStartHour by wallViewModel.lightStartHour.collectAsState()
-    val lightEndHour by wallViewModel.lightEndHour.collectAsState()
-    val syncIntervalMinutes by wallViewModel.syncIntervalMinutes.collectAsState()
+    val wallUiState by wallViewModel.uiState.collectAsStateWithLifecycle()
+    val wallVoiceState by wallViewModel.voiceState.collectAsStateWithLifecycle()
+    val phoneUiState by phoneViewModel.uiState.collectAsStateWithLifecycle()
+    val phoneVoiceState by phoneViewModel.voiceState.collectAsStateWithLifecycle()
+    val selectedMode by modeRepository.modePreferenceFlow.collectAsStateWithLifecycle(initialValue = null)
+    val themeMode by wallViewModel.themeMode.collectAsStateWithLifecycle()
+    val lightStartHour by wallViewModel.lightStartHour.collectAsStateWithLifecycle()
+    val lightEndHour by wallViewModel.lightEndHour.collectAsStateWithLifecycle()
+    val syncIntervalMinutes by wallViewModel.syncIntervalMinutes.collectAsStateWithLifecycle()
 
     var isDarkTheme by remember { mutableStateOf(true) }
     var signInError by remember { mutableStateOf<String?>(null) }
@@ -236,34 +194,31 @@ fun TaskWallApp(
         }
     }
 
-    val signInLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
+    // Both the first sign-in and the calendar-access grant end here; they differ only in the
+    // message shown when the result has no error text of its own.
+    fun handleSignInResult(data: Intent?, fallbackError: String) {
         isSigningIn = false
-        authManager.handleSignInResult(result.data).fold(
+        authManager.handleSignInResult(data).fold(
             onSuccess = { account ->
                 signInError = null
                 wallViewModel.onSignedIn(account)
             },
             onFailure = { error ->
-                signInError = error.message ?: "Sign-in failed"
+                signInError = error.message ?: fallbackError
             }
         )
+    }
+
+    val signInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        handleSignInResult(result.data, fallbackError = "Sign-in failed")
     }
 
     val calendarScopeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        isSigningIn = false
-        authManager.handleSignInResult(result.data).fold(
-            onSuccess = { account ->
-                signInError = null
-                wallViewModel.onSignedIn(account)
-            },
-            onFailure = { error ->
-                signInError = error.message ?: "Calendar access grant failed"
-            }
-        )
+        handleSignInResult(result.data, fallbackError = "Calendar access grant failed")
     }
 
     LaunchedEffect(themeMode, lightStartHour, lightEndHour) {
@@ -333,7 +288,7 @@ fun TaskWallApp(
                             calendarScopeLauncher.launch(authManager.getCalendarReconsentIntent())
                         },
                         onSetBrightness = { brightness ->
-                            (context as? Activity)?.let {
+                            activity?.let {
                                 val lp = it.window.attributes
                                 lp.screenBrightness = brightness
                                 it.window.attributes = lp
@@ -396,29 +351,48 @@ private fun WallModeContent(
     weatherRepository: WeatherRepository,
     onSwitchMode: () -> Unit,
     onRequestCalendarAccess: () -> Unit,
-    onSetBrightness: (Float) -> Unit = {}
+    onSetBrightness: (Float) -> Unit
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
-    val undoState by viewModel.undoState.collectAsState()
-    val isOnline by viewModel.isOnline.collectAsState()
-    val themeMode by viewModel.themeMode.collectAsState()
-    val lightStartHour by viewModel.lightStartHour.collectAsState()
-    val lightEndHour by viewModel.lightEndHour.collectAsState()
-    val sleepStartHour by viewModel.sleepStartHour.collectAsState()
-    val sleepEndHour by viewModel.sleepEndHour.collectAsState()
-    val weatherForecast by viewModel.weatherForecast.collectAsState()
-    val syncIntervalMinutes by viewModel.syncIntervalMinutes.collectAsState()
-    val geminiKeyPresent by viewModel.geminiKeyPresent.collectAsState()
-    val isValidatingGeminiKey by viewModel.isValidatingGeminiKey.collectAsState()
-    val geminiKeyError by viewModel.geminiKeyError.collectAsState()
-    val geminiGroundingEnabled by viewModel.geminiGroundingEnabled.collectAsState()
-    val dayOrganizerState by viewModel.dayOrganizerState.collectAsState()
-    val hasSeenPlanDayHint by viewModel.hasSeenPlanDayHint.collectAsState()
-    val planUndoState by viewModel.planUndoState.collectAsState()
-    val recentlyCreatedEventIds by viewModel.recentlyCreatedEventIds.collectAsState()
-    val energyProfile by viewModel.energyProfile.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val undoState by viewModel.undoState.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val lightStartHour by viewModel.lightStartHour.collectAsStateWithLifecycle()
+    val lightEndHour by viewModel.lightEndHour.collectAsStateWithLifecycle()
+    val sleepStartHour by viewModel.sleepStartHour.collectAsStateWithLifecycle()
+    val sleepEndHour by viewModel.sleepEndHour.collectAsStateWithLifecycle()
+    val weatherForecast by viewModel.weatherForecast.collectAsStateWithLifecycle()
+    val syncIntervalMinutes by viewModel.syncIntervalMinutes.collectAsStateWithLifecycle()
+    val geminiKeyPresent by viewModel.geminiKeyPresent.collectAsStateWithLifecycle()
+    val isValidatingGeminiKey by viewModel.isValidatingGeminiKey.collectAsStateWithLifecycle()
+    val geminiKeyError by viewModel.geminiKeyError.collectAsStateWithLifecycle()
+    val geminiGroundingEnabled by viewModel.geminiGroundingEnabled.collectAsStateWithLifecycle()
+    val dayOrganizerState by viewModel.dayOrganizerState.collectAsStateWithLifecycle()
+    val hasSeenPlanDayHint by viewModel.hasSeenPlanDayHint.collectAsStateWithLifecycle()
+    val planUndoState by viewModel.planUndoState.collectAsStateWithLifecycle()
+    val recentlyCreatedEventIds by viewModel.recentlyCreatedEventIds.collectAsStateWithLifecycle()
+    val energyProfile by viewModel.energyProfile.collectAsStateWithLifecycle()
     var weatherApiKeyPresent by remember { mutableStateOf(weatherKeyStore.hasApiKey()) }
+    val onSaveWeatherLocation: (String) -> Unit = { location ->
+        weatherKeyStore.setLocation(location)
+        viewModel.refreshWeather()
+    }
+    val onSaveWeatherApiKey: (String) -> Unit = { key ->
+        weatherKeyStore.setApiKey(key)
+        weatherApiKeyPresent = true
+        viewModel.refreshWeather()
+    }
+    val onClearWeatherApiKey: () -> Unit = {
+        weatherKeyStore.clearApiKey()
+        weatherApiKeyPresent = false
+    }
+    val onSearchCities: suspend (String) -> List<String> = { query ->
+        weatherRepository.searchCities(query).map { suggestion ->
+            listOfNotNull(suggestion.name, suggestion.state, suggestion.country)
+                .joinToString(", ")
+        }
+    }
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
@@ -550,31 +524,16 @@ private fun WallModeContent(
                         onClearGeminiKey = viewModel::clearGeminiKey,
                         weatherLocation = weatherKeyStore.getLocation() ?: "",
                         weatherApiKeyPresent = weatherApiKeyPresent,
-                        onSaveWeatherLocation = { location ->
-                            weatherKeyStore.setLocation(location)
-                            viewModel.refreshWeather()
-                        },
-                        onSaveWeatherApiKey = { key ->
-                            weatherKeyStore.setApiKey(key)
-                            weatherApiKeyPresent = true
-                            viewModel.refreshWeather()
-                        },
-                        onClearWeatherApiKey = {
-                            weatherKeyStore.clearApiKey()
-                            weatherApiKeyPresent = false
-                        },
-                        onSearchCities = { query ->
-                            weatherRepository.searchCities(query).map { suggestion ->
-                                listOfNotNull(suggestion.name, suggestion.state, suggestion.country)
-                                    .joinToString(", ")
-                            }
-                        },
+                        onSaveWeatherLocation = onSaveWeatherLocation,
+                        onSaveWeatherApiKey = onSaveWeatherApiKey,
+                        onClearWeatherApiKey = onClearWeatherApiKey,
+                        onSearchCities = onSearchCities,
                         onSwitchMode = onSwitchMode,
                         onSignOut = viewModel::signOut,
                         onPlanDay = {
                             scope.launch {
                                 pagerState.animateScrollToPage(1)
-                                viewModel.setCalendarViewMode(com.example.todowallapp.data.model.CalendarViewMode.THREE_DAY)
+                                viewModel.setCalendarViewMode(CalendarViewMode.THREE_DAY)
                                 viewModel.startDayOrganizer()
                             }
                         },
@@ -606,7 +565,7 @@ private fun WallModeContent(
                         onDismissPlanUndo = { viewModel.dismissPlanUndo() },
                         onSetPendingRemoveBlock = { viewModel.setPendingRemoveBlock(it) },
                         onConfirmRemoveBlock = { viewModel.confirmRemoveBlock(it) },
-                        taskNameById = viewModel.taskNameById.collectAsState().value,
+                        taskNameById = viewModel.taskNameById.collectAsStateWithLifecycle().value,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -666,25 +625,10 @@ private fun WallModeContent(
                         onClearGeminiKey = viewModel::clearGeminiKey,
                         weatherLocation = weatherKeyStore.getLocation() ?: "",
                         weatherApiKeyPresent = weatherApiKeyPresent,
-                        onSaveWeatherLocation = { location ->
-                            weatherKeyStore.setLocation(location)
-                            viewModel.refreshWeather()
-                        },
-                        onSaveWeatherApiKey = { key ->
-                            weatherKeyStore.setApiKey(key)
-                            weatherApiKeyPresent = true
-                            viewModel.refreshWeather()
-                        },
-                        onClearWeatherApiKey = {
-                            weatherKeyStore.clearApiKey()
-                            weatherApiKeyPresent = false
-                        },
-                        onSearchCities = { query ->
-                            weatherRepository.searchCities(query).map { suggestion ->
-                                listOfNotNull(suggestion.name, suggestion.state, suggestion.country)
-                                    .joinToString(", ")
-                            }
-                        },
+                        onSaveWeatherLocation = onSaveWeatherLocation,
+                        onSaveWeatherApiKey = onSaveWeatherApiKey,
+                        onClearWeatherApiKey = onClearWeatherApiKey,
+                        onSearchCities = onSearchCities,
                         onSwitchMode = onSwitchMode,
                         onSignOut = viewModel::signOut,
                         onPlanDay = { viewModel.startDayOrganizer() },
@@ -712,7 +656,7 @@ private fun WallModeContent(
                         // Day Organizer block management
                         onSetPendingRemoveBlock = { viewModel.setPendingRemoveBlock(it) },
                         onConfirmRemoveBlock = { viewModel.confirmRemoveBlock(it) },
-                        taskNameById = viewModel.taskNameById.collectAsState().value,
+                        taskNameById = viewModel.taskNameById.collectAsStateWithLifecycle().value,
                         planBlocks = (dayOrganizerState as? DayOrganizerState.PlanReady)?.plan?.blocks ?: emptyList(),
                         recentlyCreatedEventIds = recentlyCreatedEventIds,
                         // Energy profile for SettingsPanel
@@ -728,7 +672,7 @@ private fun WallModeContent(
         LaunchedEffect(pagerState.currentPage, uiState.hasCalendarScope) {
             if (pagerState.currentPage == 1 && uiState.hasCalendarScope) {
                 // Always snap back to today every time the calendar tab is entered
-                viewModel.selectCalendarDate(java.time.LocalDate.now())
+                viewModel.selectCalendarDate(LocalDate.now())
                 if (!calendarInitialized) {
                     // Default to MONTH view on first calendar entry only
                     viewModel.setCalendarViewMode(CalendarViewMode.MONTH)
@@ -738,7 +682,7 @@ private fun WallModeContent(
         }
 
         // Hide during sleep schedule to prevent OLED burn-in
-        val currentHour = remember { java.time.LocalTime.now().hour }
+        val currentHour = remember { LocalTime.now().hour }
         val inSleepSchedule = if (sleepStartHour > sleepEndHour) {
             currentHour >= sleepStartHour || currentHour < sleepEndHour
         } else {
@@ -794,26 +738,26 @@ private fun WallModeContent(
 
 @Composable
 private fun PhoneModeContent(
-    phoneUiState: com.example.todowallapp.viewmodel.PhoneCaptureUiState,
+    phoneUiState: PhoneCaptureUiState,
     phoneVoiceState: VoiceInputState,
     phoneViewModel: PhoneCaptureViewModel,
     scannerRepository: ScannerRepository,
     activity: Activity?,
-    scope: kotlinx.coroutines.CoroutineScope,
+    scope: CoroutineScope,
     themeMode: ThemeMode,
     syncIntervalMinutes: Int,
     showPhoneSettings: Boolean,
-    weatherLocation: String = "",
-    weatherApiKeyPresent: Boolean = false,
+    weatherLocation: String,
+    weatherApiKeyPresent: Boolean,
     onShowPhoneSettings: () -> Unit,
     onHidePhoneSettings: () -> Unit,
-    onLaunchScanner: (androidx.activity.result.IntentSenderRequest) -> Unit,
+    onLaunchScanner: (IntentSenderRequest) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSyncIntervalChange: (Int) -> Unit,
-    onSaveWeatherLocation: (String) -> Unit = {},
-    onSaveWeatherApiKey: (String) -> Unit = {},
-    onClearWeatherApiKey: () -> Unit = {},
-    onSearchCities: (suspend (String) -> List<String>) = { emptyList() },
+    onSaveWeatherLocation: (String) -> Unit,
+    onSaveWeatherApiKey: (String) -> Unit,
+    onClearWeatherApiKey: () -> Unit,
+    onSearchCities: suspend (String) -> List<String>,
     onSwitchMode: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -835,9 +779,10 @@ private fun PhoneModeContent(
         }
     }
 
-    if (phoneUiState.parsedCapture != null) {
+    val parsedCapture = phoneUiState.parsedCapture
+    if (parsedCapture != null) {
         ParsedCapturePreviewScreen(
-            parsedCapture = phoneUiState.parsedCapture!!,
+            parsedCapture = parsedCapture,
             existingLists = phoneUiState.taskLists.map { ExistingListRef(it.taskList.id, it.taskList.title) },
             isCommitting = phoneUiState.isCommittingCapture,
             onUpdateListName = phoneViewModel::updateParsedListName,

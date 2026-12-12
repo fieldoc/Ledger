@@ -51,7 +51,7 @@ import com.example.todowallapp.ui.components.SettingsPanel
 import com.example.todowallapp.ui.components.TaskPickerOverlay
 import com.example.todowallapp.ui.components.WaveformVisualizer
 import com.example.todowallapp.ui.theme.LocalWallColors
-import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.delay
 

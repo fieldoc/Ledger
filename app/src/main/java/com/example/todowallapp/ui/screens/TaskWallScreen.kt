@@ -102,7 +102,7 @@ import com.example.todowallapp.ui.utils.rememberLayoutDimensions
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.viewmodel.TaskWallViewModel
-import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState

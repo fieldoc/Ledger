@@ -52,7 +52,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.ui.theme.LocalWallColors
-import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.data.model.ThemeMode
 
 private val PHONE_SYNC_INTERVAL_OPTIONS = listOf(1, 2, 5, 10, 15, 30)
 

@@ -7,8 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -83,9 +82,9 @@ class TaskWallScreenshotTest {
     @Test
     fun captureQuietMode() {
         renderTaskWall(taskLists = defaultLists)
-        composeRule.waitUntil(timeoutMillis = 45_000) {
-            composeRule.onAllNodesWithText("Press any key to wake").fetchSemanticsNodes().isNotEmpty()
-        }
+        // The wall goes quiet after 30 s without input (AMBIENT_MODE_THRESHOLD_MS, internal to the
+        // app). Quiet mode has no fixed text to wait for, so move the test clock past it.
+        composeRule.mainClock.advanceTimeBy(32_000L)
         composeRule.waitForIdle()
         saveRootScreenshot("03-quiet-mode")
     }

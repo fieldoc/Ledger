@@ -1,9 +1,12 @@
 package com.example.todowallapp.viewmodel
 
-import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.VoiceAddOptions
 import com.example.todowallapp.capture.VoiceCommandExecutor
 import com.example.todowallapp.capture.VoiceOutcome
@@ -680,24 +683,20 @@ class PhoneCaptureViewModel(
         connectivityMonitor.destroy()
     }
 
-    class Factory(
-        private val context: Context,
-        private val tasksRepository: TasksRepository,
-        private val geminiRepository: GeminiCaptureRepository,
-        private val geminiKeyStore: GeminiKeyStore,
-        private val pendingCaptureStore: PendingCaptureStore,
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            val appContext = context.applicationContext
-            return PhoneCaptureViewModel(
-                tasksRepository = tasksRepository,
-                geminiRepository = geminiRepository,
-                geminiKeyStore = geminiKeyStore,
-                pendingCaptureStore = pendingCaptureStore,
-                voiceCaptureManager = VoiceCaptureManager(appContext),
-                connectivityMonitor = ConnectivityMonitor(appContext)
-            ) as T
+    companion object {
+        /** Builds the ViewModel from the app-wide [com.example.todowallapp.di.AppContainer]. */
+        val Factory: ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val container = (this[APPLICATION_KEY] as TodoWallApplication).container
+                PhoneCaptureViewModel(
+                    tasksRepository = container.tasksRepository,
+                    geminiRepository = container.geminiCaptureRepository,
+                    geminiKeyStore = container.geminiKeyStore,
+                    pendingCaptureStore = container.pendingCaptureStore,
+                    voiceCaptureManager = container.createVoiceCaptureManager(),
+                    connectivityMonitor = container.createConnectivityMonitor()
+                )
+            }
         }
     }
 }

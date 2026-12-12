@@ -65,7 +65,7 @@ import com.example.todowallapp.ui.components.taskPickerResolveHeaderListIndex
 import com.example.todowallapp.ui.components.taskPickerResolveTask
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.utils.rememberLayoutDimensions
-import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.voice.VoiceInputState
 import java.time.DayOfWeek
 import java.time.LocalDate
