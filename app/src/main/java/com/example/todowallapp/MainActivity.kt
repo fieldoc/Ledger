@@ -52,8 +52,10 @@ import com.example.todowallapp.data.repository.GoogleCalendarRepository
 import com.example.todowallapp.data.repository.GoogleTasksRepository
 import com.example.todowallapp.data.repository.ModePreferenceRepository
 import com.example.todowallapp.data.model.WeatherCondition
+import com.example.todowallapp.data.repository.WallSettingsRepository
 import com.example.todowallapp.data.repository.WeatherRepository
 import com.example.todowallapp.security.GeminiKeyStore
+import com.example.todowallapp.util.ConnectivityMonitor
 import com.example.todowallapp.security.WeatherKeyStore
 import com.example.todowallapp.ui.components.PageIndicator
 import com.example.todowallapp.ui.components.PhoneSettingsSheet
@@ -76,6 +78,7 @@ import com.example.todowallapp.viewmodel.UndoAction
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
+import com.example.todowallapp.voice.VoiceCaptureManager
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -170,11 +173,15 @@ fun TaskWallApp(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
                     return TaskWallViewModel(
-                        context = appContext,
                         authManager = authManager,
                         tasksRepository = tasksRepository,
                         calendarRepository = calendarRepository,
-                        weatherRepository = weatherRepository
+                        geminiKeyStore = GeminiKeyStore(appContext),
+                        geminiCaptureRepository = GeminiCaptureRepository(),
+                        weatherRepository = weatherRepository,
+                        settingsRepository = WallSettingsRepository(appContext),
+                        voiceCaptureManager = VoiceCaptureManager(appContext),
+                        connectivityMonitor = ConnectivityMonitor(appContext)
                     ) as T
                 }
             }

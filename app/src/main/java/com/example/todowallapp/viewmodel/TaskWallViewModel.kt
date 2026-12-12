@@ -1,16 +1,17 @@
 package com.example.todowallapp.viewmodel
 
-import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.todowallapp.auth.AuthState
-import com.example.todowallapp.auth.GoogleAuthManager
+import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.auth.SignedInAccount
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.RescheduleRetryContext
+import com.example.todowallapp.capture.VoiceAddOptions
+import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
@@ -29,15 +30,16 @@ import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.data.model.TaskMetadata
+import com.example.todowallapp.data.model.TaskUrgency
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.WeatherCondition
 import com.example.todowallapp.data.repository.GoogleCalendarRepository
 import com.example.todowallapp.data.repository.GoogleTasksRepository
+import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.data.repository.WeatherRepository
 import com.example.todowallapp.data.repository.WallSettingsRepository
 import com.example.todowallapp.security.GeminiKeyStore
-import com.example.todowallapp.security.WeatherKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
 import com.example.todowallapp.util.suspendRunCatching
 import com.example.todowallapp.voice.VoiceCaptureManager
@@ -60,9 +62,14 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * UI State for the Task Wall screen
@@ -115,22 +122,27 @@ enum class ThemeMode {
 }
 
 /**
- * ViewModel for the Task Wall screen
+ * ViewModel for the Task Wall screen.
+ *
+ * Everything it depends on is passed in, so it holds no Context. [calendarRepository] is still
+ * the concrete Google class because [DayOrganizerCoordinator] takes that type.
+ * This ViewModel owns [voiceCaptureManager] and [connectivityMonitor] and releases both in
+ * [onCleared].
  */
 class TaskWallViewModel(
-    private val context: Context,
-    private val authManager: GoogleAuthManager,
-    private val tasksRepository: GoogleTasksRepository,
+    private val authManager: AuthManager,
+    private val tasksRepository: TasksRepository,
     private val calendarRepository: GoogleCalendarRepository,
-    private val geminiKeyStore: GeminiKeyStore = GeminiKeyStore(context),
-    private val geminiCaptureRepository: GeminiCaptureRepository = GeminiCaptureRepository(),
-    private val weatherRepository: WeatherRepository? = null,
+    private val geminiKeyStore: GeminiKeyStore,
+    private val geminiCaptureRepository: GeminiCaptureRepository,
+    private val weatherRepository: WeatherRepository?,
+    private val settingsRepository: WallSettingsRepository,
+    private val voiceCaptureManager: VoiceCaptureManager,
+    private val connectivityMonitor: ConnectivityMonitor,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TaskWallUiState())
     val uiState: StateFlow<TaskWallUiState> = _uiState.asStateFlow()
-    private val settingsRepository = WallSettingsRepository(context)
-    private val voiceCaptureManager = VoiceCaptureManager(context)
     val voiceState: StateFlow<VoiceInputState> = voiceCaptureManager.state
 
     // Undo state
@@ -139,7 +151,6 @@ class TaskWallViewModel(
     private var undoTimeoutJob: Job? = null
 
     // Connectivity monitoring
-    private val connectivityMonitor = ConnectivityMonitor(context)
     val isOnline: StateFlow<Boolean> = connectivityMonitor.isOnline
 
     // Settings state
@@ -201,22 +212,27 @@ class TaskWallViewModel(
     val weatherForecast: StateFlow<Map<LocalDate, WeatherCondition>> = _weatherForecast.asStateFlow()
 
     companion object {
+        private const val TAG = "TaskWallVM"
         private const val SILENT_SIGN_IN_TIMEOUT_MS = 3_000L
         private const val UNDO_TIMEOUT_MS = 5_000L
+        private const val PLAN_UNDO_TIMEOUT_MS = 8_000L
         private const val SYNC_FEEDBACK_CLEAR_MS = 3_000L
+        private const val NEW_EVENT_HIGHLIGHT_MS = 3_000L
+        private const val TRANSIENT_MESSAGE_MS = 2_000L
         private const val PROMOTION_ANCHOR_EXPIRY_MS = 7_200_000L
     }
 
     private var autoSyncJob: Job? = null
     private val refreshMutex = Mutex()
-    private val consecutiveSyncFailures = java.util.concurrent.atomic.AtomicInteger(0)
-    private val isReauthenticating = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val consecutiveSyncFailures = AtomicInteger(0)
+    private val isReauthenticating = AtomicBoolean(false)
     private val signInMutex = Mutex()
-    private val inFlightTaskIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val inFlightTaskIds = Collections.synchronizedSet(mutableSetOf<String>())
 
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
         voiceCaptureManager, geminiCaptureRepository, geminiKeyStore
     )
+    private val voiceCommandExecutor = VoiceCommandExecutor(tasksRepository)
 
     private val dayOrganizerCoordinator by lazy {
         DayOrganizerCoordinator(
@@ -232,7 +248,7 @@ class TaskWallViewModel(
     // Last sync success tracking
     private var syncFeedbackJob: Job? = null
     private var promotionAnchorExpiryJob: Job? = null
-    private var _promotionAnchor: PromotionAnchor? = null
+    private var promotionAnchor: PromotionAnchor? = null
 
     private val promotionTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -241,27 +257,10 @@ class TaskWallViewModel(
             if (tag == "grounding") {
                 _lastGroundingLatencyMs.value = ms
             }
-            android.util.Log.d("GeminiLatency", "[$tag] ${ms}ms")
+            Log.d(TAG, "GeminiLatency [$tag] ${ms}ms")
         }
         // Configure voice parsing — all voice input routes through Gemini intent classification.
-        val listProvider = {
-            _uiState.value.taskLists.map { list ->
-                ExistingListRef(id = list.id, title = list.title)
-            }
-        }
-        val taskProvider = {
-            _uiState.value.allTaskLists.flatMap { list ->
-                list.tasks.filter { it.parentId == null && !it.isCompleted }.map {
-                    ExistingTaskRef(id = it.id, title = it.title, listId = list.taskList.id)
-                }
-            }.take(30)
-        }
-        voiceParsingCoordinator.configure(
-            scope = viewModelScope,
-            listProvider = listProvider,
-            taskProvider = taskProvider,
-            listIdValidator = ::resolveKnownTaskListId
-        )
+        restoreVoicePipelineCallback()
 
         loadSettings()
         checkAuthState()
@@ -292,29 +291,42 @@ class TaskWallViewModel(
      */
     private fun refreshDayPlanningContext() {
         voiceParsingCoordinator.configureDayPlanningContext(
-            calendarEventsProvider = {
-                val today = java.time.LocalDate.now()
-                val events = calendarRepository.getEventsForDateRange(
-                    today, today, _uiState.value.selectedCalendarId
-                ).getOrElse { emptyMap() }
-                events[today]?.map { event ->
-                    if (event.isAllDay) "All day ${event.title} (all-day)"
-                    else {
-                        val start = event.startDateTime?.toLocalTime()
-                        val end = event.endDateTime?.toLocalTime()
-                        val fmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-                        val timeRange = "${start?.format(fmt) ?: "?"}-${end?.format(fmt) ?: "?"}"
-                        "$timeRange ${event.title}"
-                    }
-                } ?: emptyList()
-            },
-            weatherSummaryProvider = {
-                _weatherForecast.value[java.time.LocalDate.now()]?.name
-            },
+            calendarEventsProvider = { todaysEventSummaries() },
+            weatherSummaryProvider = { todaysWeatherName() },
             wakeHour = _sleepEndHour.value,
             sleepHour = _sleepStartHour.value
         )
     }
+
+    /** Today's events in the calendar the user has selected, as one line each for Gemini. */
+    private suspend fun todaysEventSummaries(): List<String> {
+        val today = LocalDate.now()
+        val events = calendarRepository.getEventsForDateRange(
+            today, today, _uiState.value.selectedCalendarId
+        ).getOrElse { emptyMap() }
+        val fmt = DateTimeFormatter.ofPattern("HH:mm")
+        return events[today]?.map { event ->
+            if (event.isAllDay) "All day ${event.title} (all-day)"
+            else {
+                val start = event.startDateTime?.toLocalTime()
+                val end = event.endDateTime?.toLocalTime()
+                "${start?.format(fmt) ?: "?"}-${end?.format(fmt) ?: "?"} ${event.title}"
+            }
+        } ?: emptyList()
+    }
+
+    private fun todaysWeatherName(): String? = _weatherForecast.value[LocalDate.now()]?.name
+
+    private fun existingListRefs(): List<ExistingListRef> =
+        _uiState.value.taskLists.map { list -> ExistingListRef(id = list.id, title = list.title) }
+
+    /** Open top-level tasks (at most 30) that Gemini may match a spoken command against. */
+    private fun openTaskRefs(): List<ExistingTaskRef> =
+        _uiState.value.allTaskLists.flatMap { list ->
+            list.tasks.filter { it.parentId == null && !it.isCompleted }.map {
+                ExistingTaskRef(id = it.id, title = it.title, listId = list.taskList.id)
+            }
+        }.take(30)
 
     /**
      * Load saved settings from DataStore
@@ -323,7 +335,7 @@ class TaskWallViewModel(
         viewModelScope.launch {
             val settings = suspendRunCatching { settingsRepository.load() }
                 .getOrElse { error ->
-                    android.util.Log.e("TaskWallViewModel", "DataStore read failed, using defaults", error)
+                    Log.e(TAG, "DataStore read failed, using defaults", error)
                     return@launch
                 }
             _sleepStartHour.value = settings.sleepStartHour
@@ -459,7 +471,7 @@ class TaskWallViewModel(
             },
             onFailure = { error ->
                 // If this is an auth error, re-throw so performRefresh can attempt re-auth
-                if (error is Exception && GoogleTasksRepository.isAuthError(error)) {
+                if (isAuthFailure(error)) {
                     _uiState.update { it.copy(isLoading = false) }
                     throw error
                 }
@@ -489,9 +501,7 @@ class TaskWallViewModel(
 
         // Check if any task fetch failed with an auth error — if so, re-throw for re-auth
         val authError = results.firstNotNullOfOrNull { (_, tasksResult) ->
-            tasksResult.exceptionOrNull()?.let { error ->
-                if (error is Exception && GoogleTasksRepository.isAuthError(error)) error else null
-            }
+            tasksResult.exceptionOrNull()?.takeIf { isAuthFailure(it) }
         }
         if (authError != null) throw authError
 
@@ -529,6 +539,20 @@ class TaskWallViewModel(
         }
     }
 
+    /** True when [error] is the 401 kind that a silent re-sign-in can fix. */
+    private fun isAuthFailure(error: Throwable): Boolean =
+        error is Exception && GoogleTasksRepository.isAuthError(error)
+
+    /**
+     * If [error] is an expired-token failure, starts a silent re-sign-in followed by a refresh.
+     * Returns true when it did, so the caller shows no error message of its own.
+     */
+    private suspend fun retryAfterAuthFailure(error: Throwable): Boolean {
+        if (!isAuthFailure(error)) return false
+        attemptReauthAndRetry { performRefresh(false) }
+        return true
+    }
+
     /**
      * Attempt silent re-authentication and retry the failed operation.
      * Uses isReauthenticating flag to prevent re-auth loops.
@@ -536,15 +560,15 @@ class TaskWallViewModel(
     private suspend fun attemptReauthAndRetry(action: suspend () -> Unit) {
         if (!isReauthenticating.compareAndSet(false, true)) return
         try {
-            Log.d("TaskWallVM", "Auth token expired, attempting silent re-authentication")
+            Log.d(TAG, "Auth token expired, attempting silent re-authentication")
             val result = authManager.silentSignIn()
             result.onSuccess { account ->
-                Log.d("TaskWallVM", "Silent re-auth succeeded, retrying operation")
+                Log.d(TAG, "Silent re-auth succeeded, retrying operation")
                 onSignedIn(account)
                 consecutiveSyncFailures.set(0)
                 action()
             }.onFailure { error ->
-                Log.e("TaskWallVM", "Silent re-auth failed: ${error.message}")
+                Log.e(TAG, "Silent re-auth failed: ${error.message}")
                 _uiState.update { it.copy(
                     error = "Session expired. Please sign in again.",
                     authState = AuthState.NotAuthenticated
@@ -593,46 +617,50 @@ class TaskWallViewModel(
                 _uiState.update { it.copy(isSyncing = true) }
             }
             try {
-                val selectedTaskListId = _uiState.value.selectedTaskListId
-                val selectedCalendarDate = _uiState.value.selectedCalendarDate
-                val hasCalendarScope = _uiState.value.hasCalendarScope
-
-                val (tasksLoaded, calendarLoaded) = coroutineScope {
-                    val tasksDeferred = async { loadTaskLists(selectedTaskListId) }
-                    val calendarDeferred = async {
-                        if (hasCalendarScope) {
-                            loadCalendarRangeInternal(_uiState.value.calendarViewMode, selectedCalendarDate)
-                        } else {
-                            true
-                        }
+                suspendRunCatching { syncTasksAndCalendar() }.getOrElse { error ->
+                    // Auth errors are re-thrown from loadTaskLists/loadTasksForAllLists
+                    if (isAuthFailure(error)) {
+                        Log.w(TAG, "Auth error during sync, attempting re-authentication", error)
+                        _uiState.update { it.copy(isSyncing = false) }
+                        attemptReauthAndRetry { performRefresh(showSyncIndicator) }
+                    } else {
+                        consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
                     }
-                    tasksDeferred.await() to calendarDeferred.await()
+                    false
                 }
-
-                val syncSuccess = tasksLoaded && calendarLoaded && (_uiState.value.lastSyncSuccess != false)
-                if (syncSuccess) {
-                    consecutiveSyncFailures.set(0)
-                } else {
-                    consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
-                }
-                // Refresh weather (cache handles throttling — only hits API every 3h)
-                if (syncSuccess) refreshWeather()
-                syncSuccess
-            } catch (e: Exception) {
-                // Auth errors are re-thrown from loadTaskLists/loadTasksForAllLists
-                if (GoogleTasksRepository.isAuthError(e)) {
-                    Log.w("TaskWallVM", "Auth error during sync, attempting re-authentication", e)
-                    _uiState.update { it.copy(isSyncing = false) }
-                    attemptReauthAndRetry { performRefresh(showSyncIndicator) }
-                    return@withLock false
-                }
-                // Non-auth exceptions: let the finally block clean up
-                consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
-                false
             } finally {
                 _uiState.update { it.copy(isSyncing = false) }
             }
         }
+    }
+
+    /** One sync pass: tasks and (when granted) calendar in parallel. Returns whether both loaded. */
+    private suspend fun syncTasksAndCalendar(): Boolean {
+        val selectedTaskListId = _uiState.value.selectedTaskListId
+        val selectedCalendarDate = _uiState.value.selectedCalendarDate
+        val hasCalendarScope = _uiState.value.hasCalendarScope
+
+        val (tasksLoaded, calendarLoaded) = coroutineScope {
+            val tasksDeferred = async { loadTaskLists(selectedTaskListId) }
+            val calendarDeferred = async {
+                if (hasCalendarScope) {
+                    loadCalendarRangeInternal(_uiState.value.calendarViewMode, selectedCalendarDate)
+                } else {
+                    true
+                }
+            }
+            tasksDeferred.await() to calendarDeferred.await()
+        }
+
+        val syncSuccess = tasksLoaded && calendarLoaded && (_uiState.value.lastSyncSuccess != false)
+        if (syncSuccess) {
+            consecutiveSyncFailures.set(0)
+        } else {
+            consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
+        }
+        // Refresh weather (cache handles throttling — only hits API every 3h)
+        if (syncSuccess) refreshWeather()
+        return syncSuccess
     }
 
     /**
@@ -662,12 +690,7 @@ class TaskWallViewModel(
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
             // Save undo state before completing
-            _undoState.value = UndoState(task = task, taskListId = taskListId)
-            undoTimeoutJob?.cancel()
-            undoTimeoutJob = viewModelScope.launch {
-                delay(UNDO_TIMEOUT_MS)
-                _undoState.value = null
-            }
+            showUndo(task, taskListId, UndoAction.COMPLETE)
 
             val completedTask = task.copy(isCompleted = true, completedAt = LocalDateTime.now())
 
@@ -691,11 +714,7 @@ class TaskWallViewModel(
                 applyTaskUpdate(task.id) { task }
                 _undoState.value = null
                 undoTimeoutJob?.cancel()
-                val exception = error as? Exception
-                if (exception != null && GoogleTasksRepository.isAuthError(exception)) {
-                    attemptReauthAndRetry { performRefresh(false) }
-                    return@launch
-                }
+                if (retryAfterAuthFailure(error)) return@launch
                 _uiState.update { it.copy(error = "Failed to complete task: ${error.message}") }
             }
         }
@@ -717,7 +736,7 @@ class TaskWallViewModel(
             parentId = completedTask.parentId,
             notes = encodedNotes
         ).onFailure { error ->
-            Log.w("TaskWallVM", "Failed to spawn recurrence for '${completedTask.title}': ${error.message}")
+            Log.w(TAG, "Failed to spawn recurrence for '${completedTask.title}': ${error.message}")
             _uiState.update { it.copy(error = "Recurring task created but next instance failed: ${error.message}") }
         }
         performRefresh(showSyncIndicator = false)
@@ -752,6 +771,16 @@ class TaskWallViewModel(
         }
     }
 
+    /** Shows the undo snackbar for [task] and hides it again after [UNDO_TIMEOUT_MS]. */
+    private fun showUndo(task: Task, taskListId: String, action: UndoAction) {
+        _undoState.value = UndoState(task = task, taskListId = taskListId, action = action)
+        undoTimeoutJob?.cancel()
+        undoTimeoutJob = viewModelScope.launch {
+            delay(UNDO_TIMEOUT_MS)
+            _undoState.value = null
+        }
+    }
+
     /**
      * Dismiss the undo snackbar without undoing
      */
@@ -783,11 +812,7 @@ class TaskWallViewModel(
                 inFlightTaskIds.remove(task.id)
                 // Revert on failure
                 applyTaskUpdate(task.id) { task }
-                val exception = error as? Exception
-                if (exception != null && GoogleTasksRepository.isAuthError(exception)) {
-                    attemptReauthAndRetry { performRefresh(false) }
-                    return@launch
-                }
+                if (retryAfterAuthFailure(error)) return@launch
                 _uiState.update { it.copy(error = "Failed to uncomplete task: ${error.message}") }
             }
         }
@@ -806,11 +831,7 @@ class TaskWallViewModel(
             result.onFailure { error ->
                 // Re-insert the task by restoring the snapshot
                 updateUiWithLists(_uiState.value, normalizeTaskLists(snapshotLists, LocalDate.now()))
-                val exception = error as? Exception
-                if (exception != null && GoogleTasksRepository.isAuthError(exception)) {
-                    attemptReauthAndRetry { performRefresh(false) }
-                    return@launch
-                }
+                if (retryAfterAuthFailure(error)) return@launch
                 _uiState.update { it.copy(error = "Failed to delete task: ${error.message}") }
             }
         }
@@ -858,306 +879,190 @@ class TaskWallViewModel(
         restoreVoicePipelineCallback()
     }
 
+    /**
+     * Runs the voice command the user is previewing. The Tasks API calls for ADD, COMPLETE, DELETE
+     * and AMEND go through [VoiceCommandExecutor]; the messages, undo and refresh stay here.
+     */
     fun confirmVoiceTasks(overrideListId: String? = null) {
         val currentState = voiceCaptureManager.state.value
         if (currentState !is VoiceInputState.Preview) return
         val response = currentState.response
 
         viewModelScope.launch {
-            val defaultListId = _uiState.value.selectedTaskListId
-                ?: _uiState.value.taskLists.firstOrNull()?.id
-
             when (response.intent) {
-                VoiceIntent.ADD -> {
-                    var anyFailed = false
-                    // Cache of newly created lists: newListName → created list ID
-                    val createdListCache = mutableMapOf<String, String>()
-                    // Cache of created parent tasks: sharedParentName → created task ID
-                    val createdParentCache = mutableMapOf<String, String>()
-
-                    for (task in response.tasks) {
-                        if (task.title.isBlank()) continue
-
-                        val listId = resolveKnownTaskListId(overrideListId)
-                            ?: resolveKnownTaskListId(task.targetListId)
-                            ?: task.newListName?.let { name ->
-                                // Reuse already-created list if same name appeared earlier
-                                createdListCache[name] ?: run {
-                                    tasksRepository.createTaskList(name).fold(
-                                        onSuccess = { created ->
-                                            createdListCache[name] = created.id
-                                            created.id
-                                        },
-                                        onFailure = {
-                                            anyFailed = true
-                                            null
-                                        }
-                                    )
-                                }
-                            }
-                            ?: defaultListId
-                            ?: continue
-
-                        // Resolve parent ID: explicit parentTaskId, or sharedParentName grouping
-                        val resolvedParentId = task.parentTaskId
-                            ?: task.sharedParentName?.let { parentName ->
-                                createdParentCache[parentName] ?: run {
-                                    // Check if parent already exists in this list
-                                    val existingParent = _uiState.value.allTaskLists
-                                        .firstOrNull { it.taskList.id == listId }
-                                        ?.tasks
-                                        ?.firstOrNull { it.title.equals(parentName, ignoreCase = true) && !it.isCompleted }
-                                    if (existingParent != null) {
-                                        createdParentCache[parentName] = existingParent.id
-                                        existingParent.id
-                                    } else {
-                                        // Create the parent task first
-                                        tasksRepository.createTask(
-                                            taskListId = listId,
-                                            title = parentName
-                                        ).fold(
-                                            onSuccess = { created ->
-                                                createdParentCache[parentName] = created.id
-                                                created.id
-                                            },
-                                            onFailure = {
-                                                anyFailed = true
-                                                null
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                        val encodedNotes = TaskMetadata.encode(
-                            null, task.recurrenceRule, task.priority,
-                            task.preferredTime?.name
-                        )
-                        val result = tasksRepository.createTask(
-                            taskListId = listId,
-                            title = task.title,
-                            dueDate = task.dueDate,
-                            parentId = resolvedParentId,
-                            notes = encodedNotes.ifEmpty { null }
-                        )
-                        if (result.isFailure) anyFailed = true
-                    }
-                    if (anyFailed) {
-                        voiceCaptureManager.setError("Some tasks failed to save")
-                    } else {
-                        voiceParsingCoordinator.clearMetadata()
-                        voiceCaptureManager.resetToIdle()
-                        refresh()
-                    }
-                }
-
-                VoiceIntent.COMPLETE -> {
-                    val targetTask = response.tasks.firstOrNull() ?: return@launch
-                    val targetId = targetTask.parentTaskId ?: return@launch
-                    val targetListId = findTaskListId(targetId) ?: return@launch
-                    // Find the actual Task object for undo support
-                    val actualTask = _uiState.value.allTaskLists
-                        .flatMap { it.tasks }
-                        .firstOrNull { it.id == targetId }
-                    tasksRepository.completeTask(targetListId, targetId).fold(
-                        onSuccess = {
-                            voiceParsingCoordinator.clearMetadata()
-                            voiceCaptureManager.resetToIdle()
-                            // Set undo state like encoder completion does
-                            if (actualTask != null) {
-                                _undoState.value = UndoState(
-                                    task = actualTask,
-                                    taskListId = targetListId,
-                                    action = UndoAction.COMPLETE
-                                )
-                                undoTimeoutJob?.cancel()
-                                undoTimeoutJob = viewModelScope.launch {
-                                    delay(UNDO_TIMEOUT_MS)
-                                    _undoState.value = null
-                                }
-                            }
-                            refresh()
-                        },
-                        onFailure = {
-                            voiceCaptureManager.setError("Failed to complete task")
-                        }
-                    )
-                }
-
-                VoiceIntent.DELETE -> {
-                    val targetTask = response.tasks.firstOrNull() ?: return@launch
-                    val targetId = targetTask.parentTaskId ?: return@launch
-                    val targetListId = findTaskListId(targetId) ?: return@launch
-                    // Find the actual Task object for undo support
-                    val actualTask = _uiState.value.allTaskLists
-                        .flatMap { it.tasks }
-                        .firstOrNull { it.id == targetId }
-                    tasksRepository.deleteTask(targetListId, targetId).fold(
-                        onSuccess = {
-                            voiceParsingCoordinator.clearMetadata()
-                            voiceCaptureManager.resetToIdle()
-                            // Set undo state so deletion can be reversed
-                            if (actualTask != null) {
-                                _undoState.value = UndoState(
-                                    task = actualTask,
-                                    taskListId = targetListId,
-                                    action = UndoAction.DELETE
-                                )
-                                undoTimeoutJob?.cancel()
-                                undoTimeoutJob = viewModelScope.launch {
-                                    delay(UNDO_TIMEOUT_MS)
-                                    _undoState.value = null
-                                }
-                            }
-                            refresh()
-                        },
-                        onFailure = {
-                            voiceCaptureManager.setError("Failed to delete task")
-                        }
-                    )
-                }
-
-                VoiceIntent.RESCHEDULE -> {
-                    val task = response.tasks.firstOrNull() ?: run {
-                        voiceCaptureManager.setError("Couldn't find that task")
-                        return@launch
-                    }
-                    val targetId = task.parentTaskId ?: run {
-                        voiceCaptureManager.setError("Couldn't identify which task to reschedule")
-                        return@launch
-                    }
-                    val targetListId = findTaskListId(targetId) ?: run {
-                        voiceCaptureManager.setError("Couldn't find that task in your lists")
-                        return@launch
-                    }
-                    voiceParsingCoordinator.clearMetadata()
-                    voiceCaptureManager.resetToIdle()
-                    tasksRepository.updateTaskDueDate(targetListId, targetId, task.dueDate).fold(
-                        onSuccess = {
-                            val dateLabel = if (task.dueDate == null) "cleared"
-                                           else task.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("EEE MMM d"))
-                            setTransientMessage("Moved to $dateLabel")
-                            refresh()
-                        },
-                        onFailure = {
-                            voiceCaptureManager.setError("Failed to reschedule task")
-                        }
-                    )
-                }
-
-                VoiceIntent.QUERY -> {
-                    voiceParsingCoordinator.clearMetadata()
-                    voiceCaptureManager.resetToIdle()
-                    // Build a summary of pending tasks for the user
-                    val allPending = _uiState.value.allTaskLists
-                        .flatMap { it.tasks }
-                        .filter { !it.isCompleted }
-                    val today = LocalDate.now()
-                    val overdue = allPending.count { it.getUrgencyLevel(today) == com.example.todowallapp.data.model.TaskUrgency.OVERDUE }
-                    val dueToday = allPending.count { it.getUrgencyLevel(today) == com.example.todowallapp.data.model.TaskUrgency.DUE_TODAY }
-                    val nextDue = allPending
-                        .filter { it.dueDate != null }
-                        .minByOrNull { it.dueDate!! }
-                    val summary = buildString {
-                        append("${allPending.size} pending task${if (allPending.size != 1) "s" else ""}")
-                        if (overdue > 0) append(" \u00B7 $overdue overdue")
-                        if (dueToday > 0) append(" \u00B7 $dueToday due today")
-                        if (nextDue != null) {
-                            append(" \u00B7 Next: ${nextDue.title}")
-                        }
-                    }
-                    setTransientMessage(summary)
-                }
-
-                VoiceIntent.AMEND -> {
-                    // Amend: treat as a new ADD with the corrected task
-                    val task = response.tasks.firstOrNull()
-                    if (task != null && task.title.isNotBlank()) {
-                        val listId = resolveKnownTaskListId(overrideListId)
-                            ?: resolveKnownTaskListId(task.targetListId)
-                            ?: task.newListName?.let { name ->
-                                tasksRepository.createTaskList(name).getOrNull()?.id
-                            }
-                            ?: defaultListId
-                            ?: return@launch
-                        val encodedNotes = TaskMetadata.encode(
-                            null, task.recurrenceRule, task.priority,
-                            task.preferredTime?.name
-                        )
-                        tasksRepository.createTask(
-                            taskListId = listId,
-                            title = task.title,
-                            dueDate = task.dueDate,
-                            parentId = task.parentTaskId,
-                            notes = encodedNotes.ifEmpty { null }
-                        ).fold(
-                            onSuccess = {
-                                voiceParsingCoordinator.clearMetadata()
-                                voiceCaptureManager.resetToIdle()
-                                refresh()
-                            },
-                            onFailure = {
-                                voiceCaptureManager.setError("Failed to save task")
-                            }
-                        )
-                    }
-                }
-
-                VoiceIntent.DAY_PLAN -> {
-                    if (!_uiState.value.hasCalendarScope) {
-                        voiceCaptureManager.setError("Day planning requires calendar access. Grant permission in Settings.")
-                        return@launch
-                    }
-                    voiceParsingCoordinator.clearMetadata()
-                    voiceCaptureManager.resetToIdle()
-                    dayOrganizerCoordinator.generatePlan(
-                        transcription = response.rawTranscript,
-                        scope = viewModelScope,
-                        listProvider = {
-                            _uiState.value.taskLists.map { list ->
-                                ExistingListRef(id = list.id, title = list.title)
-                            }
-                        },
-                        taskProvider = {
-                            _uiState.value.allTaskLists.flatMap { list ->
-                                list.tasks.filter { it.parentId == null && !it.isCompleted }.map { task ->
-                                    ExistingTaskRef(
-                                        id = task.id, title = task.title, listId = list.taskList.id,
-                                        listTitle = list.taskList.title, dueDate = task.dueDate,
-                                        priority = task.priority, preferredTime = task.preferredTime,
-                                        recurrenceInfo = task.recurrenceRule?.toHumanReadable()
-                                    )
-                                }
-                            }.take(40)
-                        },
-                        eventsProvider = {
-                            val today = java.time.LocalDate.now()
-                            val events = calendarRepository.getEventsForDateRange(
-                                today, today, _uiState.value.selectedCalendarId
-                            ).getOrElse { emptyMap() }
-                            events[today]?.map { event ->
-                                if (event.isAllDay) "All day ${event.title} (all-day)"
-                                else {
-                                    val start = event.startDateTime?.toLocalTime()
-                                    val end = event.endDateTime?.toLocalTime()
-                                    val fmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-                                    "${start?.format(fmt) ?: "?"}-${end?.format(fmt) ?: "?"} ${event.title}"
-                                }
-                            } ?: emptyList()
-                        },
-                        selectedCalendarId = _uiState.value.selectedCalendarId,
-                        weatherProvider = { _weatherForecast.value[java.time.LocalDate.now()]?.name },
-                        wakeHour = _sleepEndHour.value,
-                        sleepHour = _sleepStartHour.value,
-                        focusedListTitle = _uiState.value.selectedTaskListTitle.takeIf {
-                            _uiState.value.selectedTaskListId != null
-                        },
-                        energyProfile = _energyProfile.value
-                    )
-                }
+                VoiceIntent.ADD -> addTasksFromVoice(response, overrideListId)
+                VoiceIntent.COMPLETE -> completeTaskFromVoice(response)
+                VoiceIntent.DELETE -> deleteTaskFromVoice(response)
+                VoiceIntent.RESCHEDULE -> rescheduleFromVoice(response)
+                VoiceIntent.QUERY -> answerQueryFromVoice()
+                VoiceIntent.AMEND -> amendTaskFromVoice(response, overrideListId)
+                VoiceIntent.DAY_PLAN -> planDayFromVoice(response)
             }
         }
     }
+
+    /** Clears the parsed command and returns the voice overlay to idle, after a command succeeded. */
+    private fun finishVoiceCommand() {
+        voiceParsingCoordinator.clearMetadata()
+        voiceCaptureManager.resetToIdle()
+    }
+
+    private fun voiceAddOptions(overrideListId: String?) = VoiceAddOptions(
+        overrideListId = overrideListId,
+        defaultListId = _uiState.value.selectedTaskListId
+            ?: _uiState.value.taskLists.firstOrNull()?.id,
+        resolveKnownListId = ::resolveKnownTaskListId,
+        findOpenParentId = { listId, title ->
+            _uiState.value.allTaskLists
+                .firstOrNull { it.taskList.id == listId }
+                ?.tasks
+                ?.firstOrNull { it.title.equals(title, ignoreCase = true) && !it.isCompleted }
+                ?.id
+        },
+        encodeMetadata = true
+    )
+
+    private suspend fun addTasksFromVoice(response: ParsedVoiceResponse, overrideListId: String?) {
+        val outcome = voiceCommandExecutor.add(response, voiceAddOptions(overrideListId))
+        if (outcome is VoiceOutcome.Failed) {
+            voiceCaptureManager.setError("Some tasks failed to save")
+        } else {
+            finishVoiceCommand()
+            refresh()
+        }
+    }
+
+    private suspend fun completeTaskFromVoice(response: ParsedVoiceResponse) {
+        val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId) ?: return
+        // Find the actual Task object for undo support
+        val actualTask = findTask(target.taskId)
+        if (voiceCommandExecutor.complete(target) is VoiceOutcome.Done) {
+            finishVoiceCommand()
+            // Set undo state like encoder completion does
+            if (actualTask != null) showUndo(actualTask, target.taskListId, UndoAction.COMPLETE)
+            refresh()
+        } else {
+            voiceCaptureManager.setError("Failed to complete task")
+        }
+    }
+
+    private suspend fun deleteTaskFromVoice(response: ParsedVoiceResponse) {
+        val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId) ?: return
+        // Find the actual Task object for undo support
+        val actualTask = findTask(target.taskId)
+        if (voiceCommandExecutor.delete(target) is VoiceOutcome.Done) {
+            finishVoiceCommand()
+            // Set undo state so deletion can be reversed
+            if (actualTask != null) showUndo(actualTask, target.taskListId, UndoAction.DELETE)
+            refresh()
+        } else {
+            voiceCaptureManager.setError("Failed to delete task")
+        }
+    }
+
+    /**
+     * Moves a task's due date, from either the preview card's confirm or the automatic
+     * high-confidence path in [observeVoiceState].
+     */
+    private suspend fun rescheduleFromVoice(response: ParsedVoiceResponse) {
+        val task = response.tasks.firstOrNull() ?: run {
+            voiceCaptureManager.setError("Couldn't find that task")
+            return
+        }
+        val targetId = task.parentTaskId ?: run {
+            voiceCaptureManager.setError("Couldn't identify which task to reschedule")
+            return
+        }
+        val targetListId = findTaskListId(targetId) ?: run {
+            voiceCaptureManager.setError("Couldn't find that task in your lists")
+            return
+        }
+        finishVoiceCommand()
+        tasksRepository.updateTaskDueDate(targetListId, targetId, task.dueDate).fold(
+            onSuccess = {
+                val dateLabel = task.dueDate?.format(DateTimeFormatter.ofPattern("EEE MMM d")) ?: "cleared"
+                setTransientMessage("Moved to $dateLabel")
+                refresh()
+            },
+            onFailure = {
+                voiceCaptureManager.setError("Failed to reschedule task")
+            }
+        )
+    }
+
+    /** QUERY: shows a one-line summary of the pending tasks. */
+    private fun answerQueryFromVoice() {
+        finishVoiceCommand()
+        val allPending = _uiState.value.allTaskLists
+            .flatMap { it.tasks }
+            .filter { !it.isCompleted }
+        val today = LocalDate.now()
+        val overdue = allPending.count { it.getUrgencyLevel(today) == TaskUrgency.OVERDUE }
+        val dueToday = allPending.count { it.getUrgencyLevel(today) == TaskUrgency.DUE_TODAY }
+        val nextDue = allPending
+            .filter { it.dueDate != null }
+            .minByOrNull { it.dueDate ?: LocalDate.MAX }
+        val summary = buildString {
+            append("${allPending.size} pending task${if (allPending.size != 1) "s" else ""}")
+            if (overdue > 0) append(" \u00B7 $overdue overdue")
+            if (dueToday > 0) append(" \u00B7 $dueToday due today")
+            if (nextDue != null) {
+                append(" \u00B7 Next: ${nextDue.title}")
+            }
+        }
+        setTransientMessage(summary)
+    }
+
+    /** AMEND: treated as a new ADD with the corrected task. */
+    private suspend fun amendTaskFromVoice(response: ParsedVoiceResponse, overrideListId: String?) {
+        when (voiceCommandExecutor.amend(response, voiceAddOptions(overrideListId))) {
+            VoiceOutcome.Done -> {
+                finishVoiceCommand()
+                refresh()
+            }
+            is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to save task")
+            VoiceOutcome.NothingToDo -> Unit
+        }
+    }
+
+    private fun planDayFromVoice(response: ParsedVoiceResponse) {
+        if (!_uiState.value.hasCalendarScope) {
+            voiceCaptureManager.setError("Day planning requires calendar access. Grant permission in Settings.")
+            return
+        }
+        finishVoiceCommand()
+        dayOrganizerCoordinator.generatePlan(
+            transcription = response.rawTranscript,
+            scope = viewModelScope,
+            listProvider = ::existingListRefs,
+            taskProvider = {
+                _uiState.value.allTaskLists.flatMap { list ->
+                    list.tasks.filter { it.parentId == null && !it.isCompleted }.map { task ->
+                        ExistingTaskRef(
+                            id = task.id, title = task.title, listId = list.taskList.id,
+                            listTitle = list.taskList.title, dueDate = task.dueDate,
+                            priority = task.priority, preferredTime = task.preferredTime,
+                            recurrenceInfo = task.recurrenceRule?.toHumanReadable()
+                        )
+                    }
+                }.take(40)
+            },
+            eventsProvider = { todaysEventSummaries() },
+            selectedCalendarId = _uiState.value.selectedCalendarId,
+            weatherProvider = { todaysWeatherName() },
+            wakeHour = _sleepEndHour.value,
+            sleepHour = _sleepStartHour.value,
+            focusedListTitle = _uiState.value.selectedTaskListTitle.takeIf {
+                _uiState.value.selectedTaskListId != null
+            },
+            energyProfile = _energyProfile.value
+        )
+    }
+
+    private fun findTask(taskId: String): Task? =
+        _uiState.value.allTaskLists
+            .flatMap { it.tasks }
+            .firstOrNull { it.id == taskId }
 
     private fun findTaskListId(taskId: String): String? {
         return _uiState.value.allTaskLists
@@ -1178,7 +1083,7 @@ class TaskWallViewModel(
         _uiState.update { it.copy(transientMessage = message) }
         transientMessageJob?.cancel()
         transientMessageJob = viewModelScope.launch {
-            delay(2000)
+            delay(TRANSIENT_MESSAGE_MS)
             _uiState.update { it.copy(transientMessage = null) }
         }
     }
@@ -1196,38 +1101,10 @@ class TaskWallViewModel(
                 if (state is VoiceInputState.Preview &&
                     state.response.intent == VoiceIntent.RESCHEDULE &&
                     (state.response.tasks.firstOrNull()?.confidence ?: 0f) > 0.70f) {
-                    autoConfirmReschedule(state.response)
+                    rescheduleFromVoice(state.response)
                 }
             }
         }
-    }
-
-    private suspend fun autoConfirmReschedule(response: ParsedVoiceResponse) {
-        val task = response.tasks.firstOrNull() ?: run {
-            voiceCaptureManager.setError("Couldn't find that task")
-            return
-        }
-        val targetId = task.parentTaskId ?: run {
-            voiceCaptureManager.setError("Couldn't identify which task to reschedule")
-            return
-        }
-        val targetListId = findTaskListId(targetId) ?: run {
-            voiceCaptureManager.setError("Couldn't find that task in your lists")
-            return
-        }
-        voiceCaptureManager.resetToIdle()
-        voiceParsingCoordinator.clearMetadata()
-        tasksRepository.updateTaskDueDate(targetListId, targetId, task.dueDate).fold(
-            onSuccess = {
-                val dateLabel = if (task.dueDate == null) "cleared"
-                               else task.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("EEE MMM d"))
-                setTransientMessage("Moved to $dateLabel")
-                refresh()
-            },
-            onFailure = {
-                voiceCaptureManager.setError("Failed to reschedule task")
-            }
-        )
     }
 
     /**
@@ -1280,15 +1157,15 @@ class TaskWallViewModel(
                     // Set recently-created IDs for highlight animation (clear after 3s)
                     _recentlyCreatedEventIds.value = createdIds.toSet()
                     viewModelScope.launch {
-                        delay(3_000)
+                        delay(NEW_EVENT_HIGHLIGHT_MS)
                         _recentlyCreatedEventIds.value = emptySet()
                     }
 
-                    // Set plan undo state with 8-second timeout
+                    // Set plan undo state with the 8-second timeout
                     _planUndoState.value = PlanUndoState(eventCount = count, eventIds = createdIds)
                     planUndoTimeoutJob?.cancel()
                     planUndoTimeoutJob = viewModelScope.launch {
-                        delay(8_000)
+                        delay(PLAN_UNDO_TIMEOUT_MS)
                         _planUndoState.value = null
                     }
 
@@ -1381,7 +1258,7 @@ class TaskWallViewModel(
     /** Exposes transient adjustment error messages from the coordinator for UI toast display. */
     val dayOrganizerAdjustmentErrors = dayOrganizerCoordinator.adjustmentErrors
 
-    fun retryFailedDayPlanBlocks(blocks: List<com.example.todowallapp.data.model.PlanBlock>) {
+    fun retryFailedDayPlanBlocks(blocks: List<PlanBlock>) {
         viewModelScope.launch {
             dayOrganizerCoordinator.retryFailedBlocks(blocks)
                 .onSuccess { count ->
@@ -1400,27 +1277,14 @@ class TaskWallViewModel(
     private fun restoreVoicePipelineCallback() {
         voiceParsingCoordinator.configure(
             scope = viewModelScope,
-            listProvider = {
-                _uiState.value.taskLists.map { list ->
-                    ExistingListRef(id = list.id, title = list.title)
-                }
-            },
-            taskProvider = {
-                _uiState.value.allTaskLists.flatMap { list ->
-                    list.tasks.filter { it.parentId == null && !it.isCompleted }.map {
-                        ExistingTaskRef(id = it.id, title = it.title, listId = list.taskList.id)
-                    }
-                }.take(30)
-            },
+            listProvider = ::existingListRefs,
+            taskProvider = ::openTaskRefs,
             listIdValidator = ::resolveKnownTaskListId
         )
     }
 
     fun completeTaskById(taskId: String) {
-        val task = _uiState.value.allTaskLists
-            .flatMap { it.tasks }
-            .firstOrNull { it.id == taskId }
-            ?: return
+        val task = findTask(taskId) ?: return
         completeTask(task)
     }
 
@@ -1456,10 +1320,7 @@ class TaskWallViewModel(
 
     fun reschedulePromotedEvent(event: CalendarEvent) {
         val sourceTaskId = event.sourceTaskId ?: return
-        val task = _uiState.value.allTaskLists
-            .flatMap { it.tasks }
-            .firstOrNull { it.id == sourceTaskId }
-            ?: return
+        val task = findTask(sourceTaskId) ?: return
         openPromotionDraft(task, event.startDateTime)
     }
 
@@ -1497,13 +1358,13 @@ class TaskWallViewModel(
             CalendarViewMode.MONTH -> {
                 val firstOfMonth = anchor.withDayOfMonth(1)
                 val gridStart = firstOfMonth.with(
-                    java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.SUNDAY)
+                    TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)
                 )
                 val lastOfMonth = firstOfMonth.with(
-                    java.time.temporal.TemporalAdjusters.lastDayOfMonth()
+                    TemporalAdjusters.lastDayOfMonth()
                 )
                 val gridEnd = lastOfMonth.with(
-                    java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SATURDAY)
+                    TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)
                 )
                 Pair(gridStart, gridEnd)
             }
@@ -1581,7 +1442,7 @@ class TaskWallViewModel(
             ?: GoogleCalendarRepository.PRIMARY_CALENDAR_ID
 
         val defaultStart = prefilledStartTime
-            ?: _promotionAnchor?.endsAt
+            ?: promotionAnchor?.endsAt
             ?: nextQuarterHour(LocalDateTime.now())
 
         val duration = prefilledDurationMinutes
@@ -1673,7 +1534,7 @@ class TaskWallViewModel(
                         updatedScheduleMap[draft.task.id] = event.id
                         val updatedScheduleTimes = state.scheduledTaskTimes.toMutableMap()
                         updatedScheduleTimes[draft.task.id] = draft.startDateTime
-                        _promotionAnchor = PromotionAnchor(
+                        promotionAnchor = PromotionAnchor(
                             previousEventTitle = event.title,
                             endsAt = event.endDateTime ?: draft.endDateTime
                         )
@@ -1827,7 +1688,7 @@ class TaskWallViewModel(
         promotionAnchorExpiryJob?.cancel()
         promotionAnchorExpiryJob = viewModelScope.launch {
             delay(PROMOTION_ANCHOR_EXPIRY_MS)
-            _promotionAnchor = null
+            promotionAnchor = null
         }
     }
 
@@ -2085,12 +1946,7 @@ class TaskWallViewModel(
         viewModelScope.launch {
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
-            _undoState.value = UndoState(task = task, taskListId = taskListId)
-            undoTimeoutJob?.cancel()
-            undoTimeoutJob = viewModelScope.launch {
-                delay(UNDO_TIMEOUT_MS)
-                _undoState.value = null
-            }
+            showUndo(task, taskListId, UndoAction.COMPLETE)
 
             val completedTask = task.copy(isCompleted = true, completedAt = LocalDateTime.now())
             inFlightTaskIds.add(task.id)
@@ -2113,7 +1969,6 @@ class TaskWallViewModel(
     }
 
     override fun onCleared() {
-        super.onCleared()
         autoSyncJob?.cancel()
         voiceParsingCoordinator.destroy()
         undoTimeoutJob?.cancel()
@@ -2163,30 +2018,5 @@ class TaskWallViewModel(
         geminiKeyStore.clearApiKey()
         _geminiKeyPresent.value = false
         _geminiKeyError.value = null
-    }
-
-    /**
-     * Factory for creating the ViewModel with dependencies
-     */
-    class Factory(
-        private val context: Context
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            val authManager = GoogleAuthManager(context)
-            val tasksRepository = GoogleTasksRepository(context)
-            val calendarRepository = GoogleCalendarRepository(context)
-            val geminiKeyStore = GeminiKeyStore(context)
-            val weatherKeyStore = WeatherKeyStore(context)
-            val geminiCaptureRepository = GeminiCaptureRepository()
-            return TaskWallViewModel(
-                context = context,
-                authManager = authManager,
-                tasksRepository = tasksRepository,
-                calendarRepository = calendarRepository,
-                geminiKeyStore = geminiKeyStore,
-                geminiCaptureRepository = geminiCaptureRepository
-            ) as T
-        }
     }
 }
