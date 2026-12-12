@@ -38,7 +38,7 @@ class GeminiCaptureRepositoryTest {
 
         val repository = GeminiCaptureRepository(
             apiClient = object : GeminiApiClient {
-                override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
                     prompts += extractPromptText(requestBody)
                     return responses.removeFirst()
                 }
@@ -63,7 +63,7 @@ class GeminiCaptureRepositoryTest {
     fun `accepts commentary wrapped json from gemini response`() = runBlocking {
         val repository = GeminiCaptureRepository(
             apiClient = object : GeminiApiClient {
-                override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiApiResponse(
+                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiApiResponse(
                     """
                     Here is the parsed result:
                     ```json
@@ -152,7 +152,7 @@ class GeminiCaptureRepositoryTest {
 
         val repository = GeminiCaptureRepository(
             apiClient = object : GeminiApiClient {
-                override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiResponse
+                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiResponse
             }
         )
 
@@ -225,7 +225,7 @@ class GeminiCaptureRepositoryTest {
 
         val repository = GeminiCaptureRepository(
             apiClient = object : GeminiApiClient {
-                override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiResponse
+                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiResponse
             }
         )
 
@@ -247,7 +247,7 @@ class GeminiCaptureRepositoryTest {
         var capturedPrompt = ""
         val repository = GeminiCaptureRepository(
             apiClient = object : GeminiApiClient {
-                override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
                     capturedPrompt = extractSystemInstruction(requestBody)
                     return geminiApiResponse("""{"intent":"add","tasks":[{"title":"Test","confidence":0.9,"priority":"normal"}]}""")
                 }

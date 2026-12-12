@@ -29,7 +29,7 @@ class GeminiErrorMappingTest {
     @Test
     fun `503 surfaces as GeminiError Overloaded after retries`() {
         val client = object : GeminiApiClient {
-            override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+            override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
                 throw GeminiError.Overloaded(503, "model overloaded")
             }
         }
@@ -43,7 +43,7 @@ class GeminiErrorMappingTest {
     fun `401 surfaces as GeminiError BadApiKey without retries`() {
         var calls = 0
         val client = object : GeminiApiClient {
-            override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+            override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
                 calls++
                 throw GeminiError.BadApiKey("bad key")
             }
@@ -64,5 +64,11 @@ class GeminiErrorMappingTest {
         assertTrue(mapResponseCodeToError(503, "x") is GeminiError.Overloaded)
         assertTrue(mapResponseCodeToError(418, "x") is GeminiError.Unknown)
         assertEquals(503, (mapResponseCodeToError(503, "x") as GeminiError.Overloaded).httpCode)
+    }
+
+    @Test
+    fun `sanitizeErrorMessage hides the api key and leaves a blank key alone`() {
+        assertEquals("key *** rejected", sanitizeErrorMessage("key SECRET rejected", "SECRET"))
+        assertEquals("nothing to hide", sanitizeErrorMessage("nothing to hide", ""))
     }
 }

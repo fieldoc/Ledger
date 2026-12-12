@@ -22,7 +22,7 @@ class GeminiFallbackChainTest {
     fun `Overloaded on primary triggers fallback to gemini-2_5-flash`() = runBlocking {
         val modelsCalled = mutableListOf<String>()
         val client = object : GeminiApiClient {
-            override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+            override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
                 modelsCalled += config.model
                 return if (config.model == "gemini-3.1-flash-lite-preview") {
                     throw GeminiError.Overloaded(503, "busy")
@@ -48,7 +48,7 @@ class GeminiFallbackChainTest {
     fun `BadApiKey on primary does NOT trigger fallback`() = runBlocking {
         val modelsCalled = mutableListOf<String>()
         val client = object : GeminiApiClient {
-            override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+            override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
                 modelsCalled += config.model
                 throw GeminiError.BadApiKey("bad key")
             }
@@ -70,7 +70,7 @@ class GeminiFallbackChainTest {
     @Test
     fun `Overloaded on both primary and fallback surfaces primary error`() = runBlocking {
         val client = object : GeminiApiClient {
-            override fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+            override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
                 throw GeminiError.Overloaded(503, "busy on ${config.model}")
             }
         }

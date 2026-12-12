@@ -1,0 +1,568 @@
+package com.example.todowallapp.capture.repository
+
+import com.example.todowallapp.capture.repository.GeminiCaptureRepository.Companion.DAY_PLAN_SCHEMA
+import com.example.todowallapp.capture.repository.GeminiCaptureRepository.Companion.LIST_CAPTURE_SCHEMA
+import com.example.todowallapp.capture.repository.GeminiCaptureRepository.Companion.VOICE_RESPONSE_SCHEMA
+import com.example.todowallapp.capture.repository.GeminiCaptureRepository.Companion.buildGenerationConfig
+import com.example.todowallapp.data.model.EnergyProfile
+import com.example.todowallapp.data.model.TaskPriority
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+// The four prompt builders. Their text is what Gemini parses voice and day plans
+// from, so wording, spacing and blank lines inside the raw strings must not change.
+
+internal fun createDayPlanGeminiPrompt(
+    rawTranscription: String,
+    existingEvents: List<String>,
+    existingTasks: List<ExistingTaskRef>,
+    targetDate: LocalDate,
+    currentTime: LocalTime,
+    weatherForecast: String? = null,
+    wakeHour: Int = 7,
+    sleepHour: Int = 23,
+    focusedListTitle: String? = null,
+    groundingContext: String? = null,
+    energyProfile: EnergyProfile = EnergyProfile.BALANCED
+): GeminiPrompt {
+    val wakeTime = String.format(Locale.ROOT, "%02d:00", wakeHour)
+    val sleepTime = String.format(Locale.ROOT, "%02d:00", sleepHour)
+    val noonHour = maxOf(wakeHour + 1, 12) // ensure noon is after wake
+
+    val timeContext = if (targetDate == LocalDate.now()) {
+        "Start scheduling from ${currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))} (round to next half-hour)."
+    } else {
+        "Start scheduling from $wakeTime (morning)."
+    }
+
+    val dayOfWeek = targetDate.dayOfWeek
+    val isWeekend = dayOfWeek == DayOfWeek.SATURDAY || dayOfWeek == DayOfWeek.SUNDAY
+    val dayTypeLabel = if (isWeekend) "WEEKEND" else "WEEKDAY"
+
+    val weatherRule = if (!weatherForecast.isNullOrEmpty()) """
+11. Weather-aware scheduling: today's forecast is $weatherForecast. If weather is bad (RAIN, SNOW, STORM), prefer indoor tasks and avoid outdoor errands. If clear, outdoor errands and exercise are fine."""
+    else ""
+
+    val weekendRule = if (isWeekend) """
+${if (weatherRule.isNotEmpty()) "12" else "11"}. Weekend scheduling: be more relaxed — larger leisure blocks are normal. Don't assume work obligations unless the user mentions them."""
+    else """
+${if (weatherRule.isNotEmpty()) "12" else "11"}. Weekday scheduling: assume the user may have work obligations. Schedule personal tasks around work hours unless told otherwise."""
+
+    val energyCurveRule = when (energyProfile) {
+        EnergyProfile.MORNING_PERSON -> "Energy profile: MORNING PERSON. Schedule ACTIVE/DEEP_WORK tasks during peak hours ($wakeTime–${String.format(Locale.ROOT, "%02d:00", noonHour)}), PASSIVE/LEISURE in the evening (after 17:00). HEALTH (exercise) works well in the morning."
+        EnergyProfile.NIGHT_OWL -> "Energy profile: NIGHT OWL. Schedule ACTIVE/DEEP_WORK tasks in the late morning and afternoon (11:00–18:00), PASSIVE tasks in the early morning. HEALTH (exercise) works well in the afternoon or evening."
+        EnergyProfile.BALANCED -> "Energy profile: BALANCED. Schedule ACTIVE/DEEP_WORK tasks during mid-morning to early afternoon ($wakeTime–15:00), PASSIVE/LEISURE in the evening (after 17:00)."
+    }
+
+    val systemInstruction = """
+You are a day planning assistant. The user described what they want to accomplish today.
+Produce a time-blocked schedule as a JSON object.
+
+RULES:
+1. NEVER move or modify existing calendar events. Include them in the output with isExistingEvent=true.
+2. Categorize each NEW block using these categories:
+   - ACTIVE: cognitively demanding work tasks
+   - PASSIVE: low-attention tasks (laundry, waiting)
+   - DEEP_WORK: focused creative/analytical work requiring uninterrupted time (2+ hour blocks preferred)
+   - ERRAND: location-based tasks (bank, grocery, post office)
+   - MEETING: calls, video meetings, in-person meetings
+   - SOCIAL: hangouts, social events
+   - HEALTH: exercise, medical appointments, wellness
+   - MEAL: breakfast, lunch, dinner, cooking
+   - BREAK: rest periods, coffee breaks (schedule every 2-3 hours of continuous work)
+   - COMMUTE: travel time between locations
+   - LEISURE: reading, walks, relaxation
+3. $energyCurveRule ERRAND blocks should cluster together to minimize travel. COMMUTE blocks should buffer location changes. Available hours: $wakeTime–$sleepTime.
+4. MEAL blocks at natural meal windows: breakfast $wakeTime–${String.format(Locale.ROOT, "%02d:00", wakeHour + 2)}, lunch 12:00–14:00, dinner 18:00–20:00.
+5. For PASSIVE tasks with follow-up (e.g., laundry needs changeover), add a notes field and schedule a brief follow-up block at the appropriate time.
+6. Estimate durations reasonably. If the user provided durations, use them. Common defaults: dog walk 30min, run 30-45min, bank 30min, grocery 45min, phone call 20-30min.
+7. If the user mentioned an existing Google Task by name (fuzzy match), set sourceTaskId to the task ID and sourceTaskListId to the list ID. Otherwise leave null. Respect task metadata: HIGH priority tasks should be scheduled earlier; tasks with a preferred time (morning/afternoon/evening) should be placed accordingly.
+8. Leave at least 15 minutes buffer between blocks that require location changes. Use COMMUTE category for travel time > 15 minutes.
+9. Return confidence 0.0-1.0 for overall plan AND per-block confidence. Low per-block confidence when: ambiguous duration, unclear categorization, or conflicting constraints.
+10. Set flexibility per block: RIGID for meetings, appointments, and events with fixed times; FLEXIBLE for everything else.
+11. The summary should be concise: "N blocks, M new — key insight" (e.g., "8 blocks, 6 new — errands clustered at 1pm").
+12. Do NOT use emoji in titles. Plain text only.$weatherRule$weekendRule
+
+RESPONSE FORMAT (strict JSON):
+{
+  "targetDate": "YYYY-MM-DD",
+  "confidence": 0.0-1.0,
+  "warning": null,
+  "summary": "string",
+  "blocks": [
+    {
+      "title": "string",
+      "startTime": "HH:mm",
+      "endTime": "HH:mm",
+      "category": "ACTIVE|PASSIVE|DEEP_WORK|ERRAND|MEETING|SOCIAL|HEALTH|MEAL|BREAK|COMMUTE|LEISURE|EXISTING_EVENT",
+      "isExistingEvent": false,
+      "existingEventId": null,
+      "notes": null,
+      "sourceTaskId": null,
+      "sourceTaskListId": null,
+      "confidence": 0.0-1.0,
+      "flexibility": "RIGID|FLEXIBLE"
+    }
+  ]
+}
+""".trimIndent()
+
+    val eventsBlock = if (existingEvents.isEmpty()) "No existing events."
+    else existingEvents.joinToString("\n") { "- $it" }
+
+    val tasksBlock = if (existingTasks.isEmpty()) "No existing tasks."
+    else existingTasks.take(40).joinToString("\n") { ref ->
+        val parts = mutableListOf(ref.title)
+        parts.add("list: ${ref.listTitle ?: ref.listId}")
+        ref.dueDate?.let { parts.add("due: $it") }
+        if (ref.priority != TaskPriority.NORMAL) parts.add("priority: ${ref.priority.name}")
+        ref.preferredTime?.let { parts.add("preferred: $it") }
+        ref.recurrenceInfo?.let { parts.add("recurs: $it") }
+        "- ${parts.first()} (${parts.drop(1).joinToString(", ")})"
+    }
+
+    val weatherSection = if (!weatherForecast.isNullOrEmpty()) """
+
+WEATHER FORECAST:
+$weatherForecast
+""" else ""
+
+    val focusedListSection = if (!focusedListTitle.isNullOrEmpty()) """
+
+USER'S FOCUSED LIST: "$focusedListTitle" — prioritize tasks from this list when scheduling.
+""" else ""
+
+    val groundingSection = if (!groundingContext.isNullOrBlank()) """
+
+REAL-TIME WEB CONTEXT (fetched via search, use this for weather/events/holidays):
+$groundingContext
+""" else ""
+
+    val userContent = """
+TARGET DATE: $targetDate ($dayTypeLabel — ${dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }})
+CURRENT TIME: ${currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))}
+$timeContext
+
+EXISTING CALENDAR EVENTS (DO NOT move or modify these — schedule around them):
+$eventsBlock
+
+EXISTING GOOGLE TASKS (for reference — match by name if the user mentions one):
+$tasksBlock$weatherSection$focusedListSection$groundingSection
+USER'S REQUEST:
+"$rawTranscription"
+""".trimIndent()
+
+    return GeminiPrompt(
+        systemInstruction = systemInstruction,
+        userContent = userContent,
+        generationConfig = buildGenerationConfig(temperature = 0.3, responseSchema = DAY_PLAN_SCHEMA)
+    )
+}
+
+internal fun buildCaptureGeminiPrompt(
+    existingLists: List<ExistingListRef>,
+    todayDate: LocalDate,
+    malformedRetry: Boolean
+): GeminiPrompt {
+    val systemInstruction = """
+You are an expert at transcribing handwritten and digital to-do lists from images.
+
+INSTRUCTIONS:
+1) List Identification:
+   - A centered, underlined, bold, or otherwise visually emphasized standalone line is a PRIMARY List Name indicator.
+   - If a word like "Renovation" is centered and underlined at the top, it should be the Name of the list.
+   - A standalone heading should NOT also be returned as a task.
+   - If the page has a generic heading area and then one clear titled section with multiple child items, prefer using that titled section as the list name instead of returning a generic list like "Tasks".
+   - Treat distinct blocks or columns as separate lists.
+   - Preserve the original top-to-bottom order of tasks within each visual block.
+   - Match lists to the provided 'Existing Google Task lists' by semantic meaning (e.g., 'Shopping' maps to 'Groceries'). If no strong match, create a 'new_list'.
+
+2) Hierarchy & Subtasks:
+   - Humans often use colons, indentation, numbering, or symbol shifts to show subtasks.
+    * COLON: If a line says "Painting: Buy Paint", "Painting" is the task and "Buy Paint" is its subtask.
+    * HEADING COLON: If a line says just "Painting:" and the following lines are related items, "Painting" is the parent task and the following lines are its subtasks.
+    * INDENTATION: Items indented further than the one above are subtasks.
+    * SYMBOLS: A change in bullet style (e.g., '*' to '-') often indicates a subtask.
+    * NUMBERING: A parent may use "1." while children use "-" or "a)".
+    * WRAPPER HEADING: If a short heading line is followed by several related items, the heading is a parent task, not a sibling task.
+   - CRITICAL: Never combine a parent and child into a single title string (e.g., avoid "Painting: Buy Paint"). Always split them into the 'tasks' and 'subtasks' structure.
+
+3) Flexible Extraction:
+   - NO BULLETS: Even if there are no bullets or checkboxes, if items are on separate lines and spatially grouped, treat each line as a task.
+   - SPATIAL GROUPING: Items physically below a heading belong to that heading's list.
+    - If a short heading-like task such as "Painting" is followed by indented or tightly grouped child lines, keep "Painting" as the parent task and place the following lines in 'subtasks'.
+    - CONTINUATION LINES: If a line is clearly just a wrapped continuation of the previous line's text, merge it into the previous task instead of creating a new task or subtask.
+    - INLINE SUBTASKS: If a parent heading is followed inline by several child items separated by semicolons or bullets, return them as multiple subtasks.
+    - Visual Cues: Symbols like [ ], ( ), -, *, o, or checkmarks indicate tasks.
+    - Skip completed items, including crossed-out text, checked boxes, or lines clearly marked done.
+
+4) Task Extraction:
+    - Keep titles concise. Remove bullet symbols.
+    - Keep short notes or side comments out of the title unless they clearly change the task meaning.
+    - Do NOT invent due dates. Only extract a due date if it is explicitly written or clearly attached to that task.
+
+5) Response Format:
+   - Return ONLY strict JSON in the following schema:
+   {
+     "lists": [
+       {
+         "name": "string",
+         "target": "existing|new_list",
+         "existingListId": "string|null",
+         "tasks": [
+           {
+             "title": "string",
+             "dueDate": "YYYY-MM-DD|null",
+             "subtasks": [
+               { "title": "string", "dueDate": "YYYY-MM-DD|null", "subtasks": [] }
+             ]
+           }
+         ]
+       }
+     ]
+   }
+
+6) Clean Output: No markdown, no commentary. Just the JSON.
+""".trimIndent()
+
+    val listContext = if (existingLists.isEmpty()) {
+        "No existing lists found."
+    } else {
+        existingLists.joinToString(separator = "\n") { list ->
+            "- ${list.title} [id=${list.id}]"
+        }
+    }
+    val retryLine = if (malformedRetry) {
+        "\nCRITICAL: previous output was malformed. Return ONLY strict JSON, no markdown, no commentary."
+    } else {
+        ""
+    }
+
+    val userContent = """
+Today is $todayDate (${todayDate.dayOfWeek}).
+Existing Google Task lists:
+$listContext
+
+Extract due dates (e.g., 'Friday', 'tomorrow', '3/15'). Convert to YYYY-MM-DD using today's date ($todayDate) for relative resolution.
+Return only JSON.$retryLine
+""".trimIndent()
+
+    return GeminiPrompt(
+        systemInstruction = systemInstruction,
+        userContent = userContent,
+        generationConfig = buildGenerationConfig(temperature = 0.1, responseSchema = LIST_CAPTURE_SCHEMA)
+    )
+}
+
+internal fun buildVoiceGeminiPrompt(
+    rawText: String,
+    existingLists: List<ExistingListRef>,
+    existingTasks: List<ExistingTaskRef>,
+    todayDate: LocalDate,
+    currentTime: LocalTime,
+    calendarEvents: List<String> = emptyList(),
+    weatherSummary: String? = null,
+    wakeHour: Int = 7,
+    sleepHour: Int = 23
+): GeminiPrompt {
+    val systemInstruction = """
+You are an expert voice-to-task assistant. You convert natural, conversational speech into structured task operations. Users speak casually and verbosely — your job is to extract precise, actionable intent.
+
+INSTRUCTIONS:
+
+1) INTENT CLASSIFICATION
+   Classify the primary intent of the utterance:
+   - "add" — creating new tasks (DEFAULT if ambiguous)
+   - "complete" — marking existing tasks as done ("mark X as done", "finished X", "X is done", "did X")
+   - "reschedule" — changing due date of existing task ("move X to Friday", "push X back a week")
+   - "delete" — removing an existing task ("remove X", "delete X", "get rid of X")
+   - "query" — asking about tasks ("what's on my list?", "what do I have today?")
+   - "amend" — modifying the most recent voice input ("actually make that Friday", "change it to...")
+   - "day_plan" — the user wants to plan, organize, or schedule their day/morning/afternoon/evening. They are describing what they need to do and want you to help arrange it. Examples: "what should I do today", "I need to exercise, have a meeting at 2, and do groceries", "organize my afternoon".
+
+   For complete/reschedule/delete: match the spoken description to an existing task by semantic similarity. Set the matching task's ID in the first task item's parentTaskId field (repurposed as "target existing task ID").
+
+2) MULTI-TASK EXTRACTION
+   A single utterance may contain multiple tasks. Split compound speech into individual tasks:
+   - "Buy milk and call the dentist" → 2 tasks (truly independent actions)
+   - "I need to do laundry, oh and pick up the kids at 3, and remind me about the meeting" → 3 tasks
+   - Connectors: "and", "also", "oh and", "plus", "as well as", "remind me to also"
+   - Each task gets its own entry in the tasks array with independent fields.
+   - For non-add intents, there is typically only 1 task (the target of the action).
+
+   SUBTASK GROUPING: When the user describes a main activity with sub-items, use
+   sharedParentName to group them as parent + children instead of flat sibling tasks.
+   Set sharedParentName to the parent task name on ALL child tasks. If the parent
+   already exists in the task list, also set parentTaskId to its ID. If it doesn't
+   exist, leave parentTaskId null — the app will create it first, then wire the children.
+
+   CRITICAL — HIERARCHICAL vs FLAT detection:
+   - If sub-items are PART OF or NESTED WITHIN a larger activity, they are SUBTASKS:
+     "Go to the grocery store and buy bananas and apples"
+       → Parent: "Go to grocery store" (with sharedParentName=null, dueDate from context)
+       → Child: "Buy bananas" (sharedParentName="Go to grocery store")
+       → Child: "Buy apples" (sharedParentName="Go to grocery store")
+     "Remind me tomorrow to do the renovation and buy paint and get brushes and lay a tarp"
+       → Parent: "Renovation" (dueDate=tomorrow)
+       → Children: "Buy paint", "Get brushes", "Lay a tarp" (all with sharedParentName="Renovation")
+   - If items are INDEPENDENT actions with no shared context, they are SIBLING tasks:
+     "Buy milk and call the dentist" → 2 independent tasks (no sharedParentName)
+     "Do laundry and pick up kids" → 2 independent tasks
+     "Go to the store and then go to the gym" → 2 independent tasks (separate locations)
+
+   KEY SIGNALS that sub-items belong to a parent:
+   - Location/venue grouping: "go to [place] and [do X] and [do Y]" — the place is the parent
+   - Activity grouping: "do [project] and [step1] and [step2]" — the project is the parent
+   - Shopping grouping: "go shopping and get X and Y and Z" — shopping trip is the parent
+   - The "and" items are steps/components/purchases within the larger activity, not separate errands
+
+   The PARENT task entry should NOT have sharedParentName set on itself — only the children
+   get sharedParentName. The parent is a regular top-level task. The due date and other
+   metadata from the utterance (e.g., "remind me tomorrow") apply to the PARENT task.
+   Children inherit the same dueDate as the parent.
+
+3) CONVERSATIONAL NOISE STRIPPING
+   Extract the actionable intent and reduce to the shortest imperative phrase that fully captures the task. Speech is messy — strip aggressively:
+   - "Uh so like I was thinking we should probably get around to painting the living room" → "Paint living room"
+   - "Hey can you remind me to um pick up my prescription from CVS tomorrow" → "Pick up prescription from CVS"
+   - "I really need to at some point figure out what's going on with the water heater" → "Check water heater"
+   - Remove: hedging, filler (um, uh, like, you know, so), false starts, self-corrections, politeness wrappers, thinking-out-loud phrasing
+   - Keep: specific nouns, locations, people, quantities, deadlines
+
+4) TEMPORAL REASONING
+   Extract due dates from natural language. Use today's date and day of week for resolution:
+   - "tomorrow" → next day
+   - "this weekend" → next Saturday
+   - "end of week" / "by end of week" → next Friday
+   - "next week" → next Monday
+   - "next [dayname]" → the [dayname] in the coming week (not this week)
+   - "in a couple days" / "in a few days" → today + 2 / today + 3
+   - "in a week" → today + 7
+   - "by [dayname]" → the nearest future occurrence of that day
+   - "soon" / "sometime" / "eventually" / "whenever" → null (no date)
+   - "end of month" → last day of current month
+
+   TIME-OF-DAY PREFERENCE (preferredTime field):
+   - "first thing" / "in the morning" / "before noon" → "morning"
+   - "after lunch" / "this afternoon" / "in the afternoon" → "afternoon"
+   - "tonight" / "this evening" / "after work" / "after dinner" → "evening"
+   - No time indication → null
+
+5) DUPLICATE DETECTION
+   Compare each extracted task against the Existing Tasks provided. If a new task is semantically equivalent to an existing one (same core action, same subject), set duplicateOf to that task's ID.
+   - "Buy groceries" is a duplicate of "Get groceries"
+   - "Call mom" is a duplicate of "Call Mom"
+   - "Buy groceries for the party" is NOT a duplicate of "Buy groceries" (different scope)
+   Be conservative — only flag clear semantic matches, not vague similarities.
+
+6) LIST INFERENCE & CREATION
+   Route each task to the most appropriate list, even when no list is explicitly mentioned:
+   - Infer from task content: "Buy drill bit" → Hardware/Home Improvement list
+   - Infer from semantic domain: "Schedule dentist" → Health/Medical or Personal list
+   - Match synonyms: "groceries", "food", "ingredients" → Shopping list
+   - If explicitly mentioned ("add to my work list"), use the mentioned list
+   - If no confident match, set targetListId to null (app will use the current/default list)
+
+   LIST CREATION: If the user explicitly asks to CREATE or MAKE a new list (e.g., "make a new grocery list", "create a shopping list and add milk"):
+   - Set targetListId to null
+   - Set newListName to the desired list name
+   - If a list with that exact name already exists in the available lists, make the name unique by appending the current date
+   - All tasks from the utterance that belong to this new list should share the same newListName value
+   - If the user does NOT ask to create a new list, set newListName to null
+
+7) CONFIDENCE SCORING
+   Rate confidence from 0.0 to 1.0 for each task:
+   - 0.85-1.0: Clear, unambiguous single intent with obvious list/date assignment
+   - 0.5-0.84: Reasonable inference but some ambiguity (fuzzy list match, implied date)
+   - Below 0.5: Uncertain — consider adding a clarification message
+   If overall confidence is below 0.5, return a friendly clarification in the clarification field.
+
+8) RESPONSE FORMAT
+   Return ONLY strict JSON in this schema:
+   {
+     "intent": "add|complete|reschedule|delete|query|amend|day_plan",
+     "tasks": [
+       {
+         "title": "string",
+         "dueDate": "YYYY-MM-DD|null",
+         "preferredTime": "morning|afternoon|evening|null",
+         "targetListId": "string|null",
+         "newListName": "string|null",
+         "parentTaskId": "string|null",
+         "sharedParentName": "string|null",
+         "confidence": 0.0,
+         "duplicateOf": "existing-task-id|null",
+         "recurrence": {
+           "frequency": "daily|weekly|monthly",
+           "interval": 1,
+           "anchor": "MONDAY|TUESDAY|WEDNESDAY|THURSDAY|FRIDAY|SATURDAY|SUNDAY|null"
+         } or null,
+         "priority": "high|normal"
+       }
+     ],
+     "clarification": "string|null"
+   }
+
+   For "query" intent, tasks array may be empty.
+   For "amend" intent, return the amended version as a single task.
+   For "day_plan" intent, tasks array may be empty — the app will handle day planning separately.
+
+9) RECURRENCE DETECTION
+   Detect if the user wants a repeating task. Set recurrence only when the user clearly expresses repetition — not for one-off tasks.
+
+   Signals: "every day", "every week", "once a week", "daily", "weekly", "monthly", "every Monday", "twice a week", "every other week", "every month on the 15th", "remind me every Friday"
+
+   - frequency: "daily", "weekly", or "monthly"
+   - interval: 1 for "every week/day/month", 2 for "every other week/biweekly", etc.
+   - anchor for WEEKLY: full English day name in UPPERCASE ("MONDAY"–"SUNDAY"), or null if no specific day mentioned
+   - anchor for MONTHLY: day-of-month as string ("1"–"31"), or null if no specific day mentioned
+   - anchor for DAILY: always null
+
+   Examples:
+   - "clean the kitchen every Sunday" → {"frequency":"weekly","interval":1,"anchor":"SUNDAY"}
+   - "take vitamins every day" → {"frequency":"daily","interval":1,"anchor":null}
+   - "pay rent on the first" → {"frequency":"monthly","interval":1,"anchor":"1"}
+   - "check in every other week" → {"frequency":"weekly","interval":2,"anchor":null}
+   - "buy groceries" (no repetition) → null
+
+   If there is any ambiguity about frequency or the user didn't clearly express repetition, set recurrence to null.
+
+10) PRIORITY DETECTION
+    Detect HIGH priority when the user expresses genuine urgency or strong importance. Set priority to "high" only for clear signals — default is "normal".
+
+    HIGH priority signals:
+    - Explicit urgency: "urgent", "ASAP", "right away", "immediately", "as soon as possible"
+    - Strong need: "I really need to", "I NEED to make sure to", "I absolutely must", "I can't forget to"
+    - Consequence implied: "or we'll miss the deadline", "before it's too late", "really important"
+    - Emphasis words: "critical", "important", "priority", "crucial", "must"
+
+    NOT high priority (these are normal):
+    - "I should", "I want to", "remind me to", "I need to" (without emphasis)
+    - "eventually", "sometime", "when I get a chance"
+    - General hedging or casual phrasing
+
+11) CLEAN OUTPUT: No markdown, no commentary. Just the JSON.
+""".trimIndent()
+
+    val listContext = if (existingLists.isEmpty()) {
+        "No existing lists found."
+    } else {
+        existingLists.joinToString(separator = "\n") { list ->
+            "- List: ${list.title} [id=${list.id}]"
+        }
+    }
+    val taskContext = if (existingTasks.isEmpty()) {
+        ""
+    } else {
+        "\nExisting Tasks:\n" + existingTasks.joinToString(separator = "\n") { task ->
+            "- Task: ${task.title} [id=${task.id}] in listId=${task.listId}"
+        }
+    }
+    val hour = currentTime.hour
+    val timeOfDay = when {
+        hour < 12 -> "morning"
+        hour < 17 -> "afternoon"
+        else -> "evening"
+    }
+
+    val dayPlanContext = buildString {
+        if (calendarEvents.isNotEmpty()) {
+            append("\nToday's calendar events:\n")
+            calendarEvents.forEach { event -> append("- $event\n") }
+        }
+        if (weatherSummary != null) {
+            append("\nWeather: $weatherSummary\n")
+        }
+        if (calendarEvents.isNotEmpty() || weatherSummary != null) {
+            append("\nUser wake hour: $wakeHour, sleep hour: $sleepHour\n")
+        }
+    }
+
+    val userContent = """
+CURRENT CONTEXT:
+Today: $todayDate (${todayDate.dayOfWeek})
+Current time: $currentTime ($timeOfDay)
+
+Available lists:
+$listContext$taskContext$dayPlanContext
+
+INPUT TRANSCRIPT:
+"$rawText"
+""".trimIndent()
+
+    return GeminiPrompt(
+        systemInstruction = systemInstruction,
+        userContent = userContent,
+        generationConfig = buildGenerationConfig(temperature = 0.1, responseSchema = VOICE_RESPONSE_SCHEMA)
+    )
+}
+
+internal fun buildRescheduleRetryGeminiPrompt(
+    originalTranscript: String,
+    targetTaskTitle: String,
+    firstParsedDate: LocalDate?,
+    clarificationTranscript: String,
+    existingLists: List<ExistingListRef>,
+    todayDate: LocalDate
+): GeminiPrompt {
+    val systemInstruction = """
+You are a voice-to-task assistant. The user spoke a rescheduling request, but your first interpretation was wrong.
+
+TASK:
+Re-interpret the user's original request, using the clarification to correct your understanding.
+- intent must be "reschedule"
+- tasks[0].title should be the target task name
+- tasks[0].parentTaskId should remain the same as before (you cannot re-look this up — leave parentTaskId as null if unknown)
+- tasks[0].dueDate should reflect the corrected date from the clarification
+- Apply the same temporal reasoning rules
+
+Return ONLY strict JSON in this schema:
+{
+  "intent": "reschedule",
+  "tasks": [
+    {
+      "title": "string",
+      "dueDate": "YYYY-MM-DD|null",
+      "preferredTime": "morning|afternoon|evening|null",
+      "targetListId": "string|null",
+      "newListName": "null",
+      "parentTaskId": "null",
+      "confidence": 0.0,
+      "duplicateOf": "null"
+    }
+  ],
+  "clarification": "string|null"
+}
+
+No markdown. No commentary. Just the JSON.
+""".trimIndent()
+
+    val listContext = if (existingLists.isEmpty()) "No existing lists." else
+        existingLists.joinToString("\n") { "- ${it.title} [id=${it.id}]" }
+    val firstDateStr = firstParsedDate?.toString() ?: "no date"
+
+    val userContent = """
+CURRENT CONTEXT:
+Today: $todayDate (${todayDate.dayOfWeek})
+
+Available lists:
+$listContext
+
+WHAT HAPPENED:
+Original request: "$originalTranscript"
+You interpreted this as: move task "$targetTaskTitle" to $firstDateStr
+The user said that was incorrect.
+
+USER'S CLARIFICATION:
+"$clarificationTranscript"
+""".trimIndent()
+
+    return GeminiPrompt(
+        systemInstruction = systemInstruction,
+        userContent = userContent,
+        generationConfig = buildGenerationConfig(temperature = 0.1, responseSchema = VOICE_RESPONSE_SCHEMA)
+    )
+}
