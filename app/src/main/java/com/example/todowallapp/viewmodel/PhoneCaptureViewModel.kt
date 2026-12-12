@@ -42,6 +42,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -394,7 +395,7 @@ class PhoneCaptureViewModel(
     private fun closeVoiceSheet() {
         voiceParsingCoordinator.clearMetadata()
         voiceCaptureManager.resetToIdle()
-        _uiState.value = _uiState.value.copy(showVoiceSheet = false)
+        _uiState.update { it.copy(showVoiceSheet = false) }
     }
 
     private fun finishVoiceCommand() {

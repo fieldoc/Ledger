@@ -39,7 +39,7 @@ class GeminiKeyStoreTest {
         assertNull(GeminiKeyStore(fakeStore).getApiKey())
     }
 
-    private class FakeKeyValueStore : GeminiKeyStore.KeyValueStore {
+    private class FakeKeyValueStore : KeyValueStore {
         private val map = mutableMapOf<String, String>()
 
         override fun getString(key: String): String? = map[key]

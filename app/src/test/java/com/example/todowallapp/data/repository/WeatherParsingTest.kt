@@ -1,7 +1,9 @@
 package com.example.todowallapp.data.repository
 
 import com.example.todowallapp.data.model.WeatherCondition
+import org.json.JSONException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -9,8 +11,8 @@ import java.time.ZoneOffset
 /**
  * Pins how OpenWeatherMap forecast entries become one [WeatherCondition] per day.
  *
- * The org.json step in front of this is not covered: org.json is a stub in plain unit tests, and
- * the project has no test dependency that supplies the real one.
+ * The JSON tests run against the real org.json (a test dependency), because android.jar only has
+ * stubs that throw in plain unit tests.
  */
 class WeatherParsingTest {
 
@@ -25,6 +27,43 @@ class WeatherParsingTest {
     private val mar17Noon = 1773748800L
 
     private fun entry(epochSeconds: Long, code: Int) = OwmForecastEntry(epochSeconds, code)
+
+    @Test
+    fun `OneCall JSON response is parsed into one condition per day`() {
+        val json = """
+            {"lat": 48.4, "lon": -123.4, "timezone": "America/Vancouver",
+             "daily": [
+               {"dt": $mar15Noon, "temp": {"day": 9.5}, "weather": [{"id": 800, "main": "Clear"}]},
+               {"dt": $mar16Noon, "temp": {"day": 7.1}, "weather": [{"id": 502, "main": "Rain"}, {"id": 701}]}
+             ]}
+        """.trimIndent()
+
+        assertEquals(
+            mapOf(mar15 to WeatherCondition.CLEAR, mar16 to WeatherCondition.RAIN),
+            parseOneCallResponse(json, utc)
+        )
+    }
+
+    @Test
+    fun `forecast 2_5 JSON response is reduced to the dominant condition per day`() {
+        val json = """
+            {"cod": "200", "cnt": 3,
+             "list": [
+               {"dt": ${mar15Noon - 3 * 3600}, "main": {"temp": 6.0}, "weather": [{"id": 500}]},
+               {"dt": $mar15Noon, "main": {"temp": 8.0}, "weather": [{"id": 804}]},
+               {"dt": ${mar15Noon + 3 * 3600}, "main": {"temp": 7.0}, "weather": [{"id": 804}]}
+             ],
+             "city": {"name": "Victoria"}}
+        """.trimIndent()
+
+        assertEquals(mapOf(mar15 to WeatherCondition.CLOUDY), parseForecast25Response(json, utc))
+    }
+
+    @Test
+    fun `JSON response without the expected array fails`() {
+        assertThrows(JSONException::class.java) { parseOneCallResponse("""{"cod": 401}""", utc) }
+        assertThrows(JSONException::class.java) { parseForecast25Response("not json", utc) }
+    }
 
     @Test
     fun `OneCall maps each daily entry to its date and condition`() {

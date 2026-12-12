@@ -248,14 +248,20 @@ class WeatherRepository(
 /** One forecast data point: when it applies (epoch seconds) and its OpenWeatherMap condition id. */
 internal data class OwmForecastEntry(val epochSeconds: Long, val conditionCode: Int)
 
-private fun parseOneCallResponse(response: String): Map<LocalDate, WeatherCondition> {
+internal fun parseOneCallResponse(
+    response: String,
+    zone: ZoneId = ZoneId.systemDefault()
+): Map<LocalDate, WeatherCondition> {
     val daily = JSONObject(response).getJSONArray("daily")
-    return oneCallConditions(daily.toForecastEntries())
+    return oneCallConditions(daily.toForecastEntries(), zone)
 }
 
-private fun parseForecast25Response(response: String): Map<LocalDate, WeatherCondition> {
+internal fun parseForecast25Response(
+    response: String,
+    zone: ZoneId = ZoneId.systemDefault()
+): Map<LocalDate, WeatherCondition> {
     val list = JSONObject(response).getJSONArray("list")
-    return dominantDailyConditions(list.toForecastEntries())
+    return dominantDailyConditions(list.toForecastEntries(), zone)
 }
 
 private fun JSONArray.toForecastEntries(): List<OwmForecastEntry> =

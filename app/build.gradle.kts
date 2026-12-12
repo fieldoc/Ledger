@@ -101,6 +101,8 @@ dependencies {
 
     // Testing
     testImplementation(libs.junit)
+    // android.jar only has stub org.json classes that throw in JVM unit tests; this is the real one.
+    testImplementation(libs.org.json)
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

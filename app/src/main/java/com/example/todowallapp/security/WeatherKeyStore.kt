@@ -1,8 +1,6 @@
 package com.example.todowallapp.security
 
 import android.content.Context
-import android.content.SharedPreferences
-import androidx.core.content.edit
 
 // DISTRIBUTION NOTE: This store uses plain SharedPreferences (not encrypted) so that
 // API keys survive app reinstalls via Android Auto Backup. This is acceptable for a
@@ -22,9 +20,7 @@ class WeatherKeyStore internal constructor(
     )
 
     fun getApiKey(): String? {
-        return keyValueStore.getString(KEY_NAME)
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        return keyValueStore.getTrimmedString(KEY_NAME)
     }
 
     fun hasApiKey(): Boolean = getApiKey() != null
@@ -40,35 +36,11 @@ class WeatherKeyStore internal constructor(
     }
 
     fun getLocation(): String? {
-        return keyValueStore.getString(LOCATION_KEY)
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        return keyValueStore.getTrimmedString(LOCATION_KEY)
     }
 
     fun setLocation(location: String) {
         keyValueStore.putString(LOCATION_KEY, location.trim())
-    }
-
-    internal interface KeyValueStore {
-        fun getString(key: String): String?
-        fun putString(key: String, value: String)
-        fun remove(key: String)
-    }
-
-    internal class SharedPreferencesKeyValueStore(
-        private val preferences: SharedPreferences
-    ) : KeyValueStore {
-        override fun getString(key: String): String? {
-            return preferences.getString(key, null)
-        }
-
-        override fun putString(key: String, value: String) {
-            preferences.edit { putString(key, value) }
-        }
-
-        override fun remove(key: String) {
-            preferences.edit { remove(key) }
-        }
     }
 
     companion object {
