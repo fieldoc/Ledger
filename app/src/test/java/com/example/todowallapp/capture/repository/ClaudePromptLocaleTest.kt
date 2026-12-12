@@ -9,7 +9,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.util.Locale
 
-class GeminiPromptLocaleTest {
+class ClaudePromptLocaleTest {
 
     private lateinit var savedLocale: Locale
 
@@ -27,7 +27,7 @@ class GeminiPromptLocaleTest {
     fun `day plan prompt keeps ASCII digits under an Arabic default locale`() {
         Locale.setDefault(Locale.forLanguageTag("ar"))
 
-        val prompt = createDayPlanGeminiPrompt(
+        val prompt = createDayPlanClaudePrompt(
             rawTranscription = "plan my day",
             existingEvents = emptyList(),
             existingTasks = emptyList(),
@@ -47,7 +47,7 @@ class GeminiPromptLocaleTest {
     fun `morning person rule uses ASCII digits under an Arabic default locale`() {
         Locale.setDefault(Locale.forLanguageTag("ar"))
 
-        val prompt = GeminiCaptureRepository().buildDayPlanGeminiPrompt(
+        val prompt = ClaudeCaptureRepository().buildDayPlanClaudePrompt(
             rawTranscription = "plan my day",
             existingEvents = emptyList(),
             existingTasks = emptyList(),

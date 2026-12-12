@@ -3,15 +3,15 @@ package com.example.todowallapp.capture
 import android.util.Log
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository
-import com.example.todowallapp.capture.repository.GeminiPrompt
+import com.example.todowallapp.capture.repository.ClaudeCallSettings
+import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
+import com.example.todowallapp.capture.repository.ClaudePrompt
 import com.example.todowallapp.data.model.DayPlan
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.data.repository.GoogleCalendarRepository
-import com.example.todowallapp.security.GeminiKeyStore
+import com.example.todowallapp.security.ClaudeKeyStore
 import com.example.todowallapp.util.suspendRunCatching
-import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,8 +52,8 @@ sealed class DayOrganizerState {
 // ---------------------------------------------------------------------------
 
 class DayOrganizerCoordinator(
-    private val geminiCaptureRepository: GeminiCaptureRepository,
-    private val geminiKeyStore: GeminiKeyStore,
+    private val claudeCaptureRepository: ClaudeCaptureRepository,
+    private val claudeKeyStore: ClaudeKeyStore,
     private val calendarRepository: GoogleCalendarRepository
 ) {
     private val _state = MutableStateFlow<DayOrganizerState>(DayOrganizerState.Idle)
@@ -71,12 +71,15 @@ class DayOrganizerCoordinator(
     /** IDs of calendar events created during the last acceptPlan() — for potential rollback. */
     private var lastCreatedEventIds: MutableList<String> = mutableListOf()
 
-    /** Multi-turn conversation for adjustments: list of (role, text) pairs. */
+    /** Multi-turn conversation for adjustments: (role, text) pairs, role "user" or "assistant". */
     private var conversationTurns: MutableList<Pair<String, String>> = mutableListOf()
 
-    /** Cached system instruction and generation config from initial plan request. */
+    /** Cached system instruction and call settings from the initial plan request. */
     private var planSystemInstruction: String? = null
-    private var planGenerationConfig: JsonObject? = null
+    private var planCallSettings: ClaudeCallSettings? = null
+
+    /** The real tasks the plan was built from; a block's sourceTaskId must be one of these. */
+    private var planKnownTasks: List<ExistingTaskRef> = emptyList()
 
     /** Tracks the number of adjustment attempts for the current plan to prevent infinite loops. */
     private var adjustmentAttempts = 0
@@ -97,7 +100,7 @@ class DayOrganizerCoordinator(
     private var energyProfile: EnergyProfile = EnergyProfile.BALANCED
 
     companion object {
-        private const val GEMINI_TIMEOUT_MS = 60_000L
+        private const val CLAUDE_TIMEOUT_MS = 60_000L
         private const val MAX_ADJUSTMENT_ATTEMPTS = 10
     }
 
@@ -258,7 +261,8 @@ class DayOrganizerCoordinator(
         lastTranscription = null
         conversationTurns.clear()
         planSystemInstruction = null
-        planGenerationConfig = null
+        planCallSettings = null
+        planKnownTasks = emptyList()
         adjustmentAttempts = 0
         lastCreatedEventIds.clear()
         scope = null
@@ -327,10 +331,10 @@ class DayOrganizerCoordinator(
             // CancellationException) and a user cancel both reach the outer catches.
             try {
                 suspendRunCatching {
-                    val apiKey = geminiKeyStore.getApiKey()
+                    val apiKey = claudeKeyStore.getApiKey()
                     if (apiKey == null) {
                         if (_state.value is DayOrganizerState.Idle) return@launch
-                        _state.value = DayOrganizerState.Error("Gemini API key not configured.", canRetry = false)
+                        _state.value = DayOrganizerState.Error("Claude API key not configured.", canRetry = false)
                         return@launch
                     }
 
@@ -340,7 +344,7 @@ class DayOrganizerCoordinator(
                     val grounding = groundingContextProvider?.invoke()
                     val targetDate = LocalDate.now()
 
-                    val prompt: GeminiPrompt = geminiCaptureRepository.buildDayPlanGeminiPrompt(
+                    val prompt: ClaudePrompt = claudeCaptureRepository.buildDayPlanClaudePrompt(
                         rawTranscription = trimmed,
                         existingEvents = events,
                         existingTasks = tasks,
@@ -356,11 +360,12 @@ class DayOrganizerCoordinator(
 
                     // Cache system instruction & generation config for multi-turn adjustments
                     planSystemInstruction = prompt.systemInstruction
-                    planGenerationConfig = prompt.generationConfig
+                    planCallSettings = prompt.settings
+                    planKnownTasks = tasks
 
                     val responseJson = withContext(Dispatchers.IO) {
-                        withTimeout(GEMINI_TIMEOUT_MS) {
-                            geminiCaptureRepository.callGeminiForDayPlan(apiKey, prompt)
+                        withTimeout(CLAUDE_TIMEOUT_MS) {
+                            claudeCaptureRepository.callClaudeForDayPlan(apiKey, prompt)
                         }
                     }
 
@@ -369,9 +374,9 @@ class DayOrganizerCoordinator(
                     // Initialize conversation history for future adjustments
                     conversationTurns.clear()
                     conversationTurns.add("user" to prompt.userContent)
-                    conversationTurns.add("model" to responseJson)
+                    conversationTurns.add("assistant" to responseJson)
 
-                    val plan = geminiCaptureRepository.parseDayPlanResponse(responseJson, targetDate)
+                    val plan = claudeCaptureRepository.parseDayPlanResponse(responseJson, targetDate, tasks)
                     currentPlan = plan
                     _state.value = DayOrganizerState.PlanReady(plan = plan)
                 }.onFailure { e ->
@@ -383,7 +388,7 @@ class DayOrganizerCoordinator(
                 }
             } catch (e: TimeoutCancellationException) {
                 if (_state.value is DayOrganizerState.Idle) return@launch
-                Log.w(TAG, "Day plan Gemini call timed out after ${GEMINI_TIMEOUT_MS}ms")
+                Log.w(TAG, "Day plan Claude call timed out after ${CLAUDE_TIMEOUT_MS}ms")
                 _state.value = DayOrganizerState.Error(
                     message = "Request timed out. Try again.",
                     canRetry = true
@@ -418,11 +423,11 @@ class DayOrganizerCoordinator(
         parseJob = scope?.launch {
             try {
                 suspendRunCatching {
-                    val apiKey = geminiKeyStore.getApiKey()
+                    val apiKey = claudeKeyStore.getApiKey()
                     if (apiKey == null) {
                         conversationTurns.removeLastOrNull()
                         if (_state.value is DayOrganizerState.Idle) return@launch
-                        _state.value = DayOrganizerState.Error("Gemini API key not configured.", canRetry = false)
+                        _state.value = DayOrganizerState.Error("Claude API key not configured.", canRetry = false)
                         return@launch
                     }
 
@@ -430,12 +435,12 @@ class DayOrganizerCoordinator(
                         ?: error("Missing system instruction from initial plan request.")
 
                     val responseJson = withContext(Dispatchers.IO) {
-                        withTimeout(GEMINI_TIMEOUT_MS) {
-                            geminiCaptureRepository.callGeminiForDayPlanMultiTurn(
+                        withTimeout(CLAUDE_TIMEOUT_MS) {
+                            claudeCaptureRepository.callClaudeForDayPlanMultiTurn(
                                 apiKey = apiKey,
                                 systemInstruction = sysInstruction,
                                 turns = conversationTurns.toList(),
-                                generationConfig = planGenerationConfig
+                                settings = planCallSettings
                             )
                         }
                     }
@@ -443,9 +448,9 @@ class DayOrganizerCoordinator(
                     if (_state.value is DayOrganizerState.Idle) return@launch
 
                     // Store model response for future turns
-                    conversationTurns.add("model" to responseJson)
+                    conversationTurns.add("assistant" to responseJson)
 
-                    val updatedPlan = geminiCaptureRepository.parseDayPlanResponse(responseJson, previousPlan.targetDate)
+                    val updatedPlan = claudeCaptureRepository.parseDayPlanResponse(responseJson, previousPlan.targetDate, planKnownTasks)
                     currentPlan = updatedPlan
                     _state.value = DayOrganizerState.PlanReady(plan = updatedPlan)
                 }.onFailure { e ->
@@ -462,7 +467,7 @@ class DayOrganizerCoordinator(
             } catch (e: TimeoutCancellationException) {
                 if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
                 if (_state.value is DayOrganizerState.Idle) return@launch
-                Log.w(TAG, "Adjustment Gemini call timed out after ${GEMINI_TIMEOUT_MS}ms")
+                Log.w(TAG, "Adjustment Claude call timed out after ${CLAUDE_TIMEOUT_MS}ms")
                 _adjustmentErrors.tryEmit("Adjustment timed out. Try again.")
                 _state.value = DayOrganizerState.PlanReady(plan = previousPlan)
             }

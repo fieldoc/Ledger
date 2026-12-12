@@ -47,7 +47,7 @@ import com.example.todowallapp.voice.VoiceInputState
 
 /**
  * The full-screen voice layer on the wall: dim plus waveform while listening, a spinner while
- * Gemini parses, the draft card that waits for a click, and the error card (design spec #5, #6).
+ * Claude parses, the draft card that waits for a click, and the error card (design spec #5, #6).
  * Encoder keys are handled by the screen's key handler; the two focus values only draw which
  * button is highlighted.
  *

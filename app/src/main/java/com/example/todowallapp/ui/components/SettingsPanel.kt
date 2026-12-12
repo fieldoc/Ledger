@@ -76,7 +76,7 @@ private enum class SettingsItemType {
     SLEEP_SCHEDULE,
     SYNC_INTERVAL,
     ENERGY_PROFILE,
-    GEMINI_KEY,
+    CLAUDE_KEY,
     WEATHER,
     SEARCH_GROUNDING,
     SWITCH_MODE,
@@ -96,11 +96,11 @@ fun SettingsPanel(
     onSleepScheduleChange: (startHour: Int, endHour: Int) -> Unit,
     onSyncIntervalChange: (minutes: Int) -> Unit,
     modifier: Modifier = Modifier,
-    geminiKeyPresent: Boolean = false,
-    isValidatingGeminiKey: Boolean = false,
-    geminiKeyError: String? = null,
-    onSaveGeminiKey: (String) -> Unit = {},
-    onClearGeminiKey: () -> Unit = {},
+    claudeKeyPresent: Boolean = false,
+    isValidatingClaudeKey: Boolean = false,
+    claudeKeyError: String? = null,
+    onSaveClaudeKey: (String) -> Unit = {},
+    onClearClaudeKey: () -> Unit = {},
     weatherLocation: String = "",
     weatherApiKeyPresent: Boolean = false,
     onSaveWeatherLocation: (String) -> Unit = {},
@@ -112,15 +112,15 @@ fun SettingsPanel(
     onDismiss: () -> Unit,
     onPlanDay: () -> Unit = {},
     hasCalendarScope: Boolean = false,
-    geminiGroundingEnabled: Boolean = false,
-    onGeminiGroundingToggle: (Boolean) -> Unit = {},
+    groundingEnabled: Boolean = false,
+    onGroundingToggle: (Boolean) -> Unit = {},
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
     onEnergyProfileChange: (EnergyProfile) -> Unit = {}
 ) {
     val colors = LocalWallColors.current
-    val items = remember(themeMode, geminiKeyPresent, hasCalendarScope) {
+    val items = remember(themeMode, claudeKeyPresent, hasCalendarScope) {
         buildList {
-            if (geminiKeyPresent && hasCalendarScope) {
+            if (claudeKeyPresent && hasCalendarScope) {
                 add(SettingsItemType.PLAN_DAY)
             }
             add(SettingsItemType.THEME_MODE)
@@ -130,9 +130,9 @@ fun SettingsPanel(
             add(SettingsItemType.SLEEP_SCHEDULE)
             add(SettingsItemType.SYNC_INTERVAL)
             add(SettingsItemType.ENERGY_PROFILE)
-            add(SettingsItemType.GEMINI_KEY)
+            add(SettingsItemType.CLAUDE_KEY)
             add(SettingsItemType.WEATHER)
-            if (geminiKeyPresent) {
+            if (claudeKeyPresent) {
                 add(SettingsItemType.SEARCH_GROUNDING)
             }
             add(SettingsItemType.SWITCH_MODE)
@@ -191,9 +191,9 @@ fun SettingsPanel(
         }
         SettingsItemType.SYNC_INTERVAL -> "Sync interval selected"
         SettingsItemType.ENERGY_PROFILE -> "Energy profile selected"
-        SettingsItemType.GEMINI_KEY -> "Gemini API key selected"
+        SettingsItemType.CLAUDE_KEY -> "Claude API key selected"
         SettingsItemType.WEATHER -> "Weather settings selected"
-        SettingsItemType.SEARCH_GROUNDING -> "Search Grounding selected"
+        SettingsItemType.SEARCH_GROUNDING -> "Web lookup selected"
         SettingsItemType.SWITCH_MODE -> "Switch mode selected"
         SettingsItemType.SIGN_OUT -> "Sign out selected"
         SettingsItemType.CLOSE -> "Close settings selected"
@@ -283,7 +283,7 @@ fun SettingsPanel(
                                 SettingsItemType.SLEEP_SCHEDULE -> adjustSleepSchedule(forward = false)
                             }
                         } else if (!isEditingValue && focusedItem == SettingsItemType.SEARCH_GROUNDING) {
-                            onGeminiGroundingToggle(!geminiGroundingEnabled)
+                            onGroundingToggle(!groundingEnabled)
                         } else if (focusedIndex > 0) {
                             focusedIndex--
                             isEditingValue = false
@@ -298,7 +298,7 @@ fun SettingsPanel(
                                 SettingsItemType.SLEEP_SCHEDULE -> adjustSleepSchedule(forward = true)
                             }
                         } else if (!isEditingValue && focusedItem == SettingsItemType.SEARCH_GROUNDING) {
-                            onGeminiGroundingToggle(!geminiGroundingEnabled)
+                            onGroundingToggle(!groundingEnabled)
                         } else if (focusedIndex < items.lastIndex) {
                             focusedIndex++
                             isEditingValue = false
@@ -341,9 +341,9 @@ fun SettingsPanel(
 
                             SettingsItemType.SYNC_INTERVAL -> adjustSyncInterval(forward = true)
                             SettingsItemType.ENERGY_PROFILE -> onEnergyProfileChange(energyProfile.next())
-                            SettingsItemType.GEMINI_KEY -> { /* touch-only: text field + buttons */ }
+                            SettingsItemType.CLAUDE_KEY -> { /* touch-only: text field + buttons */ }
                             SettingsItemType.WEATHER -> { /* touch-only: text fields + buttons */ }
-                            SettingsItemType.SEARCH_GROUNDING -> onGeminiGroundingToggle(!geminiGroundingEnabled)
+                            SettingsItemType.SEARCH_GROUNDING -> onGroundingToggle(!groundingEnabled)
                             SettingsItemType.SWITCH_MODE -> triggerSwitchMode()
                             SettingsItemType.SIGN_OUT -> triggerSignOut()
                             SettingsItemType.CLOSE -> onDismiss()
@@ -384,7 +384,7 @@ fun SettingsPanel(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            if (geminiKeyPresent && hasCalendarScope) {
+            if (claudeKeyPresent && hasCalendarScope) {
                 val planDayFocused = focusedItem == SettingsItemType.PLAN_DAY
                 val planDayColor = if (planDayFocused) colors.accentPrimary else colors.textPrimary
 
@@ -531,17 +531,17 @@ fun SettingsPanel(
 
             SettingsSectionHeader("INTELLIGENCE")
 
-            // Gemini API Key
+            // Claude API Key
             SettingsApiKeyItem(
-                label = "Gemini API Key",
+                label = "Claude API key",
                 description = "Powers voice input parsing",
-                isSelected = focusedItem == SettingsItemType.GEMINI_KEY,
-                keyPresent = geminiKeyPresent,
-                isValidating = isValidatingGeminiKey,
-                error = geminiKeyError,
-                placeholder = if (geminiKeyPresent) "Key is active" else "Paste Gemini API key",
-                onSave = onSaveGeminiKey,
-                onClear = onClearGeminiKey
+                isSelected = focusedItem == SettingsItemType.CLAUDE_KEY,
+                keyPresent = claudeKeyPresent,
+                isValidating = isValidatingClaudeKey,
+                error = claudeKeyError,
+                placeholder = if (claudeKeyPresent) "Key is active" else "Paste Claude API key",
+                onSave = onSaveClaudeKey,
+                onClear = onClearClaudeKey
             )
 
             SettingsDivider()
@@ -560,16 +560,16 @@ fun SettingsPanel(
                 scrollState = scrollState
             )
 
-            if (geminiKeyPresent) {
+            if (claudeKeyPresent) {
                 SettingsDivider()
 
                 SettingsItem(
-                    label = "Search Grounding",
-                    description = "Gemini queries weather & events (experimental)",
+                    label = "Web lookup",
+                    description = "Claude looks up weather and local events on the web (experimental)",
                     isSelected = focusedItem == SettingsItemType.SEARCH_GROUNDING,
-                    onClick = { onGeminiGroundingToggle(!geminiGroundingEnabled) }
+                    onClick = { onGroundingToggle(!groundingEnabled) }
                 ) {
-                    SettingsValuePill(text = if (geminiGroundingEnabled) "On" else "Off")
+                    SettingsValuePill(text = if (groundingEnabled) "On" else "Off")
                 }
             }
 

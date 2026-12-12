@@ -9,8 +9,8 @@ private val WHITESPACE_RUN = Regex("\\s+")
 
 /**
  * Lowercases, turns punctuation into spaces and collapses whitespace, so list names and
- * task titles from Gemini compare equal despite case and punctuation differences.
- * Shared by [ListRoutingResolver] and [GeminiJsonParser].
+ * task titles from Claude compare equal despite case and punctuation differences.
+ * Shared by [ListRoutingResolver] and [ClaudeJsonParser].
  */
 internal fun normalizeForMatching(raw: String): String = raw
     .lowercase()
@@ -24,7 +24,7 @@ data class ExistingListRef(
 )
 
 /**
- * Maps the list names Gemini proposed onto the user's real Google Tasks lists:
+ * Maps the list names Claude proposed onto the user's real Google Tasks lists:
  * by id first, then exact normalized name, then a fuzzy prefix/contains match,
  * and otherwise as a new list.
  */

@@ -2,10 +2,10 @@ package com.example.todowallapp.capture
 
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository
-import com.example.todowallapp.capture.repository.GeminiError
+import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
+import com.example.todowallapp.capture.repository.ClaudeError
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
-import com.example.todowallapp.security.GeminiKeyStore
+import com.example.todowallapp.security.ClaudeKeyStore
 import com.example.todowallapp.voice.VoiceCaptureManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -16,7 +16,7 @@ import java.time.LocalTime
 
 /**
  * Holds context from a failed RESCHEDULE parse so the next transcription can
- * be sent to Gemini with conversational history.
+ * be sent to Claude with conversational history.
  */
 data class RescheduleRetryContext(
     val originalTranscript: String,
@@ -26,7 +26,7 @@ data class RescheduleRetryContext(
 )
 
 /**
- * Shared coordinator that handles voice transcription → Gemini AI parsing → preview.
+ * Shared coordinator that handles voice transcription → Claude AI parsing → preview.
  *
  * Both TaskWallViewModel and PhoneCaptureViewModel delegate their voice-parsing
  * pipeline to this class. Uses the V2 prompt with multi-task extraction,
@@ -34,8 +34,8 @@ data class RescheduleRetryContext(
  */
 class VoiceParsingCoordinator(
     private val voiceCaptureManager: VoiceCaptureManager,
-    private val geminiCaptureRepository: GeminiCaptureRepository,
-    private val geminiKeyStore: GeminiKeyStore
+    private val claudeCaptureRepository: ClaudeCaptureRepository,
+    private val claudeKeyStore: ClaudeKeyStore
 ) {
     var lastResponse: ParsedVoiceResponse? = null
         private set
@@ -83,7 +83,7 @@ class VoiceParsingCoordinator(
      * Wire up the [VoiceCaptureManager.rawResultCallback] to run AI parsing.
      *
      * @param scope          CoroutineScope (typically viewModelScope) for launching parse work.
-     * @param listProvider   Returns the current list of [ExistingListRef] for Gemini context.
+     * @param listProvider   Returns the current list of [ExistingListRef] for Claude context.
      * @param taskProvider   Returns the current list of [ExistingTaskRef] for hierarchy/duplicate context.
      * @param listIdValidator Validates that a candidate list ID actually exists. Returns the ID
      *                        if valid, null otherwise.
@@ -152,7 +152,7 @@ class VoiceParsingCoordinator(
             val existingLists = listProvider()
             val existingTasks = taskProvider()
 
-            val apiKey = geminiKeyStore.getApiKey()
+            val apiKey = claudeKeyStore.getApiKey()
             if (apiKey == null) {
                 clearMetadata()
                 // Preserve the invariant: lastTranscript is only set across a
@@ -160,7 +160,7 @@ class VoiceParsingCoordinator(
                 lastTranscript = null
                 voiceCaptureManager.showPreviewFallback(
                     normalizedText,
-                    clarification = "No Gemini API key \u2014 add one in Settings for smart parsing"
+                    clarification = "No Claude API key \u2014 add one in Settings for smart parsing"
                 )
                 return@launch
             }
@@ -168,7 +168,7 @@ class VoiceParsingCoordinator(
             val retryCtx = rescheduleRetryContext
             val parseResult = if (retryCtx != null) {
                 rescheduleRetryContext = null  // consume immediately — one retry only
-                geminiCaptureRepository.parseRescheduleRetry(
+                claudeCaptureRepository.parseRescheduleRetry(
                     apiKey = apiKey,
                     originalTranscript = retryCtx.originalTranscript,
                     targetTaskTitle = retryCtx.targetTaskTitle,
@@ -189,7 +189,7 @@ class VoiceParsingCoordinator(
             } else {
                 val calEvents = calendarEventsProvider?.invoke() ?: emptyList()
                 val weather = weatherSummaryProvider?.invoke()
-                geminiCaptureRepository.parseVoiceInputV2(
+                claudeCaptureRepository.parseVoiceInputV2(
                     apiKey = apiKey,
                     rawText = normalizedText,
                     existingLists = existingLists,
@@ -252,20 +252,20 @@ class VoiceParsingCoordinator(
 
     internal companion object {
         /**
-         * Maps a failed Gemini parse to the retryable-error text shown on the voice overlay.
+         * Maps a failed Claude parse to the retryable-error text shown on the voice overlay.
          * Lives in the companion so tests can call it without building a coordinator.
          */
         fun errorToMessage(error: Throwable): String = when (error) {
-            is GeminiError.Overloaded ->
-                "Gemini's busy — try again in a minute"
-            is GeminiError.BadApiKey ->
-                "Gemini API key looks wrong — check Settings"
-            is GeminiError.NoNetwork ->
+            is ClaudeError.Overloaded ->
+                "Claude's busy — try again in a minute"
+            is ClaudeError.BadApiKey ->
+                "Claude API key looks wrong — check Settings"
+            is ClaudeError.NoNetwork ->
                 "No connection — check the wall is online"
-            is GeminiError.BadResponse ->
-                "Gemini sent something unexpected — try again"
+            is ClaudeError.BadResponse ->
+                "Claude sent something unexpected — try again"
             else ->
-                "Couldn't reach Gemini — try again"
+                "Couldn't reach Claude — try again"
         }
     }
 }

@@ -364,10 +364,10 @@ private fun WallModeContent(
     val sleepEndHour by viewModel.sleepEndHour.collectAsStateWithLifecycle()
     val weatherForecast by viewModel.weatherForecast.collectAsStateWithLifecycle()
     val syncIntervalMinutes by viewModel.syncIntervalMinutes.collectAsStateWithLifecycle()
-    val geminiKeyPresent by viewModel.geminiKeyPresent.collectAsStateWithLifecycle()
-    val isValidatingGeminiKey by viewModel.isValidatingGeminiKey.collectAsStateWithLifecycle()
-    val geminiKeyError by viewModel.geminiKeyError.collectAsStateWithLifecycle()
-    val geminiGroundingEnabled by viewModel.geminiGroundingEnabled.collectAsStateWithLifecycle()
+    val claudeKeyPresent by viewModel.claudeKeyPresent.collectAsStateWithLifecycle()
+    val isValidatingClaudeKey by viewModel.isValidatingClaudeKey.collectAsStateWithLifecycle()
+    val claudeKeyError by viewModel.claudeKeyError.collectAsStateWithLifecycle()
+    val groundingEnabled by viewModel.groundingEnabled.collectAsStateWithLifecycle()
     val dayOrganizerState by viewModel.dayOrganizerState.collectAsStateWithLifecycle()
     val hasSeenPlanDayHint by viewModel.hasSeenPlanDayHint.collectAsStateWithLifecycle()
     val planUndoState by viewModel.planUndoState.collectAsStateWithLifecycle()
@@ -517,11 +517,11 @@ private fun WallModeContent(
                         },
                         onSleepScheduleChange = viewModel::updateSleepSchedule,
                         onSyncIntervalChange = viewModel::updateSyncInterval,
-                        geminiKeyPresent = geminiKeyPresent,
-                        isValidatingGeminiKey = isValidatingGeminiKey,
-                        geminiKeyError = geminiKeyError,
-                        onSaveGeminiKey = viewModel::validateAndSaveGeminiKey,
-                        onClearGeminiKey = viewModel::clearGeminiKey,
+                        claudeKeyPresent = claudeKeyPresent,
+                        isValidatingClaudeKey = isValidatingClaudeKey,
+                        claudeKeyError = claudeKeyError,
+                        onSaveClaudeKey = viewModel::validateAndSaveClaudeKey,
+                        onClearClaudeKey = viewModel::clearClaudeKey,
                         weatherLocation = weatherKeyStore.getLocation() ?: "",
                         weatherApiKeyPresent = weatherApiKeyPresent,
                         onSaveWeatherLocation = onSaveWeatherLocation,
@@ -538,8 +538,8 @@ private fun WallModeContent(
                             }
                         },
                         hasCalendarScope = uiState.hasCalendarScope,
-                        geminiGroundingEnabled = geminiGroundingEnabled,
-                        onGeminiGroundingToggle = { viewModel.setGeminiGroundingEnabled(it) },
+                        groundingEnabled = groundingEnabled,
+                        onGroundingToggle = { viewModel.setGroundingEnabled(it) },
                         onSetBrightness = onSetBrightness,
                         transientMessage = uiState.transientMessage,
                         // Search, filter, reorder, priority, recurrence
@@ -618,11 +618,11 @@ private fun WallModeContent(
                         },
                         onSleepScheduleChange = viewModel::updateSleepSchedule,
                         onSyncIntervalChange = viewModel::updateSyncInterval,
-                        geminiKeyPresent = geminiKeyPresent,
-                        isValidatingGeminiKey = isValidatingGeminiKey,
-                        geminiKeyError = geminiKeyError,
-                        onSaveGeminiKey = viewModel::validateAndSaveGeminiKey,
-                        onClearGeminiKey = viewModel::clearGeminiKey,
+                        claudeKeyPresent = claudeKeyPresent,
+                        isValidatingClaudeKey = isValidatingClaudeKey,
+                        claudeKeyError = claudeKeyError,
+                        onSaveClaudeKey = viewModel::validateAndSaveClaudeKey,
+                        onClearClaudeKey = viewModel::clearClaudeKey,
                         weatherLocation = weatherKeyStore.getLocation() ?: "",
                         weatherApiKeyPresent = weatherApiKeyPresent,
                         onSaveWeatherLocation = onSaveWeatherLocation,
@@ -846,7 +846,7 @@ private fun PhoneModeContent(
         visible = showPhoneSettings,
         themeMode = themeMode,
         syncIntervalMinutes = syncIntervalMinutes,
-        geminiKeyPresent = phoneUiState.geminiKeyPresent,
+        claudeKeyPresent = phoneUiState.claudeKeyPresent,
         isValidatingKey = phoneUiState.isValidatingKey,
         error = phoneUiState.error,
         weatherLocation = weatherLocation,
@@ -854,8 +854,8 @@ private fun PhoneModeContent(
         onDismiss = onHidePhoneSettings,
         onThemeModeChange = onThemeModeChange,
         onSyncIntervalChange = onSyncIntervalChange,
-        onSaveGeminiKey = phoneViewModel::validateAndSaveGeminiKey,
-        onClearGeminiKey = phoneViewModel::clearGeminiKey,
+        onSaveClaudeKey = phoneViewModel::validateAndSaveClaudeKey,
+        onClearClaudeKey = phoneViewModel::clearClaudeKey,
         onSaveWeatherLocation = onSaveWeatherLocation,
         onSaveWeatherApiKey = onSaveWeatherApiKey,
         onClearWeatherApiKey = onClearWeatherApiKey,

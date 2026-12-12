@@ -22,7 +22,7 @@ class WallSettingsMappingTest {
         assertEquals(ThemeMode.AUTO, settings.themeMode)
         assertEquals(8, settings.lightStartHour)
         assertEquals(19, settings.lightEndHour)
-        assertEquals(false, settings.geminiGroundingEnabled)
+        assertEquals(false, settings.groundingEnabled)
         assertEquals(EnergyProfile.BALANCED, settings.energyProfile)
         assertNull(settings.selectedCalendarDate)
     }
@@ -43,7 +43,7 @@ class WallSettingsMappingTest {
             WallSettingsKeys.lightStartHour to 9,
             WallSettingsKeys.lightEndHour to 17,
             WallSettingsKeys.hasSeenPlanDayHint to true,
-            WallSettingsKeys.geminiGroundingEnabled to true,
+            WallSettingsKeys.groundingEnabled to true,
             WallSettingsKeys.energyProfile to "NIGHT_OWL",
             WallSettingsKeys.selectedCalendarDate to "2026-03-29"
         )
@@ -57,7 +57,7 @@ class WallSettingsMappingTest {
         assertEquals(9, settings.lightStartHour)
         assertEquals(17, settings.lightEndHour)
         assertEquals(true, settings.hasSeenPlanDayHint)
-        assertEquals(true, settings.geminiGroundingEnabled)
+        assertEquals(true, settings.groundingEnabled)
         assertEquals(EnergyProfile.NIGHT_OWL, settings.energyProfile)
         assertEquals(LocalDate.of(2026, 3, 29), settings.selectedCalendarDate)
     }
@@ -88,7 +88,7 @@ class WallSettingsMappingTest {
         assertEquals("light_start_hour", WallSettingsKeys.lightStartHour.name)
         assertEquals("light_end_hour", WallSettingsKeys.lightEndHour.name)
         assertEquals("has_seen_plan_day_hint", WallSettingsKeys.hasSeenPlanDayHint.name)
-        assertEquals("gemini_grounding_enabled", WallSettingsKeys.geminiGroundingEnabled.name)
+        assertEquals("gemini_grounding_enabled", WallSettingsKeys.groundingEnabled.name)
         assertEquals("energy_profile", WallSettingsKeys.energyProfile.name)
     }
 }

@@ -10,15 +10,15 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.util.ArrayDeque
 
-class GeminiCaptureRepositoryTest {
+class ClaudeCaptureRepositoryTest {
 
     @Test
     fun `retries with stricter prompt after malformed response`() = runBlocking {
         val prompts = mutableListOf<String>()
         val responses = ArrayDeque(
             listOf(
-                geminiApiResponse("not actually json"),
-                geminiApiResponse(
+                claudeTextResponse("not actually json"),
+                claudeTextResponse(
                     """
                     {
                       "lists": [
@@ -36,9 +36,9 @@ class GeminiCaptureRepositoryTest {
             )
         )
 
-        val repository = GeminiCaptureRepository(
-            apiClient = object : GeminiApiClient {
-                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String {
                     prompts += extractPromptText(requestBody)
                     return responses.removeFirst()
                 }
@@ -60,10 +60,10 @@ class GeminiCaptureRepositoryTest {
     }
 
     @Test
-    fun `accepts commentary wrapped json from gemini response`() = runBlocking {
-        val repository = GeminiCaptureRepository(
-            apiClient = object : GeminiApiClient {
-                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiApiResponse(
+    fun `accepts commentary wrapped json from claude response`() = runBlocking {
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String = claudeTextResponse(
                     """
                     Here is the parsed result:
                     ```json
@@ -98,9 +98,9 @@ class GeminiCaptureRepositoryTest {
 
     @Test
     fun `voice parsing groups hierarchical tasks with sharedParentName`() = runBlocking {
-        // Simulate Gemini returning a parent + children with sharedParentName
+        // Simulate Claude returning a parent + children with sharedParentName
         // for "remind me tomorrow to go to the grocery store and buy bananas and apples"
-        val geminiResponse = geminiApiResponse(
+        val claudeResponse = claudeTextResponse(
             """
             {
               "intent": "add",
@@ -150,9 +150,9 @@ class GeminiCaptureRepositoryTest {
             """.trimIndent()
         )
 
-        val repository = GeminiCaptureRepository(
-            apiClient = object : GeminiApiClient {
-                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiResponse
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String = claudeResponse
             }
         )
 
@@ -186,7 +186,7 @@ class GeminiCaptureRepositoryTest {
     @Test
     fun `voice parsing keeps independent tasks without sharedParentName`() = runBlocking {
         // "Buy milk and call the dentist" should remain independent
-        val geminiResponse = geminiApiResponse(
+        val claudeResponse = claudeTextResponse(
             """
             {
               "intent": "add",
@@ -223,9 +223,9 @@ class GeminiCaptureRepositoryTest {
             """.trimIndent()
         )
 
-        val repository = GeminiCaptureRepository(
-            apiClient = object : GeminiApiClient {
-                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String = geminiResponse
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String = claudeResponse
             }
         )
 
@@ -245,11 +245,11 @@ class GeminiCaptureRepositoryTest {
     @Test
     fun `voice prompt contains hierarchical subtask grouping instructions`() = runBlocking {
         var capturedPrompt = ""
-        val repository = GeminiCaptureRepository(
-            apiClient = object : GeminiApiClient {
-                override suspend fun generateContent(apiKey: String, requestBody: JsonObject, config: GeminiRequestConfig): String {
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String {
                     capturedPrompt = extractSystemInstruction(requestBody)
-                    return geminiApiResponse("""{"intent":"add","tasks":[{"title":"Test","confidence":0.9,"priority":"normal"}]}""")
+                    return claudeTextResponse("""{"intent":"add","tasks":[{"title":"Test","confidence":0.9,"priority":"normal"}]}""")
                 }
             }
         )
@@ -276,58 +276,12 @@ class GeminiCaptureRepositoryTest {
         )
     }
 
-    private fun extractSystemInstruction(requestBody: JsonObject): String {
-        return requestBody
-            .getAsJsonObject("systemInstruction")
-            .getAsJsonArray("parts")
-            .get(0)
-            .asJsonObject
-            .get("text")
-            .asString
-    }
+    private fun extractSystemInstruction(requestBody: JsonObject): String =
+        requestBody.get("system").asString
 
     private fun extractPromptText(requestBody: JsonObject): String {
-        return requestBody
-            .getAsJsonArray("contents")
-            .get(0)
-            .asJsonObject
-            .getAsJsonArray("parts")
-            .get(0)
-            .asJsonObject
-            .get("text")
-            .asString
+        val content = requestBody.getAsJsonArray("messages").get(0).asJsonObject.get("content")
+        return if (content.isJsonPrimitive) content.asString else content.asJsonArray.last().asJsonObject.get("text").asString
     }
 
-    private fun geminiApiResponse(text: String): String {
-        return """
-            {
-              "candidates": [
-                {
-                  "content": {
-                    "parts": [
-                      {"text": ${escapeJsonString(text)}}
-                    ]
-                  }
-                }
-              ]
-            }
-        """.trimIndent()
-    }
-
-    private fun escapeJsonString(value: String): String {
-        return buildString {
-            append('"')
-            value.forEach { char ->
-                when (char) {
-                    '\\' -> append("\\\\")
-                    '"' -> append("\\\"")
-                    '\n' -> append("\\n")
-                    '\r' -> append("\\r")
-                    '\t' -> append("\\t")
-                    else -> append(char)
-                }
-            }
-            append('"')
-        }
-    }
 }

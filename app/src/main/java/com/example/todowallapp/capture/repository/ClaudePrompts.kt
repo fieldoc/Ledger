@@ -1,9 +1,8 @@
 package com.example.todowallapp.capture.repository
 
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository.Companion.DAY_PLAN_SCHEMA
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository.Companion.LIST_CAPTURE_SCHEMA
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository.Companion.VOICE_RESPONSE_SCHEMA
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository.Companion.buildGenerationConfig
+import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Companion.DAY_PLAN_SCHEMA
+import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Companion.LIST_CAPTURE_SCHEMA
+import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Companion.VOICE_RESPONSE_SCHEMA
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.TaskPriority
 import java.time.DayOfWeek
@@ -12,10 +11,35 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// The four prompt builders. Their text is what Gemini parses voice and day plans
+// The four prompt builders. Their text is what Claude parses voice and day plans
 // from, so wording, spacing and blank lines inside the raw strings must not change.
+//
+// Each prompt carries its call settings. No temperature anywhere: the API version in use
+// rejects it. Voice, reschedule and photo calls run without thinking at low effort; day plans
+// let Claude think (adaptive) at low effort.
 
-internal fun createDayPlanGeminiPrompt(
+/** Voice parse and reschedule retry. */
+internal val VOICE_SETTINGS = ClaudeCallSettings(
+    thinking = ClaudeThinking.DISABLED,
+    maxTokens = 4000,
+    outputSchema = VOICE_RESPONSE_SCHEMA
+)
+
+/** Reading a photo of a written list. */
+internal val CAPTURE_SETTINGS = ClaudeCallSettings(
+    thinking = ClaudeThinking.DISABLED,
+    maxTokens = 8000,
+    outputSchema = LIST_CAPTURE_SCHEMA
+)
+
+/** Day plan and every adjustment of it. */
+internal val DAY_PLAN_SETTINGS = ClaudeCallSettings(
+    thinking = ClaudeThinking.ADAPTIVE,
+    maxTokens = 8000,
+    outputSchema = DAY_PLAN_SCHEMA
+)
+
+internal fun createDayPlanClaudePrompt(
     rawTranscription: String,
     existingEvents: List<String>,
     existingTasks: List<ExistingTaskRef>,
@@ -27,7 +51,7 @@ internal fun createDayPlanGeminiPrompt(
     focusedListTitle: String? = null,
     groundingContext: String? = null,
     energyProfile: EnergyProfile = EnergyProfile.BALANCED
-): GeminiPrompt {
+): ClaudePrompt {
     val wakeTime = String.format(Locale.ROOT, "%02d:00", wakeHour)
     val sleepTime = String.format(Locale.ROOT, "%02d:00", sleepHour)
     val noonHour = maxOf(wakeHour + 1, 12) // ensure noon is after wake
@@ -79,7 +103,7 @@ RULES:
 4. MEAL blocks at natural meal windows: breakfast $wakeTime–${String.format(Locale.ROOT, "%02d:00", wakeHour + 2)}, lunch 12:00–14:00, dinner 18:00–20:00.
 5. For PASSIVE tasks with follow-up (e.g., laundry needs changeover), add a notes field and schedule a brief follow-up block at the appropriate time.
 6. Estimate durations reasonably. If the user provided durations, use them. Common defaults: dog walk 30min, run 30-45min, bank 30min, grocery 45min, phone call 20-30min.
-7. If the user mentioned an existing Google Task by name (fuzzy match), set sourceTaskId to the task ID and sourceTaskListId to the list ID. Otherwise leave null. Respect task metadata: HIGH priority tasks should be scheduled earlier; tasks with a preferred time (morning/afternoon/evening) should be placed accordingly.
+7. If the user mentioned an existing Google Task by name (fuzzy match), set sourceTaskId and sourceTaskListId to the id and listId shown in that task's [id=..., listId=...] tag, copied exactly. Only use ids that appear in the EXISTING GOOGLE TASKS list; never invent one and never put a task title in either field. Otherwise leave both null. Respect task metadata: HIGH priority tasks should be scheduled earlier; tasks with a preferred time (morning/afternoon/evening) should be placed accordingly.
 8. Leave at least 15 minutes buffer between blocks that require location changes. Use COMMUTE category for travel time > 15 minutes.
 9. Return confidence 0.0-1.0 for overall plan AND per-block confidence. Low per-block confidence when: ambiguous duration, unclear categorization, or conflicting constraints.
 10. Set flexibility per block: RIGID for meetings, appointments, and events with fixed times; FLEXIBLE for everything else.
@@ -121,7 +145,7 @@ RESPONSE FORMAT (strict JSON):
         if (ref.priority != TaskPriority.NORMAL) parts.add("priority: ${ref.priority.name}")
         ref.preferredTime?.let { parts.add("preferred: $it") }
         ref.recurrenceInfo?.let { parts.add("recurs: $it") }
-        "- ${parts.first()} (${parts.drop(1).joinToString(", ")})"
+        "- ${parts.first()} [id=${ref.id}, listId=${ref.listId}] (${parts.drop(1).joinToString(", ")})"
     }
 
     val weatherSection = if (!weatherForecast.isNullOrEmpty()) """
@@ -149,24 +173,24 @@ $timeContext
 EXISTING CALENDAR EVENTS (DO NOT move or modify these — schedule around them):
 $eventsBlock
 
-EXISTING GOOGLE TASKS (for reference — match by name if the user mentions one):
+EXISTING GOOGLE TASKS (for reference — match by name if the user mentions one; each line carries its ids in [id=..., listId=...]):
 $tasksBlock$weatherSection$focusedListSection$groundingSection
 USER'S REQUEST:
 "$rawTranscription"
 """.trimIndent()
 
-    return GeminiPrompt(
+    return ClaudePrompt(
         systemInstruction = systemInstruction,
         userContent = userContent,
-        generationConfig = buildGenerationConfig(temperature = 0.3, responseSchema = DAY_PLAN_SCHEMA)
+        settings = DAY_PLAN_SETTINGS
     )
 }
 
-internal fun buildCaptureGeminiPrompt(
+internal fun buildCaptureClaudePrompt(
     existingLists: List<ExistingListRef>,
     todayDate: LocalDate,
     malformedRetry: Boolean
-): GeminiPrompt {
+): ClaudePrompt {
     val systemInstruction = """
 You are an expert at transcribing handwritten and digital to-do lists from images.
 
@@ -250,14 +274,14 @@ Extract due dates (e.g., 'Friday', 'tomorrow', '3/15'). Convert to YYYY-MM-DD us
 Return only JSON.$retryLine
 """.trimIndent()
 
-    return GeminiPrompt(
+    return ClaudePrompt(
         systemInstruction = systemInstruction,
         userContent = userContent,
-        generationConfig = buildGenerationConfig(temperature = 0.1, responseSchema = LIST_CAPTURE_SCHEMA)
+        settings = CAPTURE_SETTINGS
     )
 }
 
-internal fun buildVoiceGeminiPrompt(
+internal fun buildVoiceClaudePrompt(
     rawText: String,
     existingLists: List<ExistingListRef>,
     existingTasks: List<ExistingTaskRef>,
@@ -267,7 +291,7 @@ internal fun buildVoiceGeminiPrompt(
     weatherSummary: String? = null,
     wakeHour: Int = 7,
     sleepHour: Int = 23
-): GeminiPrompt {
+): ClaudePrompt {
     val systemInstruction = """
 You are an expert voice-to-task assistant. You convert natural, conversational speech into structured task operations. Users speak casually and verbosely — your job is to extract precise, actionable intent.
 
@@ -493,21 +517,21 @@ INPUT TRANSCRIPT:
 "$rawText"
 """.trimIndent()
 
-    return GeminiPrompt(
+    return ClaudePrompt(
         systemInstruction = systemInstruction,
         userContent = userContent,
-        generationConfig = buildGenerationConfig(temperature = 0.1, responseSchema = VOICE_RESPONSE_SCHEMA)
+        settings = VOICE_SETTINGS
     )
 }
 
-internal fun buildRescheduleRetryGeminiPrompt(
+internal fun buildRescheduleRetryClaudePrompt(
     originalTranscript: String,
     targetTaskTitle: String,
     firstParsedDate: LocalDate?,
     clarificationTranscript: String,
     existingLists: List<ExistingListRef>,
     todayDate: LocalDate
-): GeminiPrompt {
+): ClaudePrompt {
     val systemInstruction = """
 You are a voice-to-task assistant. The user spoke a rescheduling request, but your first interpretation was wrong.
 
@@ -560,9 +584,9 @@ USER'S CLARIFICATION:
 "$clarificationTranscript"
 """.trimIndent()
 
-    return GeminiPrompt(
+    return ClaudePrompt(
         systemInstruction = systemInstruction,
         userContent = userContent,
-        generationConfig = buildGenerationConfig(temperature = 0.1, responseSchema = VOICE_RESPONSE_SCHEMA)
+        settings = VOICE_SETTINGS
     )
 }

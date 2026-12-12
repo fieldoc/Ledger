@@ -29,7 +29,7 @@ data class WallSettings(
     val lightStartHour: Int = 8,
     val lightEndHour: Int = 19,
     val hasSeenPlanDayHint: Boolean = false,
-    val geminiGroundingEnabled: Boolean = false,
+    val groundingEnabled: Boolean = false,
     val energyProfile: EnergyProfile = EnergyProfile.BALANCED,
     val selectedCalendarDate: LocalDate? = null
 )
@@ -48,7 +48,8 @@ internal object WallSettingsKeys {
     val lightStartHour = intPreferencesKey("light_start_hour")
     val lightEndHour = intPreferencesKey("light_end_hour")
     val hasSeenPlanDayHint = booleanPreferencesKey("has_seen_plan_day_hint")
-    val geminiGroundingEnabled = booleanPreferencesKey("gemini_grounding_enabled")
+    // Stored name kept from the Gemini days so an existing on/off choice survives the move to Claude.
+    val groundingEnabled = booleanPreferencesKey("gemini_grounding_enabled")
     val energyProfile = stringPreferencesKey("energy_profile")
 }
 
@@ -70,8 +71,8 @@ internal fun Preferences.toWallSettings(): WallSettings {
         lightEndHour = this[WallSettingsKeys.lightEndHour] ?: defaults.lightEndHour,
         hasSeenPlanDayHint = this[WallSettingsKeys.hasSeenPlanDayHint]
             ?: defaults.hasSeenPlanDayHint,
-        geminiGroundingEnabled = this[WallSettingsKeys.geminiGroundingEnabled]
-            ?: defaults.geminiGroundingEnabled,
+        groundingEnabled = this[WallSettingsKeys.groundingEnabled]
+            ?: defaults.groundingEnabled,
         energyProfile = this[WallSettingsKeys.energyProfile]
             ?.let { saved -> EnergyProfile.entries.firstOrNull { it.name == saved } }
             ?: defaults.energyProfile,
@@ -132,9 +133,9 @@ class WallSettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[WallSettingsKeys.hasSeenPlanDayHint] = true }
     }
 
-    suspend fun setGeminiGroundingEnabled(enabled: Boolean) {
+    suspend fun setGroundingEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
-            prefs[WallSettingsKeys.geminiGroundingEnabled] = enabled
+            prefs[WallSettingsKeys.groundingEnabled] = enabled
         }
     }
 

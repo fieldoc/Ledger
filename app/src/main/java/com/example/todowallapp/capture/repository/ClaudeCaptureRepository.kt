@@ -26,72 +26,101 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** Free-tier preview model with most generous limits (15 RPM / 500 RPD). */
-internal const val GEMINI_MODEL_PRIMARY = "gemini-3.1-flash-lite-preview"
-/** Stable free-tier fallback used when primary returns Overloaded. */
-internal const val GEMINI_MODEL_FALLBACK = "gemini-2.5-flash"
-
 /**
- * Talks to Gemini for photo capture, voice commands and day plans.
+ * Talks to Claude for photo capture, voice commands, day plans and the web lookup.
  *
- * Request and response types are in `GeminiModels.kt`, prompt text in
- * `GeminiPrompts.kt`, and the HTTP client with its retry loop in
- * `GeminiHttpClient.kt`. This class builds request bodies, picks the model
- * (including the voice fallback) and parses the responses.
+ * Request and response types and the model ids are in `ClaudeModels.kt`, prompt text in
+ * `ClaudePrompts.kt`, request bodies and reply reading in `ClaudeRequests.kt`, and the HTTP
+ * client with its retry loop in `ClaudeHttpClient.kt`. This class picks the model (including
+ * the voice fallback) and parses the responses.
  */
-class GeminiCaptureRepository(
-    private val jsonParser: GeminiJsonParser = GeminiJsonParser(),
+class ClaudeCaptureRepository(
+    private val jsonParser: ClaudeJsonParser = ClaudeJsonParser(),
     private val gson: Gson = Gson(),
-    private val apiClient: GeminiApiClient = HttpGeminiApiClient(gson),
+    private val apiClient: ClaudeApiClient = HttpClaudeApiClient(gson),
     private val imageEncoder: (ByteArray) -> String = { bytes ->
         Base64.encodeToString(bytes, Base64.NO_WRAP)
     }
 ) {
 
     /**
-     * Optional latency callback. Called after each Gemini HTTP call completes.
+     * Optional latency callback. Called after each Claude HTTP call completes.
      * First arg: call tag (e.g. "dayplan", "dayplan_multiturn"). Second arg: elapsed milliseconds.
      */
     @Volatile var latencyCallback: ((String, Long) -> Unit)? = null
 
     companion object {
-        private const val TAG = "GeminiCapture"
-        private const val TAG_GROUNDING = "GeminiGrounding"
-        const val DAY_PLAN_MODEL = GEMINI_MODEL_PRIMARY
+        private const val TAG = "ClaudeCapture"
+        private const val TAG_GROUNDING = "ClaudeGrounding"
+        const val DAY_PLAN_MODEL = CLAUDE_MODEL_PRIMARY
 
-        // ── Response schemas ─────────────────────────────────────────────
+        /**
+         * Day plans can take about 12 s with thinking on, so the read timeout leaves plenty of room.
+         * The day organizer gives up on its own after 60 s.
+         */
+        private val DAY_PLAN_CONFIG = ClaudeRequestConfig(
+            model = DAY_PLAN_MODEL,
+            connectTimeoutMs = 30_000,
+            readTimeoutMs = 90_000
+        )
+
+        /** A photo plus up to 8000 answer tokens needs longer than a short voice reply. */
+        private val CAPTURE_CONFIG = ClaudeRequestConfig(
+            model = CLAUDE_MODEL_PRIMARY,
+            connectTimeoutMs = 20_000,
+            readTimeoutMs = 60_000
+        )
+
+        /** Two web searches can take a while; the answer is short, so only the wait is long. */
+        private val GROUNDING_CONFIG = ClaudeRequestConfig(
+            model = CLAUDE_MODEL_PRIMARY,
+            connectTimeoutMs = 15_000,
+            readTimeoutMs = 60_000
+        )
+
+        /** Plain text out, so no schema. */
+        private val GROUNDING_SETTINGS = ClaudeCallSettings(
+            thinking = ClaudeThinking.DISABLED,
+            maxTokens = 4000
+        )
+
+        // ── Response schemas (JSON Schema, as Claude's structured output wants it) ──
+        // Every object sets additionalProperties:false. No recursion, and no numeric or string
+        // length limits, because Claude rejects those. A nullable field is a type list with "null".
 
         val DAY_PLAN_SCHEMA: JsonObject by lazy {
             JsonParser.parseString("""
             {
-              "type": "OBJECT",
+              "type": "object",
               "properties": {
-                "targetDate": { "type": "STRING" },
-                "confidence": { "type": "NUMBER" },
-                "warning": { "type": "STRING", "nullable": true },
-                "summary": { "type": "STRING" },
+                "targetDate": { "type": "string" },
+                "confidence": { "type": "number" },
+                "warning": { "type": ["string", "null"] },
+                "summary": { "type": "string" },
                 "blocks": {
-                  "type": "ARRAY",
+                  "type": "array",
                   "items": {
-                    "type": "OBJECT",
+                    "type": "object",
                     "properties": {
-                      "title": { "type": "STRING" },
-                      "startTime": { "type": "STRING" },
-                      "endTime": { "type": "STRING" },
-                      "category": { "type": "STRING" },
-                      "isExistingEvent": { "type": "BOOLEAN" },
-                      "existingEventId": { "type": "STRING", "nullable": true },
-                      "notes": { "type": "STRING", "nullable": true },
-                      "sourceTaskId": { "type": "STRING", "nullable": true },
-                      "sourceTaskListId": { "type": "STRING", "nullable": true },
-                      "confidence": { "type": "NUMBER" },
-                      "flexibility": { "type": "STRING" }
+                      "title": { "type": "string" },
+                      "startTime": { "type": "string" },
+                      "endTime": { "type": "string" },
+                      "category": { "type": "string" },
+                      "isExistingEvent": { "type": "boolean" },
+                      "existingEventId": { "type": ["string", "null"] },
+                      "notes": { "type": ["string", "null"] },
+                      "sourceTaskId": { "type": ["string", "null"] },
+                      "sourceTaskListId": { "type": ["string", "null"] },
+                      "confidence": { "type": "number" },
+                      "flexibility": { "type": "string" }
                     },
-                    "required": ["title", "startTime", "endTime", "category", "isExistingEvent"]
+                    "required": ["title", "startTime", "endTime", "category", "isExistingEvent"],
+                    "additionalProperties": false
                   }
                 }
               },
-              "required": ["targetDate", "confidence", "summary", "blocks"]
+              "required": ["targetDate", "confidence", "summary", "blocks"],
+              "additionalProperties": false
             }
             """.trimIndent()).asJsonObject
         }
@@ -99,204 +128,150 @@ class GeminiCaptureRepository(
         val VOICE_RESPONSE_SCHEMA: JsonObject by lazy {
             JsonParser.parseString("""
             {
-              "type": "OBJECT",
+              "type": "object",
               "properties": {
-                "intent": { "type": "STRING" },
+                "intent": { "type": "string" },
                 "tasks": {
-                  "type": "ARRAY",
+                  "type": "array",
                   "items": {
-                    "type": "OBJECT",
+                    "type": "object",
                     "properties": {
-                      "title": { "type": "STRING" },
-                      "dueDate": { "type": "STRING", "nullable": true },
-                      "preferredTime": { "type": "STRING", "nullable": true },
-                      "targetListId": { "type": "STRING", "nullable": true },
-                      "newListName": { "type": "STRING", "nullable": true },
-                      "parentTaskId": { "type": "STRING", "nullable": true },
-                      "sharedParentName": { "type": "STRING", "nullable": true },
-                      "confidence": { "type": "NUMBER" },
-                      "duplicateOf": { "type": "STRING", "nullable": true },
+                      "title": { "type": "string" },
+                      "dueDate": { "type": ["string", "null"] },
+                      "preferredTime": { "type": ["string", "null"] },
+                      "targetListId": { "type": ["string", "null"] },
+                      "newListName": { "type": ["string", "null"] },
+                      "parentTaskId": { "type": ["string", "null"] },
+                      "sharedParentName": { "type": ["string", "null"] },
+                      "confidence": { "type": "number" },
+                      "duplicateOf": { "type": ["string", "null"] },
                       "recurrence": {
-                        "type": "OBJECT",
-                        "nullable": true,
-                        "properties": {
-                          "frequency": { "type": "STRING" },
-                          "interval": { "type": "INTEGER" },
-                          "anchor": { "type": "STRING", "nullable": true }
-                        },
-                        "required": ["frequency", "interval"]
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "frequency": { "type": "string" },
+                              "interval": { "type": "integer" },
+                              "anchor": { "type": ["string", "null"] }
+                            },
+                            "required": ["frequency", "interval"],
+                            "additionalProperties": false
+                          },
+                          { "type": "null" }
+                        ]
                       },
-                      "priority": { "type": "STRING" }
+                      "priority": { "type": "string" }
                     },
-                    "required": ["title", "confidence", "priority"]
+                    "required": ["title", "confidence", "priority"],
+                    "additionalProperties": false
                   }
                 },
-                "clarification": { "type": "STRING", "nullable": true }
+                "clarification": { "type": ["string", "null"] }
               },
-              "required": ["intent", "tasks"]
-            }
-            """.trimIndent()).asJsonObject
-        }
-
-        val LIST_CAPTURE_SCHEMA: JsonObject by lazy {
-            JsonParser.parseString("""
-            {
-              "type": "OBJECT",
-              "properties": {
-                "lists": {
-                  "type": "ARRAY",
-                  "items": {
-                    "type": "OBJECT",
-                    "properties": {
-                      "name": { "type": "STRING" },
-                      "target": { "type": "STRING" },
-                      "existingListId": { "type": "STRING", "nullable": true },
-                      "tasks": {
-                        "type": "ARRAY",
-                        "items": {
-                          "type": "OBJECT",
-                          "properties": {
-                            "title": { "type": "STRING" },
-                            "dueDate": { "type": "STRING", "nullable": true },
-                            "subtasks": { "type": "ARRAY" }
-                          },
-                          "required": ["title"]
-                        }
-                      }
-                    },
-                    "required": ["name", "target", "tasks"]
-                  }
-                }
-              },
-              "required": ["lists"]
+              "required": ["intent", "tasks"],
+              "additionalProperties": false
             }
             """.trimIndent()).asJsonObject
         }
 
         /**
-         * Build a Gemini generationConfig JSON object with given temperature and
-         * optional response schema. Always sets responseMimeType to application/json.
+         * Photo capture. Claude can't take a recursive schema, so subtasks go two levels deep
+         * (task, then subtask, then a last level with no further subtasks). The parser flattens
+         * anything deeper than that anyway.
          */
-        fun buildGenerationConfig(
-            temperature: Double = 0.1,
-            responseSchema: JsonObject? = null
-        ): JsonObject = JsonObject().apply {
-            addProperty("temperature", temperature)
-            addProperty("responseMimeType", "application/json")
-            if (responseSchema != null) {
-                add("responseSchema", responseSchema)
+        val LIST_CAPTURE_SCHEMA: JsonObject by lazy {
+            JsonParser.parseString("""
+            {
+              "type": "object",
+              "properties": {
+                "lists": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string" },
+                      "target": { "type": "string" },
+                      "existingListId": { "type": ["string", "null"] },
+                      "tasks": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "title": { "type": "string" },
+                            "dueDate": { "type": ["string", "null"] },
+                            "subtasks": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "title": { "type": "string" },
+                                  "dueDate": { "type": ["string", "null"] },
+                                  "subtasks": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "title": { "type": "string" },
+                                        "dueDate": { "type": ["string", "null"] }
+                                      },
+                                      "required": ["title"],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": ["title"],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": ["title"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": ["name", "target", "tasks"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["lists"],
+              "additionalProperties": false
             }
+            """.trimIndent()).asJsonObject
         }
     }
 
-    // ── Request body builders ─────────────────────────────────────────
+    // ── Request helpers ───────────────────────────────────────────────
 
-    private fun systemInstructionJson(text: String): JsonObject = JsonObject().apply {
-        add("parts", JsonArray().apply {
-            add(JsonObject().apply { addProperty("text", text) })
-        })
-    }
-
-    /**
-     * Construct a Gemini API request body from a GeminiPrompt, with optional
-     * extra parts (e.g., inline image data) appended to the user content parts.
-     */
-    private fun buildRequestBody(
-        prompt: GeminiPrompt,
-        extraParts: List<JsonObject> = emptyList()
-    ): JsonObject = JsonObject().apply {
-        add("systemInstruction", systemInstructionJson(prompt.systemInstruction))
-        // contents (user role)
-        add("contents", JsonArray().apply {
-            add(JsonObject().apply {
-                addProperty("role", "user")
-                add("parts", JsonArray().apply {
-                    add(JsonObject().apply {
-                        addProperty("text", prompt.userContent)
-                    })
-                    extraParts.forEach { add(it) }
-                })
-            })
-        })
-        // generationConfig
-        prompt.generationConfig?.let { add("generationConfig", it) }
-    }
-
-    /**
-     * Build a multi-turn request body for conversational Gemini use (e.g., plan adjustments).
-     * Each turn is a pair of (role, content). The list alternates user/model entries and must end with a user entry.
-     */
-    fun buildMultiTurnRequestBody(
-        systemInstruction: String,
-        turns: List<Pair<String, String>>,
-        generationConfig: JsonObject? = null
-    ): JsonObject = JsonObject().apply {
-        add("systemInstruction", systemInstructionJson(systemInstruction))
-        add("contents", JsonArray().apply {
-            for ((role, content) in turns) {
-                add(JsonObject().apply {
-                    addProperty("role", role)
-                    add("parts", JsonArray().apply {
-                        add(JsonObject().apply { addProperty("text", content) })
-                    })
-                })
-            }
-        })
-        generationConfig?.let { add("generationConfig", it) }
-    }
-
-    /**
-     * Like buildRequestBody() but adds googleSearch grounding tool.
-     * IMPORTANT: Must NOT include responseSchema — mutually exclusive with grounding in the Gemini API.
-     */
-    private fun buildGroundingRequestBody(
-        systemInstruction: String,
-        userContent: String
-    ): JsonObject = JsonObject().apply {
-        add("systemInstruction", systemInstructionJson(systemInstruction))
-        add("contents", JsonArray().apply {
-            add(JsonObject().apply {
-                addProperty("role", "user")
-                add("parts", JsonArray().apply {
-                    add(JsonObject().apply { addProperty("text", userContent) })
-                })
-            })
-        })
-        // googleSearch grounding tool — incompatible with responseSchema/responseMimeType
-        add("tools", JsonArray().apply {
-            add(JsonObject().apply {
-                add("googleSearch", JsonObject())
-            })
-        })
-        // Only temperature — no responseSchema or responseMimeType
-        add("generationConfig", JsonObject().apply {
-            addProperty("temperature", 0.1)
-        })
+    /** Sends [prompt] as one user turn (plus an optional photo) and returns the answer text. */
+    private suspend fun sendPrompt(
+        apiKey: String,
+        prompt: ClaudePrompt,
+        config: ClaudeRequestConfig = ClaudeRequestConfig(),
+        imageBase64: String? = null
+    ): String {
+        val requestBody = buildClaudeRequestBody(
+            model = config.model,
+            system = prompt.systemInstruction,
+            turns = listOf("user" to prompt.userContent),
+            settings = prompt.settings,
+            imageBase64 = imageBase64
+        )
+        return extractClaudeText(apiClient.sendMessage(apiKey, requestBody, config))
     }
 
     // ── Public API ────────────────────────────────────────────────────
 
     suspend fun validateApiKey(apiKey: String): Result<Unit> = withContext(Dispatchers.IO) {
         suspendRunCatching {
-            val requestBody = JsonObject().apply {
-                add("contents", JsonArray().apply {
-                    add(JsonObject().apply {
-                        add("parts", JsonArray().apply {
-                            add(JsonObject().apply {
-                                addProperty("text", "Respond with exactly OK.")
-                            })
-                        })
-                    })
-                })
-            }
-
-            val response = apiClient.generateContent(
-                apiKey = apiKey,
-                requestBody = requestBody
+            val prompt = ClaudePrompt(
+                systemInstruction = "Follow the user's instruction exactly.",
+                userContent = "Respond with exactly OK.",
+                settings = ClaudeCallSettings(thinking = ClaudeThinking.DISABLED, maxTokens = 16)
             )
-            val text = extractTextFromGeminiResponse(response)
+            val text = sendPrompt(apiKey, prompt)
             if (!text.contains("OK", ignoreCase = true)) {
-                error("Gemini key validation failed")
+                error("Claude key validation failed")
             }
         }
     }
@@ -308,15 +283,15 @@ class GeminiCaptureRepository(
         todayDate: LocalDate = LocalDate.now()
     ): Result<ParsedCapture> = withContext(Dispatchers.IO) {
         suspendRunCatching {
-            val firstPrompt = buildCaptureGeminiPrompt(existingLists, todayDate, malformedRetry = false)
-            val firstAttemptText = callGeminiForJson(apiKey, firstPrompt, imageJpegBytes)
+            val firstPrompt = buildCaptureClaudePrompt(existingLists, todayDate, malformedRetry = false)
+            val firstAttemptText = callClaudeForJson(apiKey, firstPrompt, imageJpegBytes)
             val firstParse = jsonParser.parse(firstAttemptText)
             if (firstParse.isSuccess) {
                 return@suspendRunCatching firstParse.getOrThrow()
             }
 
-            val retryPrompt = buildCaptureGeminiPrompt(existingLists, todayDate, malformedRetry = true)
-            val secondAttemptText = callGeminiForJson(apiKey, retryPrompt, imageJpegBytes)
+            val retryPrompt = buildCaptureClaudePrompt(existingLists, todayDate, malformedRetry = true)
+            val secondAttemptText = callClaudeForJson(apiKey, retryPrompt, imageJpegBytes)
             jsonParser.parse(secondAttemptText).getOrThrow()
         }
     }
@@ -335,7 +310,7 @@ class GeminiCaptureRepository(
     ): Result<ParsedVoiceResponse> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             withVoiceModelFallback { config ->
-                val prompt = buildVoiceGeminiPrompt(
+                val prompt = buildVoiceClaudePrompt(
                     rawText = rawText,
                     existingLists = existingLists,
                     existingTasks = existingTasks,
@@ -346,13 +321,7 @@ class GeminiCaptureRepository(
                     wakeHour = wakeHour,
                     sleepHour = sleepHour
                 )
-                val requestBody = buildRequestBody(prompt)
-                val response = apiClient.generateContent(
-                    apiKey = apiKey,
-                    requestBody = requestBody,
-                    config = config
-                )
-                val responseText = extractTextFromGeminiResponse(response)
+                val responseText = sendPrompt(apiKey, prompt, config)
                 parseVoiceResponseJson(responseText, rawText, existingLists, existingTasks)
             }
         }
@@ -374,7 +343,7 @@ class GeminiCaptureRepository(
     ): Result<ParsedVoiceResponse> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             withVoiceModelFallback { config ->
-                val prompt = buildRescheduleRetryGeminiPrompt(
+                val prompt = buildRescheduleRetryClaudePrompt(
                     originalTranscript = originalTranscript,
                     targetTaskTitle = targetTaskTitle,
                     firstParsedDate = firstParsedDate,
@@ -382,13 +351,7 @@ class GeminiCaptureRepository(
                     existingLists = existingLists,
                     todayDate = todayDate
                 )
-                val requestBody = buildRequestBody(prompt)
-                val response = apiClient.generateContent(
-                    apiKey = apiKey,
-                    requestBody = requestBody,
-                    config = config
-                )
-                val responseText = extractTextFromGeminiResponse(response)
+                val responseText = sendPrompt(apiKey, prompt, config)
                 parseVoiceResponseJson(responseText, clarificationTranscript, existingLists, existingTasks)
             }
         }
@@ -396,68 +359,43 @@ class GeminiCaptureRepository(
 
     /**
      * Run [block] against the primary model. If the primary throws
-     * [GeminiError.Overloaded] (after its own retry loop), retry once
-     * against the fallback model. All other [GeminiError] subtypes propagate
+     * [ClaudeError.Overloaded] (after its own retry loop), retry once
+     * against the fallback model. All other [ClaudeError] subtypes propagate
      * immediately — switching models won't fix bad keys or malformed responses.
      *
      * If the fallback also fails, the PRIMARY error is rethrown — its message
      * mentions the user-visible model and is more recognizable in logs.
      */
-    private suspend fun <T> withVoiceModelFallback(block: suspend (GeminiRequestConfig) -> T): T {
-        val primaryConfig = GeminiRequestConfig(model = GEMINI_MODEL_PRIMARY)
+    private suspend fun <T> withVoiceModelFallback(block: suspend (ClaudeRequestConfig) -> T): T {
+        val primaryConfig = ClaudeRequestConfig(model = CLAUDE_MODEL_PRIMARY)
         return try {
             block(primaryConfig)
-        } catch (primary: GeminiError.Overloaded) {
+        } catch (primary: ClaudeError.Overloaded) {
             try {
-                block(GeminiRequestConfig(model = GEMINI_MODEL_FALLBACK))
-            } catch (_: GeminiError) {
+                block(ClaudeRequestConfig(model = CLAUDE_MODEL_FALLBACK))
+            } catch (_: ClaudeError) {
                 throw primary
             }
         }
     }
 
-    // ── Gemini call helpers ───────────────────────────────────────────
+    // ── Claude call helpers ───────────────────────────────────────────
 
-    private suspend fun callGeminiForJson(
+    private suspend fun callClaudeForJson(
         apiKey: String,
-        prompt: GeminiPrompt,
+        prompt: ClaudePrompt,
         imageJpegBytes: ByteArray
-    ): String {
-        val encodedImage = imageEncoder(imageJpegBytes)
-        val imagePart = JsonObject().apply {
-            add("inlineData", JsonObject().apply {
-                addProperty("mimeType", "image/jpeg")
-                addProperty("data", encodedImage)
-            })
-        }
-        val requestBody = buildRequestBody(prompt, extraParts = listOf(imagePart))
-        val response = apiClient.generateContent(
-            apiKey = apiKey,
-            requestBody = requestBody
-        )
-        return extractTextFromGeminiResponse(response)
-    }
-
-    private fun extractTextFromGeminiResponse(responseBody: String): String {
-        val root = JsonParser.parseString(responseBody).asJsonObject
-        return root.getAsJsonArray("candidates")
-            ?.firstOrNull()
-            ?.asJsonObject
-            ?.getAsJsonObject("content")
-            ?.getAsJsonArray("parts")
-            ?.firstOrNull()
-            ?.asJsonObject
-            ?.get("text")
-            ?.asString
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: error("Gemini did not return text content")
-    }
+    ): String = sendPrompt(
+        apiKey = apiKey,
+        prompt = prompt,
+        config = CAPTURE_CONFIG,
+        imageBase64 = imageEncoder(imageJpegBytes)
+    )
 
     // ── Day Organizer ───────────────────────────────────────────────────────────────────────────────────────────
 
-    /** The prompt text lives in [createDayPlanGeminiPrompt]; this stays because the day organizer calls it here. */
-    fun buildDayPlanGeminiPrompt(
+    /** The prompt text lives in [createDayPlanClaudePrompt]; this stays because the day organizer calls it here. */
+    fun buildDayPlanClaudePrompt(
         rawTranscription: String,
         existingEvents: List<String>,
         existingTasks: List<ExistingTaskRef>,
@@ -469,7 +407,7 @@ class GeminiCaptureRepository(
         focusedListTitle: String? = null,
         groundingContext: String? = null,
         energyProfile: EnergyProfile = EnergyProfile.BALANCED
-    ): GeminiPrompt = createDayPlanGeminiPrompt(
+    ): ClaudePrompt = createDayPlanClaudePrompt(
         rawTranscription = rawTranscription,
         existingEvents = existingEvents,
         existingTasks = existingTasks,
@@ -483,9 +421,21 @@ class GeminiCaptureRepository(
         energyProfile = energyProfile
     )
 
-
-    fun parseDayPlanResponse(responseJson: String, targetDate: LocalDate): DayPlan {
+    /**
+     * Turns the plan JSON Claude returned into a [DayPlan].
+     *
+     * [knownTasks] are the real Google Tasks the plan was built from. A block's `sourceTaskId` is
+     * kept only if it matches one of them, and its list id is then taken from that task rather than
+     * from the reply. An id Claude made up (or a task title put where an id belongs) is dropped, so
+     * a plan block never points at a task that isn't there.
+     */
+    fun parseDayPlanResponse(
+        responseJson: String,
+        targetDate: LocalDate,
+        knownTasks: List<ExistingTaskRef>
+    ): DayPlan {
         val root = JsonParser.parseString(responseJson).asJsonObject
+        val tasksById = knownTasks.associateBy { it.id }
 
         val parsedDate = try {
             LocalDate.parse(root.get("targetDate").asString)
@@ -500,6 +450,8 @@ class GeminiCaptureRepository(
             val obj = blocksArray[i].asJsonObject
             val startTime = LocalTime.parse(obj.get("startTime").asString, DateTimeFormatter.ofPattern("HH:mm"))
             val endTime = LocalTime.parse(obj.get("endTime").asString, DateTimeFormatter.ofPattern("HH:mm"))
+            // An id that is not a real task (invented, or a title put where an id belongs) links to nothing.
+            val sourceTask = obj.stringValue("sourceTaskId")?.let { tasksById[it] }
 
             PlanBlock(
                 title = obj.get("title").asString,
@@ -511,8 +463,8 @@ class GeminiCaptureRepository(
                 isExistingEvent = runCatching { obj.get("isExistingEvent")?.asBoolean }.getOrNull() ?: false,
                 existingEventId = obj.stringValue("existingEventId"),
                 notes = obj.stringValue("notes"),
-                sourceTaskId = obj.stringValue("sourceTaskId"),
-                sourceTaskListId = obj.stringValue("sourceTaskListId"),
+                sourceTaskId = sourceTask?.id,
+                sourceTaskListId = sourceTask?.listId,
                 confidence = runCatching { obj.get("confidence")?.asFloat }.getOrNull() ?: 1.0f,
                 flexibility = try {
                     Flexibility.valueOf(obj.get("flexibility")?.asString ?: "FLEXIBLE")
@@ -530,61 +482,49 @@ class GeminiCaptureRepository(
     }
 
     /**
-     * Call Gemini for day planning using a structured GeminiPrompt.
+     * Call Claude for day planning using a structured [ClaudePrompt].
      * Returns the raw JSON text from the response.
      */
-    suspend fun callGeminiForDayPlan(apiKey: String, prompt: GeminiPrompt): String = withContext(Dispatchers.IO) {
-        val requestBody = buildRequestBody(prompt)
-        val config = GeminiRequestConfig(
-            model = DAY_PLAN_MODEL,
-            connectTimeoutMs = 30_000,
-            readTimeoutMs = 90_000
-        )
+    suspend fun callClaudeForDayPlan(apiKey: String, prompt: ClaudePrompt): String = withContext(Dispatchers.IO) {
         val start = System.currentTimeMillis()
-        val response = apiClient.generateContent(apiKey = apiKey, requestBody = requestBody, config = config)
+        val text = sendPrompt(apiKey, prompt, DAY_PLAN_CONFIG)
         val elapsed = System.currentTimeMillis() - start
-        Log.d(TAG, "callGeminiForDayPlan latency: ${elapsed}ms")
+        Log.d(TAG, "callClaudeForDayPlan latency: ${elapsed}ms")
         latencyCallback?.invoke("dayplan", elapsed)
-        extractTextFromGeminiResponse(response)
+        text
     }
 
     /**
-     * Call Gemini for day plan adjustments using multi-turn conversation.
-     * Each turn is (userText, modelText). Returns the raw JSON text.
+     * Call Claude for day plan adjustments using multi-turn conversation.
+     * Each turn is (role, text) with role "user" or "assistant". Returns the raw JSON text.
+     * [settings] are the settings of the first plan; null means the standard day plan settings.
      */
-    suspend fun callGeminiForDayPlanMultiTurn(
+    suspend fun callClaudeForDayPlanMultiTurn(
         apiKey: String,
         systemInstruction: String,
         turns: List<Pair<String, String>>,
-        generationConfig: JsonObject? = null
+        settings: ClaudeCallSettings? = null
     ): String = withContext(Dispatchers.IO) {
-        val requestBody = buildMultiTurnRequestBody(
-            systemInstruction = systemInstruction,
+        val requestBody = buildClaudeRequestBody(
+            model = DAY_PLAN_CONFIG.model,
+            system = systemInstruction,
             turns = turns,
-            generationConfig = generationConfig ?: buildGenerationConfig(
-                temperature = 0.3,
-                responseSchema = DAY_PLAN_SCHEMA
-            )
-        )
-        val config = GeminiRequestConfig(
-            model = DAY_PLAN_MODEL,
-            connectTimeoutMs = 30_000,
-            readTimeoutMs = 90_000
+            settings = settings ?: DAY_PLAN_SETTINGS
         )
         val start = System.currentTimeMillis()
-        val response = apiClient.generateContent(apiKey = apiKey, requestBody = requestBody, config = config)
+        val text = extractClaudeText(apiClient.sendMessage(apiKey, requestBody, DAY_PLAN_CONFIG))
         val elapsed = System.currentTimeMillis() - start
-        Log.d(TAG, "callGeminiForDayPlanMultiTurn latency: ${elapsed}ms")
+        Log.d(TAG, "callClaudeForDayPlanMultiTurn latency: ${elapsed}ms")
         latencyCallback?.invoke("dayplan_multiturn", elapsed)
-        extractTextFromGeminiResponse(response)
+        text
     }
 
     /**
-     * Fetches real-time context (weather, local events, holidays) via Gemini search grounding.
+     * Fetches real-time context (weather, local events, holidays) with Claude's web search tool.
      * Returns plain text on success, null on any failure (grounding failures are silent).
      *
-     * IMPORTANT: Uses googleSearch grounding tool, which is incompatible with responseSchema.
-     * This is intentionally a plain-text call — do NOT add responseSchema here.
+     * Anthropic runs the search on its side: this is one request, with at most two searches.
+     * It is a plain-text call on purpose, so it carries no output schema.
      */
     suspend fun fetchGroundingContext(
         apiKey: String,
@@ -615,24 +555,32 @@ class GeminiCaptureRepository(
             }
 
             val systemInstruction =
-                "You are a helpful assistant. Use your Google Search tool to look up real-time information. " +
+                "You are a helpful assistant. Use your web search tool to look up real-time information. " +
                 "Summarize your findings concisely in plain prose."
 
-            val requestBody = buildGroundingRequestBody(systemInstruction, userContent)
-            val config = GeminiRequestConfig(
-                model = DAY_PLAN_MODEL,
-                connectTimeoutMs = 15_000,
-                readTimeoutMs = 30_000
+            val tools = JsonArray().apply {
+                add(JsonObject().apply {
+                    addProperty("type", CLAUDE_WEB_SEARCH_TOOL_TYPE)
+                    addProperty("name", "web_search")
+                    addProperty("max_uses", 2)
+                })
+            }
+            val requestBody = buildClaudeRequestBody(
+                model = GROUNDING_CONFIG.model,
+                system = systemInstruction,
+                turns = listOf("user" to userContent),
+                settings = GROUNDING_SETTINGS,
+                tools = tools
             )
 
             val start = System.currentTimeMillis()
-            val responseJson = apiClient.generateContent(apiKey = apiKey, requestBody = requestBody, config = config)
+            val responseJson = apiClient.sendMessage(apiKey, requestBody, GROUNDING_CONFIG)
             val elapsed = System.currentTimeMillis() - start
 
             Log.d(TAG_GROUNDING, "Grounding context fetched in ${elapsed}ms")
-            this@GeminiCaptureRepository.latencyCallback?.invoke("grounding", elapsed)
+            this@ClaudeCaptureRepository.latencyCallback?.invoke("grounding", elapsed)
 
-            val text = extractTextFromGeminiResponse(responseJson)
+            val text = extractClaudeText(responseJson)
             if (text.isBlank()) null else text
         } catch (e: CancellationException) {
             throw e

@@ -165,11 +165,11 @@ fun TaskWallScreen(
     onThemeSettingsChange: (ThemeMode, Int, Int) -> Unit = { _, _, _ -> },
     onSleepScheduleChange: (Int, Int) -> Unit = { _, _ -> },
     onSyncIntervalChange: (Int) -> Unit = {},
-    geminiKeyPresent: Boolean = false,
-    isValidatingGeminiKey: Boolean = false,
-    geminiKeyError: String? = null,
-    onSaveGeminiKey: (String) -> Unit = {},
-    onClearGeminiKey: () -> Unit = {},
+    claudeKeyPresent: Boolean = false,
+    isValidatingClaudeKey: Boolean = false,
+    claudeKeyError: String? = null,
+    onSaveClaudeKey: (String) -> Unit = {},
+    onClearClaudeKey: () -> Unit = {},
     weatherLocation: String = "",
     weatherApiKeyPresent: Boolean = false,
     onSaveWeatherLocation: (String) -> Unit = {},
@@ -180,8 +180,8 @@ fun TaskWallScreen(
     onSignOut: () -> Unit = {},
     onPlanDay: () -> Unit = {},
     hasCalendarScope: Boolean = false,
-    geminiGroundingEnabled: Boolean = false,
-    onGeminiGroundingToggle: (Boolean) -> Unit = {},
+    groundingEnabled: Boolean = false,
+    onGroundingToggle: (Boolean) -> Unit = {},
     ambientLightMonitoringEnabled: Boolean = true,
     onSetBrightness: (Float) -> Unit = {},
     transientMessage: String? = null,
@@ -293,7 +293,7 @@ fun TaskWallScreen(
                     add(TaskContextMenuAction(id = "skip_recurrence", label = "Skip This Time"))
                     add(TaskContextMenuAction(id = "remove_recurrence", label = "Remove Recurrence"))
                 }
-                if (geminiKeyPresent) {
+                if (claudeKeyPresent) {
                     add(TaskContextMenuAction(id = "voice", label = "Add by Voice"))
                 }
                 add(TaskContextMenuAction(id = "schedule", label = "Schedule Task"))
@@ -1125,11 +1125,11 @@ fun TaskWallScreen(
                 onThemeSettingsChange = onThemeSettingsChange,
                 onSleepScheduleChange = onSleepScheduleChange,
                 onSyncIntervalChange = onSyncIntervalChange,
-                geminiKeyPresent = geminiKeyPresent,
-                isValidatingGeminiKey = isValidatingGeminiKey,
-                geminiKeyError = geminiKeyError,
-                onSaveGeminiKey = onSaveGeminiKey,
-                onClearGeminiKey = onClearGeminiKey,
+                claudeKeyPresent = claudeKeyPresent,
+                isValidatingClaudeKey = isValidatingClaudeKey,
+                claudeKeyError = claudeKeyError,
+                onSaveClaudeKey = onSaveClaudeKey,
+                onClearClaudeKey = onClearClaudeKey,
                 weatherLocation = weatherLocation,
                 weatherApiKeyPresent = weatherApiKeyPresent,
                 onSaveWeatherLocation = onSaveWeatherLocation,
@@ -1141,8 +1141,8 @@ fun TaskWallScreen(
                 onDismiss = { showSettings = false },
                 onPlanDay = onPlanDay,
                 hasCalendarScope = hasCalendarScope,
-                geminiGroundingEnabled = geminiGroundingEnabled,
-                onGeminiGroundingToggle = onGeminiGroundingToggle
+                groundingEnabled = groundingEnabled,
+                onGroundingToggle = onGroundingToggle
             )
         }
 

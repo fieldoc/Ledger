@@ -11,11 +11,11 @@ import com.google.gson.JsonParser
 import java.time.LocalDate
 
 /**
- * Turns Gemini's free-form capture JSON (possibly fenced in markdown, with bullets,
+ * Turns Claude's free-form capture JSON (possibly fenced in markdown, with bullets,
  * checkmarks and deep nesting) into a clean [ParsedCapture] at most two levels deep.
  * Lenient on purpose: bad entries are dropped with a warning rather than failing the parse.
  */
-class GeminiJsonParser {
+class ClaudeJsonParser {
 
     private data class NormalizedListContent(
         val name: String,
@@ -29,13 +29,13 @@ class GeminiJsonParser {
         val listsArray = when {
             jsonElement.isJsonArray -> jsonElement.asJsonArray
             jsonElement.isJsonObject -> jsonElement.asJsonObject.getAsJsonArray("lists")
-                ?: error("Gemini response missing 'lists' array")
+                ?: error("Claude response missing 'lists' array")
             else -> error("Unexpected JSON root type")
         }
 
         val parsedLists = parseLists(listsArray, warnings)
         if (parsedLists.isEmpty()) {
-            error("No valid tasks were found in Gemini response")
+            error("No valid tasks were found in Claude response")
         }
 
         ParsedCapture(
@@ -431,7 +431,7 @@ class GeminiJsonParser {
             return rawResponse.substring(start, end + 1).trim()
         }
 
-        error("Gemini response did not contain a JSON object or array")
+        error("Claude response did not contain a JSON object or array")
     }
 
     private fun stripBulletSymbols(rawTitle: String): String {

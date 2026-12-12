@@ -20,7 +20,7 @@ import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository
+import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.data.model.CalendarEvent
@@ -45,7 +45,7 @@ import com.example.todowallapp.data.repository.GoogleTasksRepository
 import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.data.repository.WeatherRepository
 import com.example.todowallapp.data.repository.WallSettingsRepository
-import com.example.todowallapp.security.GeminiKeyStore
+import com.example.todowallapp.security.ClaudeKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
 import com.example.todowallapp.util.suspendRunCatching
 import com.example.todowallapp.voice.VoiceCaptureManager
@@ -133,8 +133,8 @@ class TaskWallViewModel(
     private val authManager: AuthManager,
     private val tasksRepository: TasksRepository,
     private val calendarRepository: GoogleCalendarRepository,
-    private val geminiKeyStore: GeminiKeyStore,
-    private val geminiCaptureRepository: GeminiCaptureRepository,
+    private val claudeKeyStore: ClaudeKeyStore,
+    private val claudeCaptureRepository: ClaudeCaptureRepository,
     private val weatherRepository: WeatherRepository?,
     private val settingsRepository: WallSettingsRepository,
     private val voiceCaptureManager: VoiceCaptureManager,
@@ -176,16 +176,16 @@ class TaskWallViewModel(
     private val _hasSeenPlanDayHint = MutableStateFlow(true) // true until the stored value loads, so the hint never flashes
     val hasSeenPlanDayHint: StateFlow<Boolean> = _hasSeenPlanDayHint.asStateFlow()
 
-    // Gemini grounding setting
-    private val _geminiGroundingEnabled = MutableStateFlow(false)
-    val geminiGroundingEnabled: StateFlow<Boolean> = _geminiGroundingEnabled.asStateFlow()
+    // Claude grounding setting
+    private val _groundingEnabled = MutableStateFlow(false)
+    val groundingEnabled: StateFlow<Boolean> = _groundingEnabled.asStateFlow()
 
     private val _lastGroundingLatencyMs = MutableStateFlow<Long?>(null)
     val lastGroundingLatencyMs: StateFlow<Long?> = _lastGroundingLatencyMs.asStateFlow()
 
-    // Gemini key state (for wall-mode settings)
-    private val _geminiKeyPresent = MutableStateFlow(geminiKeyStore.hasApiKey())
-    val geminiKeyPresent: StateFlow<Boolean> = _geminiKeyPresent.asStateFlow()
+    // Claude key state (for wall-mode settings)
+    private val _claudeKeyPresent = MutableStateFlow(claudeKeyStore.hasApiKey())
+    val claudeKeyPresent: StateFlow<Boolean> = _claudeKeyPresent.asStateFlow()
 
     // Plan undo state
     /** [calendarId] is the calendar the plan's events were created in, so undo deletes from there. */
@@ -202,11 +202,11 @@ class TaskWallViewModel(
     private val _energyProfile = MutableStateFlow(EnergyProfile.BALANCED)
     val energyProfile: StateFlow<EnergyProfile> = _energyProfile.asStateFlow()
 
-    private val _isValidatingGeminiKey = MutableStateFlow(false)
-    val isValidatingGeminiKey: StateFlow<Boolean> = _isValidatingGeminiKey.asStateFlow()
+    private val _isValidatingClaudeKey = MutableStateFlow(false)
+    val isValidatingClaudeKey: StateFlow<Boolean> = _isValidatingClaudeKey.asStateFlow()
 
-    private val _geminiKeyError = MutableStateFlow<String?>(null)
-    val geminiKeyError: StateFlow<String?> = _geminiKeyError.asStateFlow()
+    private val _claudeKeyError = MutableStateFlow<String?>(null)
+    val claudeKeyError: StateFlow<String?> = _claudeKeyError.asStateFlow()
 
     // Weather forecast
     private val _weatherForecast = MutableStateFlow<Map<LocalDate, WeatherCondition>>(emptyMap())
@@ -230,8 +230,8 @@ class TaskWallViewModel(
                     authManager = container.authManager,
                     tasksRepository = container.tasksRepository,
                     calendarRepository = container.calendarRepository,
-                    geminiKeyStore = container.geminiKeyStore,
-                    geminiCaptureRepository = container.geminiCaptureRepository,
+                    claudeKeyStore = container.claudeKeyStore,
+                    claudeCaptureRepository = container.claudeCaptureRepository,
                     weatherRepository = container.weatherRepository,
                     settingsRepository = container.wallSettingsRepository,
                     voiceCaptureManager = container.createVoiceCaptureManager(),
@@ -251,14 +251,14 @@ class TaskWallViewModel(
     private val inFlightTaskIds = Collections.synchronizedSet(mutableSetOf<String>())
 
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
-        voiceCaptureManager, geminiCaptureRepository, geminiKeyStore
+        voiceCaptureManager, claudeCaptureRepository, claudeKeyStore
     )
     private val voiceCommandExecutor = VoiceCommandExecutor(tasksRepository)
 
     private val dayOrganizerCoordinator by lazy {
         DayOrganizerCoordinator(
-            geminiCaptureRepository = geminiCaptureRepository,
-            geminiKeyStore = geminiKeyStore,
+            claudeCaptureRepository = claudeCaptureRepository,
+            claudeKeyStore = claudeKeyStore,
             calendarRepository = calendarRepository
         )
     }
@@ -274,13 +274,13 @@ class TaskWallViewModel(
     private val promotionTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
     init {
-        geminiCaptureRepository.latencyCallback = { tag, ms ->
+        claudeCaptureRepository.latencyCallback = { tag, ms ->
             if (tag == "grounding") {
                 _lastGroundingLatencyMs.value = ms
             }
-            Log.d(TAG, "GeminiLatency [$tag] ${ms}ms")
+            Log.d(TAG, "ClaudeLatency [$tag] ${ms}ms")
         }
-        // Configure voice parsing — all voice input routes through Gemini intent classification.
+        // Configure voice parsing — all voice input routes through Claude intent classification.
         restoreVoicePipelineCallback()
 
         loadSettings()
@@ -319,7 +319,7 @@ class TaskWallViewModel(
         )
     }
 
-    /** Today's events in the calendar the user has selected, as one line each for Gemini. */
+    /** Today's events in the calendar the user has selected, as one line each for Claude. */
     private suspend fun todaysEventSummaries(): List<String> {
         val today = LocalDate.now()
         val events = calendarRepository.getEventsForDateRange(
@@ -341,7 +341,7 @@ class TaskWallViewModel(
     private fun existingListRefs(): List<ExistingListRef> =
         _uiState.value.taskLists.map { list -> ExistingListRef(id = list.id, title = list.title) }
 
-    /** Open top-level tasks (at most 30) that Gemini may match a spoken command against. */
+    /** Open top-level tasks (at most 30) that Claude may match a spoken command against. */
     private fun openTaskRefs(): List<ExistingTaskRef> =
         _uiState.value.allTaskLists.flatMap { list ->
             list.tasks.filter { it.parentId == null && !it.isCompleted }.map {
@@ -369,7 +369,7 @@ class TaskWallViewModel(
             _lightStartHour.value = settings.lightStartHour
             _lightEndHour.value = settings.lightEndHour
             _hasSeenPlanDayHint.value = settings.hasSeenPlanDayHint
-            _geminiGroundingEnabled.value = settings.geminiGroundingEnabled
+            _groundingEnabled.value = settings.groundingEnabled
             _energyProfile.value = settings.energyProfile
 
             val selectedCalendarDate = settings.selectedCalendarDate ?: LocalDate.now()
@@ -1168,7 +1168,7 @@ class TaskWallViewModel(
         }
 
         // In the new unified pipeline, day planning is triggered via voice:
-        // the user speaks, Gemini classifies the intent as DAY_PLAN, and
+        // the user speaks, Claude classifies the intent as DAY_PLAN, and
         // confirmVoiceTasks() routes to dayOrganizerCoordinator.generatePlan().
         startUnifiedVoiceCapture()
     }
@@ -1651,9 +1651,9 @@ class TaskWallViewModel(
         viewModelScope.launch { settingsRepository.markPlanDayHintSeen() }
     }
 
-    fun setGeminiGroundingEnabled(enabled: Boolean) {
-        _geminiGroundingEnabled.value = enabled
-        viewModelScope.launch { settingsRepository.setGeminiGroundingEnabled(enabled) }
+    fun setGroundingEnabled(enabled: Boolean) {
+        _groundingEnabled.value = enabled
+        viewModelScope.launch { settingsRepository.setGroundingEnabled(enabled) }
     }
 
     /**
@@ -2016,36 +2016,36 @@ class TaskWallViewModel(
             ?: _uiState.value.selectedTaskListId
     }
 
-    // ── Gemini key management (for wall-mode settings) ──
+    // ── Claude key management (for wall-mode settings) ──
 
-    fun validateAndSaveGeminiKey(rawKey: String) {
+    fun validateAndSaveClaudeKey(rawKey: String) {
         val key = rawKey.trim()
         if (key.isBlank()) {
-            _geminiKeyError.value = "Gemini key cannot be blank"
+            _claudeKeyError.value = "Claude key cannot be blank"
             return
         }
         viewModelScope.launch {
-            _isValidatingGeminiKey.value = true
-            _geminiKeyError.value = null
-            geminiCaptureRepository.validateApiKey(key).fold(
+            _isValidatingClaudeKey.value = true
+            _claudeKeyError.value = null
+            claudeCaptureRepository.validateApiKey(key).fold(
                 onSuccess = {
-                    geminiKeyStore.setApiKey(key)
-                    _isValidatingGeminiKey.value = false
-                    _geminiKeyPresent.value = true
-                    _geminiKeyError.value = null
+                    claudeKeyStore.setApiKey(key)
+                    _isValidatingClaudeKey.value = false
+                    _claudeKeyPresent.value = true
+                    _claudeKeyError.value = null
                 },
                 onFailure = { error ->
-                    _isValidatingGeminiKey.value = false
-                    _geminiKeyPresent.value = geminiKeyStore.hasApiKey()
-                    _geminiKeyError.value = "Validation failed: ${error.message ?: error.javaClass.simpleName}"
+                    _isValidatingClaudeKey.value = false
+                    _claudeKeyPresent.value = claudeKeyStore.hasApiKey()
+                    _claudeKeyError.value = "Validation failed: ${error.message ?: error.javaClass.simpleName}"
                 }
             )
         }
     }
 
-    fun clearGeminiKey() {
-        geminiKeyStore.clearApiKey()
-        _geminiKeyPresent.value = false
-        _geminiKeyError.value = null
+    fun clearClaudeKey() {
+        claudeKeyStore.clearApiKey()
+        _claudeKeyPresent.value = false
+        _claudeKeyError.value = null
     }
 }

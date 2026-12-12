@@ -76,7 +76,7 @@
 ---
 
 <details open>
-<summary><h2>Voice Assistant (Gemini AI)</h2></summary>
+<summary><h2>Voice Assistant (Claude AI)</h2></summary>
 
 <details>
 <summary><h3>Activating Voice Input</h3></summary>
@@ -147,7 +147,7 @@
 | No speech detected | Silence for ~2 seconds | "No speech detected" message |
 | Network error | No internet / API timeout | "Network error — check connection" |
 | Recognition unavailable | Device doesn't support speech | "Speech recognition not available" |
-| Gemini parse failure | API error or unparseable input | Falls back to raw transcription as task title |
+| Claude parse failure | API error or unparseable input | Falls back to raw transcription as task title |
 | Listening timeout | 30 seconds elapsed | Auto-stops, processes whatever was captured |
 
 </details>
@@ -354,7 +354,7 @@
 | Sleep schedule start | Hour picker | Yes |
 | Sleep schedule end | Hour picker | Yes |
 | Sync interval | 1–60 minutes | Yes |
-| Gemini API key | Text input (save/clear) | Yes (secure) |
+| Claude API key | Text input (save/clear) | Yes (secure) |
 | Weather API key | Text input (save/clear) | Yes |
 | Weather location | City name input | Yes |
 | Display mode | Wall / Phone | Yes |
@@ -433,7 +433,7 @@
 |---------|-------------|---------|
 | **Voice: Reschedule** | "Move X to Friday" — change task due date via voice | Needs `updateTask()` in `GoogleTasksRepository` |
 | **Voice: Query** | "What's on my list?" — spoken task queries | Intent recognized but no response UI |
-| **Day Organizer** | Gemini-powered conversational day planning | Not started |
+| **Day Organizer** | Claude-powered conversational day planning | Not started |
 | **Weather Awareness** | Forecast tints on calendar, weather informs scheduling | Weather row exists in DAY mode but no real data source |
 | **Community Events** | Local event discovery with preference learning | Not started |
 | **Habit Tracking** | Gentle streak dots for recurring task patterns | Not started |

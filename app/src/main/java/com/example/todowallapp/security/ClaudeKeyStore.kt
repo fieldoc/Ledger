@@ -9,8 +9,8 @@ import android.content.Context
 // EncryptedSharedPreferences (and accept that keys won't persist across reinstalls)
 // or use a server-side key vault.
 
-/** Stores the user's Gemini API key. */
-class GeminiKeyStore internal constructor(
+/** Stores the user's Claude API key. */
+class ClaudeKeyStore internal constructor(
     private val keyValueStore: KeyValueStore
 ) {
     constructor(context: Context) : this(
@@ -36,7 +36,7 @@ class GeminiKeyStore internal constructor(
     }
 
     companion object {
-        private const val PREF_FILE = "gemini_api_prefs"
-        private const val KEY_NAME = "gemini_api_key"
+        private const val PREF_FILE = "claude_api_prefs"
+        private const val KEY_NAME = "claude_api_key"
     }
 }

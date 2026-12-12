@@ -13,10 +13,10 @@ class KeyValueStoreTest {
         val prefs = FakePreferences()
         val store = SharedPreferencesKeyValueStore(prefs.asSharedPreferences())
 
-        store.putString("gemini_api_key", "abc")
+        store.putString("claude_api_key", "abc")
 
-        assertEquals(mapOf("gemini_api_key" to "abc"), prefs.values)
-        assertEquals("abc", store.getString("gemini_api_key"))
+        assertEquals(mapOf("claude_api_key" to "abc"), prefs.values)
+        assertEquals("abc", store.getString("claude_api_key"))
         assertNull(store.getString("other"))
     }
 

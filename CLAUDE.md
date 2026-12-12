@@ -2,7 +2,7 @@
 
 ## Project
 
-ToDoWallApp (GitHub repo name: Ledger) is an Android app in Kotlin and Jetpack Compose for an always-on wall display. It shows Google Tasks and Google Calendar, takes voice capture, and plans the day with Gemini. The goal is to **take mental load off the user**, so their mind doesn't have to keep rehearsing tasks and schedules.
+ToDoWallApp (GitHub repo name: Ledger) is an Android app in Kotlin and Jetpack Compose for an always-on wall display. It shows Google Tasks and Google Calendar, takes voice capture, and plans the day with Claude. The goal is to **take mental load off the user**, so their mind doesn't have to keep rehearsing tasks and schedules.
 
 The test for any new feature: *does it remove a specific kind of mental overhead without adding visual noise?* If it demands attention or creates anxiety, it doesn't belong on the wall.
 
@@ -29,7 +29,7 @@ JDK 11 target, compileSdk 37.1, minSdk 24.
 
 ## Architecture
 
-Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptureViewModel`). Repositories return `Result<T>` and run on `Dispatchers.IO`. Data comes from Google Tasks and Calendar, Gemini, Open-Meteo and DataStore.
+Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptureViewModel`). Repositories return `Result<T>` and run on `Dispatchers.IO`. Data comes from Google Tasks and Calendar, Claude (Anthropic), Open-Meteo and DataStore.
 
 - `TodoWallApplication` owns one `AppContainer` (`di/AppContainer.kt`), a hand-written container (no Hilt) holding the single `GoogleAuthManager` and every repository. Each ViewModel builds through its `companion object Factory`. Never construct a repository or auth manager anywhere else: the wall and phone share the same instances.
 - Voice commands (add, complete, delete, amend) run through `VoiceCommandExecutor`, shared by both ViewModels. Pure list logic is in `viewmodel/TaskListOps.kt`, wall settings in `WallSettingsRepository`.
@@ -46,7 +46,8 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - Times are parsed in `ZoneId.systemDefault()`. Due dates are `LocalDate`; completed and updated times are `LocalDateTime`. Core library desugaring is on for `java.time` below API 26.
 - Google sign-in needs the SHA-1 of both debug and release keystores registered in Google Cloud Console.
 - `play-services-auth` is pinned at 21.6.0 because 22.0.0 removed `GoogleSignIn`.
-- Gemini model names are constants in `capture/repository/GeminiModels.kt`. Preview models get retired, so check them if voice parsing starts failing.
+- Claude model ids (`claude-haiku-5-5`, and `claude-sonnet-5-5` for the overload fallback) are constants in `capture/repository/ClaudeModels.kt`. Check them first if voice parsing starts failing with a 404 or 400. The API version is pinned to `2026-10-21`, which rejects `temperature`, `top_p` and `top_k`, so never add them.
+- The Claude API key is saved by `ClaudeKeyStore` (pref file `claude_api_prefs`). A Gemini key from before the move is in a different file and is never read.
 - `ThemeMode` lives in `data/model/ThemeMode.kt`.
 - Put Claude hooks in `.claude/settings.local.json` (not tracked), never in `.claude/settings.json`.
 
@@ -63,5 +64,5 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 Read the matching file before working in that area:
 - `docs/claude/design-philosophy.md`: anything visual, motion, encoder behaviour, completion feel.
 - `docs/claude/design-decisions.md`: the nine settled design specs (drift-to-bottom, glow focus, accordion folders, ambient tiers and so on). Departing from them is a bug.
-- `docs/claude/voice-pipeline.md`: `voice/`, `capture/`, the Gemini calls and the voice overlay.
+- `docs/claude/voice-pipeline.md`: `voice/`, `capture/`, the Claude calls and the voice overlay.
 - `docs/claude/day-organizer.md`: the day planner and plan undo.

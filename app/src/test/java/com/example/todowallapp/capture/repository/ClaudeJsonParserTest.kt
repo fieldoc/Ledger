@@ -5,9 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class GeminiJsonParserTest {
+class ClaudeJsonParserTest {
 
-    private val parser = GeminiJsonParser()
+    private val parser = ClaudeJsonParser()
 
     @Test
     fun `parses strict json payload`() {

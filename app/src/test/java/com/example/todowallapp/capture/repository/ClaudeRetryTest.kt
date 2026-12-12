@@ -15,22 +15,22 @@ import org.junit.Test
 import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class GeminiRetryTest {
+class ClaudeRetryTest {
 
     private val delays = listOf(0L, 2000L, 4000L)
 
     @Test
     fun `Overloaded is retried once per delay then rethrown`() = runTest {
         var calls = 0
-        val thrown = mutableListOf<GeminiError.Overloaded>()
+        val thrown = mutableListOf<ClaudeError.Overloaded>()
 
         try {
-            retryGeminiCall(delays) {
+            retryClaudeCall(delays) {
                 calls++
-                throw GeminiError.Overloaded(503, "busy $calls").also { thrown += it }
+                throw ClaudeError.Overloaded(503, "busy $calls").also { thrown += it }
             }
             fail("expected Overloaded")
-        } catch (e: GeminiError.Overloaded) {
+        } catch (e: ClaudeError.Overloaded) {
             assertSame("the last attempt's error is rethrown as is", thrown.last(), e)
         }
 
@@ -42,11 +42,11 @@ class GeminiRetryTest {
         var noNetworkCalls = 0
         var unknownCalls = 0
 
-        val offline = runCatching { retryGeminiCall(delays) { noNetworkCalls++; throw GeminiError.NoNetwork("offline") } }
-        val odd = runCatching { retryGeminiCall(delays) { unknownCalls++; throw GeminiError.Unknown("odd") } }
+        val offline = runCatching { retryClaudeCall(delays) { noNetworkCalls++; throw ClaudeError.NoNetwork("offline") } }
+        val odd = runCatching { retryClaudeCall(delays) { unknownCalls++; throw ClaudeError.Unknown("odd") } }
 
-        assertTrue(offline.exceptionOrNull() is GeminiError.NoNetwork)
-        assertTrue(odd.exceptionOrNull() is GeminiError.Unknown)
+        assertTrue(offline.exceptionOrNull() is ClaudeError.NoNetwork)
+        assertTrue(odd.exceptionOrNull() is ClaudeError.Unknown)
 
         assertEquals(delays.size, noNetworkCalls)
         assertEquals(delays.size, unknownCalls)
@@ -54,22 +54,22 @@ class GeminiRetryTest {
 
     @Test
     fun `BadApiKey and BadResponse are not retried and keep their identity`() = runTest {
-        val badKey = GeminiError.BadApiKey("bad key")
+        val badKey = ClaudeError.BadApiKey("bad key")
         var keyCalls = 0
         try {
-            retryGeminiCall(delays) { keyCalls++; throw badKey }
+            retryClaudeCall(delays) { keyCalls++; throw badKey }
             fail("expected BadApiKey")
-        } catch (e: GeminiError.BadApiKey) {
+        } catch (e: ClaudeError.BadApiKey) {
             assertSame(badKey, e)
         }
         assertEquals(1, keyCalls)
 
-        val badResponse = GeminiError.BadResponse("malformed")
+        val badResponse = ClaudeError.BadResponse("malformed")
         var responseCalls = 0
         try {
-            retryGeminiCall(delays) { responseCalls++; throw badResponse }
+            retryClaudeCall(delays) { responseCalls++; throw badResponse }
             fail("expected BadResponse")
-        } catch (e: GeminiError.BadResponse) {
+        } catch (e: ClaudeError.BadResponse) {
             assertSame(badResponse, e)
         }
         assertEquals(1, responseCalls)
@@ -78,9 +78,9 @@ class GeminiRetryTest {
     @Test
     fun `a later success is returned and stops the loop`() = runTest {
         var calls = 0
-        val result = retryGeminiCall(delays) {
+        val result = retryClaudeCall(delays) {
             calls++
-            if (calls < 3) throw GeminiError.Overloaded(429, "slow down")
+            if (calls < 3) throw ClaudeError.Overloaded(429, "slow down")
             "ok"
         }
         assertEquals("ok", result)
@@ -89,11 +89,11 @@ class GeminiRetryTest {
 
     @Test
     fun `IOException becomes NoNetwork and other exceptions become Unknown`() = runTest {
-        val io = runCatching { retryGeminiCall(delays) { throw IOException("reset") } }.exceptionOrNull()
-        assertTrue("got $io", io is GeminiError.NoNetwork)
+        val io = runCatching { retryClaudeCall(delays) { throw IOException("reset") } }.exceptionOrNull()
+        assertTrue("got $io", io is ClaudeError.NoNetwork)
 
-        val other = runCatching { retryGeminiCall(delays) { throw IllegalStateException("boom") } }.exceptionOrNull()
-        assertTrue("got $other", other is GeminiError.Unknown)
+        val other = runCatching { retryClaudeCall(delays) { throw IllegalStateException("boom") } }.exceptionOrNull()
+        assertTrue("got $other", other is ClaudeError.Unknown)
     }
 
     @Test
@@ -101,8 +101,8 @@ class GeminiRetryTest {
         var calls = 0
         val job = launch {
             try {
-                retryGeminiCall(delays) { calls++; throw GeminiError.Overloaded(503, "busy") }
-            } catch (_: GeminiError.Overloaded) {
+                retryClaudeCall(delays) { calls++; throw ClaudeError.Overloaded(503, "busy") }
+            } catch (_: ClaudeError.Overloaded) {
                 // Expected once the third attempt fails.
             }
         }
@@ -125,7 +125,7 @@ class GeminiRetryTest {
     fun `cancelling during a delay stops further attempts`() = runTest {
         var calls = 0
         val job = launch {
-            retryGeminiCall(delays) { calls++; throw GeminiError.Overloaded(503, "busy") }
+            retryClaudeCall(delays) { calls++; throw ClaudeError.Overloaded(503, "busy") }
         }
 
         runCurrent()
@@ -143,7 +143,7 @@ class GeminiRetryTest {
     fun `CancellationException from the block is not counted as a failed attempt`() = runTest {
         var calls = 0
         try {
-            retryGeminiCall(delays) { calls++; throw CancellationException("stop") }
+            retryClaudeCall(delays) { calls++; throw CancellationException("stop") }
             fail("expected CancellationException")
         } catch (_: CancellationException) {
         }

@@ -24,7 +24,7 @@ data class VoiceTarget(val taskId: String, val taskListId: String)
  * How an ADD or AMEND command picks lists and builds each task. The wall and the phone differ
  * only here, so the executor stays free of either ViewModel's state.
  *
- * @property overrideListId a list the user picked on screen, tried before anything Gemini chose.
+ * @property overrideListId a list the user picked on screen, tried before anything Claude chose.
  * @property defaultListId the list to fall back to when nothing else resolves.
  * @property resolveKnownListId returns the id back if the list exists on screen, otherwise null.
  *   Called for every task, so it may read live state.
@@ -52,7 +52,7 @@ class VoiceCommandExecutor(private val tasks: TasksRepository) {
 
     /**
      * Finds the task a COMPLETE or DELETE command points at: the first task's `parentTaskId`
-     * holds the id Gemini matched. Returns null when the response names no task, or when
+     * holds the id Claude matched. Returns null when the response names no task, or when
      * [findListId] cannot place it in a list.
      */
     fun resolveTarget(
@@ -73,7 +73,7 @@ class VoiceCommandExecutor(private val tasks: TasksRepository) {
     /**
      * ADD: creates each task in turn, in an existing list or a new one, with its subtasks.
      *
-     * A list is chosen per task: the override, then the list Gemini named, then a new list
+     * A list is chosen per task: the override, then the list Claude named, then a new list
      * (created once per name, even when several tasks share it), then the default. A task with
      * no list at all is skipped. A failed list creation falls through to the default list but
      * still makes the whole outcome [VoiceOutcome.Failed], as does any failed task creation.

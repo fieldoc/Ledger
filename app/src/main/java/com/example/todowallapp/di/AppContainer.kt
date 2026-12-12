@@ -3,7 +3,7 @@ package com.example.todowallapp.di
 import android.content.Context
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.auth.GoogleAuthManager
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository
+import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
 import com.example.todowallapp.capture.repository.PendingCaptureStore
 import com.example.todowallapp.capture.repository.ScannerRepository
 import com.example.todowallapp.data.repository.GoogleCalendarRepository
@@ -12,7 +12,7 @@ import com.example.todowallapp.data.repository.ModePreferenceRepository
 import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.data.repository.WallSettingsRepository
 import com.example.todowallapp.data.repository.WeatherRepository
-import com.example.todowallapp.security.GeminiKeyStore
+import com.example.todowallapp.security.ClaudeKeyStore
 import com.example.todowallapp.security.WeatherKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
 import com.example.todowallapp.voice.VoiceCaptureManager
@@ -40,11 +40,11 @@ class AppContainer(context: Context) {
     /** Concrete type on purpose: the day planner takes the Google class, not the interface. */
     val calendarRepository: GoogleCalendarRepository by lazy { GoogleCalendarRepository(appContext) }
 
-    val geminiKeyStore: GeminiKeyStore by lazy { GeminiKeyStore(appContext) }
+    val claudeKeyStore: ClaudeKeyStore by lazy { ClaudeKeyStore(appContext) }
 
     val weatherKeyStore: WeatherKeyStore by lazy { WeatherKeyStore(appContext) }
 
-    val geminiCaptureRepository: GeminiCaptureRepository by lazy { GeminiCaptureRepository() }
+    val claudeCaptureRepository: ClaudeCaptureRepository by lazy { ClaudeCaptureRepository() }
 
     val weatherRepository: WeatherRepository by lazy { WeatherRepository(appContext, weatherKeyStore) }
 

@@ -62,7 +62,7 @@ fun PhoneSettingsSheet(
     visible: Boolean,
     themeMode: ThemeMode,
     syncIntervalMinutes: Int,
-    geminiKeyPresent: Boolean,
+    claudeKeyPresent: Boolean,
     isValidatingKey: Boolean,
     error: String?,
     modifier: Modifier = Modifier,
@@ -71,8 +71,8 @@ fun PhoneSettingsSheet(
     onDismiss: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSyncIntervalChange: (Int) -> Unit,
-    onSaveGeminiKey: (String) -> Unit,
-    onClearGeminiKey: () -> Unit,
+    onSaveClaudeKey: (String) -> Unit,
+    onClearClaudeKey: () -> Unit,
     onSaveWeatherLocation: (String) -> Unit = {},
     onSaveWeatherApiKey: (String) -> Unit = {},
     onClearWeatherApiKey: () -> Unit = {},
@@ -162,7 +162,7 @@ fun PhoneSettingsSheet(
             }
 
             item {
-                // Gemini Key Card
+                // Claude Key Card
                 Surface(
                     color = colors.surfaceCard,
                     shape = RoundedCornerShape(24.dp),
@@ -174,7 +174,7 @@ fun PhoneSettingsSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Gemini Intelligence",
+                            text = "Claude API key",
                             style = MaterialTheme.typography.labelLarge,
                             color = colors.accentPrimary,
                             fontWeight = FontWeight.Bold
@@ -185,7 +185,7 @@ fun PhoneSettingsSheet(
                             onValueChange = { keyInput = it },
                             placeholder = { 
                                 Text(
-                                    if (geminiKeyPresent) "Key is active" else "Paste API Key",
+                                    if (claudeKeyPresent) "Key is active" else "Paste Claude API key",
                                     color = colors.textMuted
                                 ) 
                             },
@@ -205,14 +205,14 @@ fun PhoneSettingsSheet(
                             PillButton(
                                 text = if (isValidatingKey) "Checking..." else "Save",
                                 enabled = !isValidatingKey && keyInput.isNotBlank(),
-                                onClick = { onSaveGeminiKey(keyInput) },
+                                onClick = { onSaveClaudeKey(keyInput) },
                                 modifier = Modifier.weight(1f)
                             )
-                            if (geminiKeyPresent) {
+                            if (claudeKeyPresent) {
                                 PillButton(
                                     text = "Remove",
                                     enabled = true,
-                                    onClick = onClearGeminiKey,
+                                    onClick = onClearClaudeKey,
                                     isDestructive = true,
                                     modifier = Modifier.weight(1f)
                                 )

@@ -7,12 +7,12 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class GeminiKeyStoreTest {
+class ClaudeKeyStoreTest {
 
     @Test
     fun `set get and clear api key`() {
         val fakeStore = FakeKeyValueStore()
-        val keyStore = GeminiKeyStore(fakeStore)
+        val keyStore = ClaudeKeyStore(fakeStore)
 
         keyStore.setApiKey("  abc123  ")
         assertEquals("abc123", keyStore.getApiKey())
@@ -24,7 +24,7 @@ class GeminiKeyStoreTest {
 
     @Test
     fun `blank api key is rejected and nothing is stored`() {
-        val keyStore = GeminiKeyStore(FakeKeyValueStore())
+        val keyStore = ClaudeKeyStore(FakeKeyValueStore())
 
         assertThrows(IllegalArgumentException::class.java) { keyStore.setApiKey("   ") }
 
@@ -34,9 +34,9 @@ class GeminiKeyStoreTest {
     @Test
     fun `stored value that is only whitespace reads back as no key`() {
         val fakeStore = FakeKeyValueStore()
-        fakeStore.putString("gemini_api_key", "   ")
+        fakeStore.putString("claude_api_key", "   ")
 
-        assertNull(GeminiKeyStore(fakeStore).getApiKey())
+        assertNull(ClaudeKeyStore(fakeStore).getApiKey())
     }
 
     private class FakeKeyValueStore : KeyValueStore {

@@ -19,7 +19,7 @@ import com.example.todowallapp.capture.model.ParsedTaskDraft
 import com.example.todowallapp.capture.repository.CaptureCommitOrchestrator
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
-import com.example.todowallapp.capture.repository.GeminiCaptureRepository
+import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
 import com.example.todowallapp.capture.repository.PendingCaptureStore
@@ -29,7 +29,7 @@ import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.sortTasksForDisplay
 import com.example.todowallapp.data.repository.TasksRepository
-import com.example.todowallapp.security.GeminiKeyStore
+import com.example.todowallapp.security.ClaudeKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
 import com.example.todowallapp.util.suspendRunCatching
 import com.example.todowallapp.voice.VoiceCaptureManager
@@ -57,7 +57,7 @@ data class PhoneCaptureUiState(
     val expandedListIds: Set<String> = emptySet(),
     val parsedCapture: ParsedCapture? = null,
     val pendingCaptures: List<PendingCaptureRecord> = emptyList(),
-    val geminiKeyPresent: Boolean = false,
+    val claudeKeyPresent: Boolean = false,
     val showVoiceSheet: Boolean = false,
     val error: String? = null,
     val infoMessage: String? = null,
@@ -66,8 +66,8 @@ data class PhoneCaptureUiState(
 
 class PhoneCaptureViewModel(
     private val tasksRepository: TasksRepository,
-    private val geminiRepository: GeminiCaptureRepository,
-    private val geminiKeyStore: GeminiKeyStore,
+    private val claudeRepository: ClaudeCaptureRepository,
+    private val claudeKeyStore: ClaudeKeyStore,
     private val pendingCaptureStore: PendingCaptureStore,
     private val voiceCaptureManager: VoiceCaptureManager,
     private val connectivityMonitor: ConnectivityMonitor,
@@ -75,7 +75,7 @@ class PhoneCaptureViewModel(
 
     private val _uiState = MutableStateFlow(
         PhoneCaptureUiState(
-            geminiKeyPresent = geminiKeyStore.hasApiKey()
+            claudeKeyPresent = claudeKeyStore.hasApiKey()
         )
     )
     val uiState: StateFlow<PhoneCaptureUiState> = _uiState.asStateFlow()
@@ -90,7 +90,7 @@ class PhoneCaptureViewModel(
     private var activePendingCaptureId: String? = null
 
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
-        voiceCaptureManager, geminiRepository, geminiKeyStore
+        voiceCaptureManager, claudeRepository, claudeKeyStore
     )
 
     private data class PhoneUndoState(val task: Task, val taskListId: String)
@@ -154,7 +154,7 @@ class PhoneCaptureViewModel(
             _uiState.value = PhoneCaptureUiState(
                 sessionReady = false,
                 pendingCaptures = _uiState.value.pendingCaptures,
-                geminiKeyPresent = geminiKeyStore.hasApiKey()
+                claudeKeyPresent = claudeKeyStore.hasApiKey()
             )
         }
     }
@@ -170,7 +170,7 @@ class PhoneCaptureViewModel(
                         taskLists = loaded,
                         isLoading = false,
                         isSyncing = false,
-                        geminiKeyPresent = geminiKeyStore.hasApiKey()
+                        claudeKeyPresent = claudeKeyStore.hasApiKey()
                     )
                 },
                 onFailure = { error ->
@@ -194,7 +194,7 @@ class PhoneCaptureViewModel(
                     _uiState.value = _uiState.value.copy(
                         taskLists = loaded,
                         isSyncing = false,
-                        geminiKeyPresent = geminiKeyStore.hasApiKey()
+                        claudeKeyPresent = claudeKeyStore.hasApiKey()
                     )
                 },
                 onFailure = { error ->
@@ -415,51 +415,51 @@ class PhoneCaptureViewModel(
         }
     }
 
-    fun validateAndSaveGeminiKey(rawKey: String) {
+    fun validateAndSaveClaudeKey(rawKey: String) {
         val key = rawKey.trim()
         if (key.isBlank()) {
-            _uiState.value = _uiState.value.copy(error = "Gemini key cannot be blank")
+            _uiState.value = _uiState.value.copy(error = "Claude key cannot be blank")
             return
         }
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isValidatingKey = true, error = null, infoMessage = null)
-            val validation = geminiRepository.validateApiKey(key)
+            val validation = claudeRepository.validateApiKey(key)
             validation.fold(
                 onSuccess = {
-                    geminiKeyStore.setApiKey(key)
+                    claudeKeyStore.setApiKey(key)
                     _uiState.value = _uiState.value.copy(
                         isValidatingKey = false,
-                        geminiKeyPresent = true,
-                        infoMessage = "Gemini key saved"
+                        claudeKeyPresent = true,
+                        infoMessage = "Claude key saved"
                     )
                 },
                 onFailure = { error ->
                     _uiState.value = _uiState.value.copy(
                         isValidatingKey = false,
-                        geminiKeyPresent = geminiKeyStore.hasApiKey(),
-                        error = "Gemini key validation failed: ${error.message ?: error.javaClass.simpleName}"
+                        claudeKeyPresent = claudeKeyStore.hasApiKey(),
+                        error = "Claude key validation failed: ${error.message ?: error.javaClass.simpleName}"
                     )
                 }
             )
         }
     }
 
-    fun clearGeminiKey() {
-        geminiKeyStore.clearApiKey()
+    fun clearClaudeKey() {
+        claudeKeyStore.clearApiKey()
         _uiState.value = _uiState.value.copy(
-            geminiKeyPresent = false,
-            infoMessage = "Gemini key removed"
+            claudeKeyPresent = false,
+            infoMessage = "Claude key removed"
         )
     }
 
     fun parseCapturedImage(imageBytes: ByteArray, pendingCaptureId: String? = null) {
         if (!_uiState.value.sessionReady) return
 
-        val apiKey = geminiKeyStore.getApiKey()
+        val apiKey = claudeKeyStore.getApiKey()
         if (apiKey.isNullOrBlank()) {
             _uiState.value = _uiState.value.copy(
-                error = "Add a Gemini API key in settings before scanning",
-                geminiKeyPresent = false
+                error = "Add a Claude API key in settings before scanning",
+                claudeKeyPresent = false
             )
             return
         }
@@ -469,7 +469,7 @@ class PhoneCaptureViewModel(
             lastCapturedImageBytes = imageBytes
             _uiState.value = _uiState.value.copy(isParsingCapture = true, error = null, infoMessage = null)
             val existingLists = _uiState.value.taskLists.map { ExistingListRef(it.taskList.id, it.taskList.title) }
-            val parseResult = geminiRepository.parseCapture(
+            val parseResult = claudeRepository.parseCapture(
                 apiKey = apiKey,
                 imageJpegBytes = imageBytes,
                 existingLists = existingLists
@@ -691,8 +691,8 @@ class PhoneCaptureViewModel(
                 val container = (this[APPLICATION_KEY] as TodoWallApplication).container
                 PhoneCaptureViewModel(
                     tasksRepository = container.tasksRepository,
-                    geminiRepository = container.geminiCaptureRepository,
-                    geminiKeyStore = container.geminiKeyStore,
+                    claudeRepository = container.claudeCaptureRepository,
+                    claudeKeyStore = container.claudeKeyStore,
                     pendingCaptureStore = container.pendingCaptureStore,
                     voiceCaptureManager = container.createVoiceCaptureManager(),
                     connectivityMonitor = container.createConnectivityMonitor()

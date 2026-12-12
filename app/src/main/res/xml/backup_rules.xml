@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Pre-API 31 backup rules. Back up API key preferences so they survive reinstalls. -->
 <full-backup-content>
-    <include domain="sharedpref" path="gemini_api_prefs.xml" />
+    <include domain="sharedpref" path="claude_api_prefs.xml" />
     <include domain="sharedpref" path="weather_api_prefs.xml" />
 </full-backup-content>
