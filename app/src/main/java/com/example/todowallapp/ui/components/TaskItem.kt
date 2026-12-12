@@ -105,6 +105,7 @@ private fun Task.accessibilityDescription(today: LocalDate = LocalDate.now()): S
 fun TaskItem(
     task: Task,
     isSelected: Boolean,
+    modifier: Modifier = Modifier,
     isChild: Boolean = false,
     isAmbientMode: Boolean = false,
     scheduledTaskIds: Set<String> = EmptyScheduledIds,
@@ -117,8 +118,7 @@ fun TaskItem(
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
     onScheduleTask: (() -> Unit)? = null,
-    onOpenScheduledSlot: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onOpenScheduledSlot: (() -> Unit)? = null
 ) {
     val urgency = remember(task.id, task.dueDate, task.isCompleted) {
         task.getUrgencyLevel()
@@ -192,15 +192,14 @@ private fun TaskItemContent(
 
     val cardShape = CardShape
     val showUrgencyAccent = !task.isCompleted && urgency != TaskUrgency.NORMAL && !isAmbientMode
-    val taskColors = LocalWallColors.current
+    val colors = LocalWallColors.current
     val urgencyAccentColor = if (urgency == TaskUrgency.COMPLETED || urgency == TaskUrgency.NORMAL) {
         Color.Transparent
     } else {
-        taskColors.urgencyColor(urgency)
+        colors.urgencyColor(urgency)
     }
 
     val contentAlpha = if (isAmbientMode) ambientContentAlpha else completionContentAlpha
-    val colors = taskColors
 
     // --- Hybrid surface treatment ---
     val cardBackground by animateColorAsState(
@@ -228,7 +227,7 @@ private fun TaskItemContent(
         label = "completedAlpha"
     )
 
-    // --- Completion ripple (Task 6) ---
+    // --- Completion ripple ---
     val rippleProgress = remember { Animatable(0f) }
     LaunchedEffect(task.isCompleted) {
         if (task.isCompleted) {
@@ -349,7 +348,6 @@ private fun TaskItemContent(
                                     shape = CircleShape
                                 )
                         )
-                        else -> {}
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                 }
@@ -468,7 +466,7 @@ private fun TaskItemContent(
             }
         }
 
-        // Completion ripple overlay (Task 6)
+        // Completion ripple overlay
         if (rippleProgress.value > 0f && rippleProgress.value < 1f) {
             Canvas(modifier = Modifier.matchParentSize().clip(cardShape)) {
                 val checkboxCenter = Offset(24.dp.toPx(), size.height / 2)

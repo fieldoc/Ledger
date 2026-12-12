@@ -1,0 +1,125 @@
+package com.example.todowallapp.ui.screens
+
+import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.TaskList
+import com.example.todowallapp.data.model.TaskListWithTasks
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TaskWallFocusModelTest {
+
+    private fun task(id: String, parentId: String? = null, position: String = id, done: Boolean = false) =
+        Task(id = id, title = "Task $id", parentId = parentId, position = position, isCompleted = done)
+
+    private fun list(id: String, vararg tasks: Task) =
+        TaskListWithTasks(TaskList(id = id, title = "List $id"), tasks.toList())
+
+    @Test
+    fun focusOrder_startsWithVoiceSearchSettingsThenFolderHeaders() {
+        val models = buildFolderSectionModels(listOf(list("a"), list("b")))
+
+        val keys = buildFocusOrder(models, expandedFolderId = null).map { it.key }
+
+        assertEquals(
+            listOf(VoiceButtonKey, SearchButtonKey, SettingsButtonKey, "folder-a", "folder-b"),
+            keys
+        )
+    }
+
+    @Test
+    fun collapsedFolder_givesNoTaskNodes() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2"))))
+
+        val nodes = buildFocusOrder(models, expandedFolderId = null)
+
+        assertTrue(nodes.none { it.task != null })
+    }
+
+    @Test
+    fun expandedFolder_listsSubtasksRightAfterTheirParent() {
+        val models = buildFolderSectionModels(
+            listOf(
+                list(
+                    "a",
+                    task("p1", position = "01"),
+                    task("c1", parentId = "p1", position = "02"),
+                    task("c2", parentId = "p1", position = "01"),
+                    task("p2", position = "03")
+                )
+            )
+        )
+
+        val keys = buildFocusOrder(models, expandedFolderId = "a").map { it.key }
+
+        assertEquals(
+            listOf(
+                VoiceButtonKey, SearchButtonKey, SettingsButtonKey, "folder-a",
+                "task-a-p1", "task-a-c2", "task-a-c1", "task-a-p2"
+            ),
+            keys
+        )
+    }
+
+    @Test
+    fun expandedFolder_addsCompletedHeaderAndCompletedTasksLast() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2", done = true))))
+
+        val nodes = buildFocusOrder(models, expandedFolderId = "a")
+
+        assertEquals(
+            listOf(FocusNodeType.FOLDER_HEADER, FocusNodeType.PENDING_PARENT, FocusNodeType.COMPLETED_HEADER, FocusNodeType.COMPLETED_TASK),
+            nodes.drop(3).map { it.type }
+        )
+    }
+
+    @Test
+    fun onlyTheExpandedFolderContributesTaskNodes() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1")), list("b", task("2"))))
+
+        val keys = buildFocusOrder(models, expandedFolderId = "b").map { it.key }
+
+        assertEquals(listOf("folder-a", "folder-b", "task-b-2"), keys.drop(3))
+    }
+
+    @Test
+    fun pendingTaskGroups_keepChildrenInPositionOrder() {
+        val tasks = listOf(
+            task("p"),
+            task("c3", parentId = "p", position = "03"),
+            task("c1", parentId = "p", position = "01"),
+            task("c2", parentId = "p", position = "02")
+        )
+
+        val groups = buildPendingTaskGroups(tasks, emptyMap())
+
+        assertEquals(1, groups.size)
+        assertEquals(listOf("c1", "c2", "c3"), groups[0].children.map { it.id })
+        assertEquals(SubtaskProgress(total = 3, completed = 0), groups[0].subtaskProgress)
+    }
+
+    @Test
+    fun pendingTaskGroups_treatOrphanedChildAsItsOwnGroup() {
+        val groups = buildPendingTaskGroups(listOf(task("c", parentId = "gone")), emptyMap())
+
+        assertEquals(listOf("c"), groups.map { it.parent.id })
+        assertTrue(groups[0].children.isEmpty())
+    }
+
+    @Test
+    fun sleepSchedule_overnightRangeWrapsPastMidnight() {
+        assertFalse(isInSleepSchedule(23, 7, currentHour = 22))
+        assertTrue(isInSleepSchedule(23, 7, currentHour = 23))
+        assertTrue(isInSleepSchedule(23, 7, currentHour = 6))
+        assertFalse(isInSleepSchedule(23, 7, currentHour = 7))
+    }
+
+    @Test
+    fun sleepSchedule_sameDayRangeIncludesStartAndExcludesEnd() {
+        assertFalse(isInSleepSchedule(1, 5, currentHour = 0))
+        assertTrue(isInSleepSchedule(1, 5, currentHour = 1))
+        assertTrue(isInSleepSchedule(1, 5, currentHour = 4))
+        assertFalse(isInSleepSchedule(1, 5, currentHour = 5))
+    }
+}
