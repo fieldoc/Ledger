@@ -16,7 +16,7 @@ import com.example.todowallapp.data.model.MockData
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.ui.screens.TaskWallScreen
 import com.example.todowallapp.ui.theme.LedgerTheme
-import com.example.todowallapp.viewmodel.TaskListWithTasks
+import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.voice.VoiceInputState
 import java.io.File
 import java.io.FileOutputStream

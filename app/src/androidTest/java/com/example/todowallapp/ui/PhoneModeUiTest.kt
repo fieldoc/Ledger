@@ -17,7 +17,7 @@ import com.example.todowallapp.ui.screens.ParsedCapturePreviewScreen
 import com.example.todowallapp.ui.screens.PhoneHomeScreen
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.viewmodel.PhoneCaptureUiState
-import com.example.todowallapp.viewmodel.PhoneTaskListWithTasks
+import com.example.todowallapp.data.model.TaskListWithTasks
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,7 +60,7 @@ class PhoneModeUiTest {
                 PhoneHomeScreen(
                     uiState = PhoneCaptureUiState(
                         taskLists = listOf(
-                            PhoneTaskListWithTasks(
+                            TaskListWithTasks(
                                 taskList = com.example.todowallapp.data.model.TaskList("inbox", "Inbox"),
                                 tasks = emptyList()
                             )
