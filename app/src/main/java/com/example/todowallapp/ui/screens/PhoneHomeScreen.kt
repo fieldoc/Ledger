@@ -351,8 +351,9 @@ fun PhoneHomeScreen(
                             title = listWithTasks.taskList.title,
                             taskCount = pendingGroups.size,
                             isExpanded = isExpanded,
-                            peekText = pendingGroups.firstOrNull()?.parent?.title
-                                ?: completedGroups.firstOrNull()?.parent?.title,
+                            // Only an open task previews the folder. A list with none
+                            // shows no line, so "0 tasks" never sits over a finished task.
+                            peekText = pendingGroups.firstOrNull()?.parent?.title,
                             sectionIndex = index,
                             onToggle = {
                                 if (onToggleListExpanded != null) {
