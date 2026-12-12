@@ -1,0 +1,348 @@
+package com.example.todowallapp.capture
+
+import android.accounts.Account
+import com.example.todowallapp.capture.repository.ParsedVoiceResponse
+import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
+import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.TaskList
+import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.repository.TasksRepository
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
+import java.time.LocalDate
+
+class VoiceCommandExecutorTest {
+
+    private val tasks = FakeTasksRepository()
+    private val executor = VoiceCommandExecutor(tasks)
+
+    private fun item(
+        title: String,
+        targetListId: String? = null,
+        newListName: String? = null,
+        parentTaskId: String? = null,
+        sharedParentName: String? = null,
+        priority: TaskPriority = TaskPriority.NORMAL,
+    ) = ParsedVoiceTaskItem(
+        title = title,
+        dueDate = null,
+        preferredTime = null,
+        targetListId = targetListId,
+        newListName = newListName,
+        parentTaskId = parentTaskId,
+        confidence = 1f,
+        duplicateOf = null,
+        priority = priority,
+        sharedParentName = sharedParentName
+    )
+
+    private fun response(intent: VoiceIntent, vararg items: ParsedVoiceTaskItem) =
+        ParsedVoiceResponse(intent, items.toList(), clarification = null, rawTranscript = "")
+
+    private fun options(
+        override: String? = null,
+        default: String? = "default",
+        known: Set<String> = setOf("work", "default"),
+        findOpenParentId: ((String, String) -> String?)? = null,
+        encodeMetadata: Boolean = false,
+    ) = VoiceAddOptions(
+        overrideListId = override,
+        defaultListId = default,
+        resolveKnownListId = { id -> id?.takeIf { it in known } },
+        findOpenParentId = findOpenParentId,
+        encodeMetadata = encodeMetadata
+    )
+
+    @Test
+    fun `add to an existing list creates no list`() = runTest {
+        val outcome = executor.add(
+            response(VoiceIntent.ADD, item("Milk", targetListId = "work")),
+            options()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertTrue(tasks.createdLists.isEmpty())
+        assertEquals(listOf("work" to "Milk"), tasks.createdTasks.map { it.listId to it.title })
+    }
+
+    @Test
+    fun `add with a new list name creates the list once, then the tasks and subtasks under it`() = runTest {
+        val outcome = executor.add(
+            response(
+                VoiceIntent.ADD,
+                item("Buy tent", newListName = "Camping"),
+                item("Buy stove", newListName = "Camping", parentTaskId = "parent-1"),
+            ),
+            options()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf("Camping"), tasks.createdLists)
+        assertEquals(
+            listOf(
+                Triple("list-Camping", "Buy tent", null),
+                Triple("list-Camping", "Buy stove", "parent-1"),
+            ),
+            tasks.createdTasks.map { Triple(it.listId, it.title, it.parentId) }
+        )
+    }
+
+    @Test
+    fun `add prefers the override list, then the target list, then the default`() = runTest {
+        executor.add(
+            response(VoiceIntent.ADD, item("A", targetListId = "work")),
+            options(override = "default")
+        )
+        executor.add(
+            response(VoiceIntent.ADD, item("B", targetListId = "work")),
+            options()
+        )
+        executor.add(
+            response(VoiceIntent.ADD, item("C", targetListId = "unknown")),
+            options()
+        )
+
+        assertEquals(listOf("default", "work", "default"), tasks.createdTasks.map { it.listId })
+    }
+
+    @Test
+    fun `add skips blank titles and tasks with no list`() = runTest {
+        val outcome = executor.add(
+            response(VoiceIntent.ADD, item("  "), item("Orphan")),
+            options(default = null)
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertTrue(tasks.createdTasks.isEmpty())
+    }
+
+    @Test
+    fun `add reports a failed list creation but still saves to the default list`() = runTest {
+        tasks.failCreateList = IOException("no list")
+
+        val outcome = executor.add(
+            response(VoiceIntent.ADD, item("Milk", newListName = "Groceries")),
+            options()
+        )
+
+        assertTrue(outcome is VoiceOutcome.Failed)
+        assertSame(tasks.failCreateList, (outcome as VoiceOutcome.Failed).error)
+        assertEquals(listOf("default"), tasks.createdTasks.map { it.listId })
+    }
+
+    @Test
+    fun `add reports a failed task creation`() = runTest {
+        tasks.failCreateTask = IOException("offline")
+
+        val outcome = executor.add(
+            response(VoiceIntent.ADD, item("Milk", targetListId = "work")),
+            options()
+        )
+
+        assertEquals(VoiceOutcome.Failed(tasks.failCreateTask), outcome)
+    }
+
+    @Test
+    fun `add ignores sharedParentName in phone mode`() = runTest {
+        executor.add(
+            response(VoiceIntent.ADD, item("Socks", targetListId = "work", sharedParentName = "Packing")),
+            options()
+        )
+
+        assertEquals(listOf("Socks"), tasks.createdTasks.map { it.title })
+        assertNull(tasks.createdTasks.single().parentId)
+    }
+
+    @Test
+    fun `add groups shared-parent tasks under one new parent in wall mode`() = runTest {
+        executor.add(
+            response(
+                VoiceIntent.ADD,
+                item("Socks", targetListId = "work", sharedParentName = "Packing"),
+                item("Shirts", targetListId = "work", sharedParentName = "Packing"),
+            ),
+            options(findOpenParentId = { _, _ -> null })
+        )
+
+        assertEquals(listOf("Packing", "Socks", "Shirts"), tasks.createdTasks.map { it.title })
+        assertEquals(listOf(null, "task-1", "task-1"), tasks.createdTasks.map { it.parentId })
+    }
+
+    @Test
+    fun `add reuses an existing open parent in wall mode`() = runTest {
+        executor.add(
+            response(VoiceIntent.ADD, item("Socks", targetListId = "work", sharedParentName = "Packing")),
+            options(findOpenParentId = { listId, title ->
+                "existing".takeIf { listId == "work" && title == "Packing" }
+            })
+        )
+
+        assertEquals(listOf("Socks"), tasks.createdTasks.map { it.title })
+        assertEquals("existing", tasks.createdTasks.single().parentId)
+    }
+
+    @Test
+    fun `add writes metadata notes only when asked`() = runTest {
+        val high = response(
+            VoiceIntent.ADD, item("Call", targetListId = "work", priority = TaskPriority.HIGH)
+        )
+
+        executor.add(high, options())
+        executor.add(high, options(encodeMetadata = true))
+
+        assertNull(tasks.createdTasks[0].notes)
+        assertEquals("||PRIORITY:high||", tasks.createdTasks[1].notes)
+    }
+
+    @Test
+    fun `complete and delete hit the target ids`() = runTest {
+        val target = executor.resolveTarget(
+            response(VoiceIntent.COMPLETE, item("Milk", parentTaskId = "t1"))
+        ) { "list-of-$it" }!!
+
+        assertEquals(VoiceTarget("t1", "list-of-t1"), target)
+        assertEquals(VoiceOutcome.Done, executor.complete(target))
+        assertEquals(VoiceOutcome.Done, executor.delete(target))
+        assertEquals(listOf("list-of-t1" to "t1"), tasks.completed)
+        assertEquals(listOf("list-of-t1" to "t1"), tasks.deleted)
+    }
+
+    @Test
+    fun `resolveTarget finds nothing without a task, an id or a list`() {
+        val noTasks = response(VoiceIntent.COMPLETE)
+        val noId = response(VoiceIntent.COMPLETE, item("Milk"))
+        val withId = response(VoiceIntent.COMPLETE, item("Milk", parentTaskId = "t1"))
+
+        assertNull(executor.resolveTarget(noTasks) { "list" })
+        assertNull(executor.resolveTarget(noId) { "list" })
+        assertNull(executor.resolveTarget(withId) { null })
+    }
+
+    @Test
+    fun `complete and delete failures come back as failed outcomes`() = runTest {
+        val target = VoiceTarget("t1", "work")
+        tasks.failComplete = IOException("complete")
+        tasks.failDelete = IOException("delete")
+
+        assertEquals(VoiceOutcome.Failed(tasks.failComplete), executor.complete(target))
+        assertEquals(VoiceOutcome.Failed(tasks.failDelete), executor.delete(target))
+    }
+
+    @Test
+    fun `amend saves one task and ignores a failed list creation`() = runTest {
+        tasks.failCreateList = IOException("no list")
+
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Milk", newListName = "Groceries", parentTaskId = "p")),
+            options()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf("default" to "p"), tasks.createdTasks.map { it.listId to it.parentId })
+    }
+
+    @Test
+    fun `amend with nothing usable makes no calls`() = runTest {
+        assertEquals(VoiceOutcome.NothingToDo, executor.amend(response(VoiceIntent.AMEND), options()))
+        assertEquals(
+            VoiceOutcome.NothingToDo,
+            executor.amend(response(VoiceIntent.AMEND, item(" ")), options())
+        )
+        assertEquals(
+            VoiceOutcome.NothingToDo,
+            executor.amend(response(VoiceIntent.AMEND, item("Milk")), options(default = null))
+        )
+        assertTrue(tasks.createdTasks.isEmpty())
+    }
+
+    @Test
+    fun `amend failure comes back as a failed outcome`() = runTest {
+        tasks.failCreateTask = IOException("offline")
+
+        val outcome = executor.amend(response(VoiceIntent.AMEND, item("Milk")), options())
+
+        assertEquals(VoiceOutcome.Failed(tasks.failCreateTask), outcome)
+    }
+
+    private class FakeTasksRepository : TasksRepository {
+        data class Created(
+            val listId: String,
+            val title: String,
+            val parentId: String?,
+            val notes: String?,
+        )
+
+        val createdLists = mutableListOf<String>()
+        val createdTasks = mutableListOf<Created>()
+        val completed = mutableListOf<Pair<String, String>>()
+        val deleted = mutableListOf<Pair<String, String>>()
+        var failCreateList: Throwable? = null
+        var failCreateTask: Throwable? = null
+        var failComplete: Throwable? = null
+        var failDelete: Throwable? = null
+
+        override fun initialize(account: Account?) = Unit
+
+        override suspend fun getTaskLists(): Result<List<TaskList>> = Result.success(emptyList())
+
+        override suspend fun getTasks(taskListId: String): Result<List<Task>> =
+            Result.success(emptyList())
+
+        override suspend fun completeTask(taskListId: String, taskId: String): Result<Task> {
+            failComplete?.let { return Result.failure(it) }
+            completed += taskListId to taskId
+            return Result.success(Task(id = taskId, title = ""))
+        }
+
+        override suspend fun uncompleteTask(taskListId: String, taskId: String): Result<Task> =
+            Result.success(Task(id = taskId, title = ""))
+
+        override suspend fun updateTaskDueDate(
+            taskListId: String,
+            taskId: String,
+            dueDate: LocalDate?
+        ): Result<Task> = Result.success(Task(id = taskId, title = ""))
+
+        override suspend fun deleteTask(taskListId: String, taskId: String): Result<Unit> {
+            failDelete?.let { return Result.failure(it) }
+            deleted += taskListId to taskId
+            return Result.success(Unit)
+        }
+
+        override suspend fun createTaskList(title: String): Result<TaskList> {
+            failCreateList?.let { return Result.failure(it) }
+            createdLists += title
+            return Result.success(TaskList(id = "list-$title", title = title))
+        }
+
+        override suspend fun createTask(
+            taskListId: String,
+            title: String,
+            dueDate: LocalDate?,
+            parentId: String?,
+            notes: String?
+        ): Result<Task> {
+            failCreateTask?.let { return Result.failure(it) }
+            createdTasks += Created(taskListId, title, parentId, notes)
+            return Result.success(Task(id = "task-${createdTasks.size}", title = title))
+        }
+
+        override suspend fun moveTask(
+            taskListId: String,
+            taskId: String,
+            previousTaskId: String?
+        ): Result<Task> = Result.success(Task(id = taskId, title = ""))
+
+        override suspend fun updateTaskNotes(
+            taskListId: String,
+            taskId: String,
+            notes: String
+        ): Result<Task> = Result.success(Task(id = taskId, title = ""))
+    }
+}

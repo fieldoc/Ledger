@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.todowallapp.capture.VoiceAddOptions
+import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.model.CaptureCommitSummary
 import com.example.todowallapp.capture.model.ListTarget
@@ -22,12 +25,12 @@ import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.sortTasksForDisplay
-import com.example.todowallapp.data.repository.GoogleTasksRepository
+import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.security.GeminiKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
+import com.example.todowallapp.util.suspendRunCatching
 import com.example.todowallapp.voice.VoiceCaptureManager
 import com.example.todowallapp.voice.VoiceInputState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -37,7 +40,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 data class PhoneCaptureUiState(
@@ -59,11 +61,12 @@ data class PhoneCaptureUiState(
 )
 
 class PhoneCaptureViewModel(
-    context: Context,
-    private val tasksRepository: GoogleTasksRepository,
+    private val tasksRepository: TasksRepository,
     private val geminiRepository: GeminiCaptureRepository,
     private val geminiKeyStore: GeminiKeyStore,
     private val pendingCaptureStore: PendingCaptureStore,
+    private val voiceCaptureManager: VoiceCaptureManager,
+    private val connectivityMonitor: ConnectivityMonitor,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -73,11 +76,11 @@ class PhoneCaptureViewModel(
     )
     val uiState: StateFlow<PhoneCaptureUiState> = _uiState.asStateFlow()
 
-    private val voiceCaptureManager = VoiceCaptureManager(context.applicationContext)
     val voiceState: StateFlow<VoiceInputState> = voiceCaptureManager.state
 
-    private val connectivityMonitor = ConnectivityMonitor(context.applicationContext)
     val isOnline: StateFlow<Boolean> = connectivityMonitor.isOnline
+
+    private val voiceCommandExecutor = VoiceCommandExecutor(tasksRepository)
 
     private var lastCapturedImageBytes: ByteArray? = null
     private var activePendingCaptureId: String? = null
@@ -324,87 +327,37 @@ class PhoneCaptureViewModel(
         val voicePreview = voiceCaptureManager.state.value as? VoiceInputState.Preview ?: return
         val response = voicePreview.response
         val defaultListId = _uiState.value.taskLists.firstOrNull()?.taskList?.id
+        val addOptions = VoiceAddOptions(
+            overrideListId = overrideListId,
+            defaultListId = defaultListId,
+            resolveKnownListId = ::resolveKnownTaskListId
+        )
 
         viewModelScope.launch {
             when (response.intent) {
                 VoiceIntent.ADD -> {
-                    var anyFailed = false
-                    // Cache of newly created lists: newListName → created list ID
-                    val createdListCache = mutableMapOf<String, String>()
-
-                    for (task in response.tasks) {
-                        if (task.title.isBlank()) continue
-
-                        val listId = resolveKnownTaskListId(overrideListId)
-                            ?: resolveKnownTaskListId(task.targetListId)
-                            ?: task.newListName?.let { name ->
-                                // Reuse already-created list if same name appeared earlier
-                                createdListCache[name] ?: run {
-                                    tasksRepository.createTaskList(name).fold(
-                                        onSuccess = { created ->
-                                            createdListCache[name] = created.id
-                                            created.id
-                                        },
-                                        onFailure = {
-                                            anyFailed = true
-                                            null
-                                        }
-                                    )
-                                }
-                            }
-                            ?: defaultListId
-                            ?: continue
-
-                        val result = tasksRepository.createTask(
-                            taskListId = listId,
-                            title = task.title,
-                            dueDate = task.dueDate,
-                            parentId = task.parentTaskId
-                        )
-                        if (result.isFailure) anyFailed = true
-                    }
-                    if (anyFailed) {
-                        voiceCaptureManager.setError("Some tasks failed to save")
-                    } else {
-                        voiceParsingCoordinator.clearMetadata()
-                        voiceCaptureManager.resetToIdle()
-                        _uiState.value = _uiState.value.copy(showVoiceSheet = false)
-                        refreshTaskListsWithIndicator()
+                    when (voiceCommandExecutor.add(response, addOptions)) {
+                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Some tasks failed to save")
+                        else -> finishVoiceCommand()
                     }
                 }
 
                 VoiceIntent.COMPLETE -> {
-                    val targetTask = response.tasks.firstOrNull() ?: return@launch
-                    val targetId = targetTask.parentTaskId ?: return@launch
-                    val targetListId = findTaskListId(targetId) ?: return@launch
-                    tasksRepository.completeTask(targetListId, targetId).fold(
-                        onSuccess = {
-                            voiceParsingCoordinator.clearMetadata()
-                            voiceCaptureManager.resetToIdle()
-                            _uiState.value = _uiState.value.copy(showVoiceSheet = false)
-                            refreshTaskListsWithIndicator()
-                        },
-                        onFailure = {
-                            voiceCaptureManager.setError("Failed to complete task")
-                        }
-                    )
+                    val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                        ?: return@launch
+                    when (voiceCommandExecutor.complete(target)) {
+                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to complete task")
+                        else -> finishVoiceCommand()
+                    }
                 }
 
                 VoiceIntent.DELETE -> {
-                    val targetTask = response.tasks.firstOrNull() ?: return@launch
-                    val targetId = targetTask.parentTaskId ?: return@launch
-                    val targetListId = findTaskListId(targetId) ?: return@launch
-                    tasksRepository.deleteTask(targetListId, targetId).fold(
-                        onSuccess = {
-                            voiceParsingCoordinator.clearMetadata()
-                            voiceCaptureManager.resetToIdle()
-                            _uiState.value = _uiState.value.copy(showVoiceSheet = false)
-                            refreshTaskListsWithIndicator()
-                        },
-                        onFailure = {
-                            voiceCaptureManager.setError("Failed to delete task")
-                        }
-                    )
+                    val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                        ?: return@launch
+                    when (voiceCommandExecutor.delete(target)) {
+                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to delete task")
+                        else -> finishVoiceCommand()
+                    }
                 }
 
                 VoiceIntent.RESCHEDULE -> {
@@ -412,37 +365,14 @@ class PhoneCaptureViewModel(
                 }
 
                 VoiceIntent.QUERY -> {
-                    voiceParsingCoordinator.clearMetadata()
-                    voiceCaptureManager.resetToIdle()
-                    _uiState.value = _uiState.value.copy(showVoiceSheet = false)
+                    closeVoiceSheet()
                 }
 
                 VoiceIntent.AMEND -> {
-                    val task = response.tasks.firstOrNull()
-                    if (task != null && task.title.isNotBlank()) {
-                        val listId = resolveKnownTaskListId(overrideListId)
-                            ?: resolveKnownTaskListId(task.targetListId)
-                            ?: task.newListName?.let { name ->
-                                tasksRepository.createTaskList(name).getOrNull()?.id
-                            }
-                            ?: defaultListId
-                            ?: return@launch
-                        tasksRepository.createTask(
-                            taskListId = listId,
-                            title = task.title,
-                            dueDate = task.dueDate,
-                            parentId = task.parentTaskId
-                        ).fold(
-                            onSuccess = {
-                                voiceParsingCoordinator.clearMetadata()
-                                voiceCaptureManager.resetToIdle()
-                                _uiState.value = _uiState.value.copy(showVoiceSheet = false)
-                                refreshTaskListsWithIndicator()
-                            },
-                            onFailure = {
-                                voiceCaptureManager.setError("Failed to save task")
-                            }
-                        )
+                    when (voiceCommandExecutor.amend(response, addOptions)) {
+                        is VoiceOutcome.Done -> finishVoiceCommand()
+                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to save task")
+                        is VoiceOutcome.NothingToDo -> Unit
                     }
                 }
 
@@ -455,6 +385,18 @@ class PhoneCaptureViewModel(
                 }
             }
         }
+    }
+
+    /** Clears the voice state and closes the sheet, without reloading the lists. */
+    private fun closeVoiceSheet() {
+        voiceParsingCoordinator.clearMetadata()
+        voiceCaptureManager.resetToIdle()
+        _uiState.value = _uiState.value.copy(showVoiceSheet = false)
+    }
+
+    private fun finishVoiceCommand() {
+        closeVoiceSheet()
+        refreshTaskListsWithIndicator()
     }
 
     private fun findTaskListId(taskId: String): String? {
@@ -656,7 +598,7 @@ class PhoneCaptureViewModel(
                 error = null,
                 infoMessage = null
             )
-            val summary = runCatching {
+            val summary = suspendRunCatching {
                 commitOrchestrator.commit(parsed, existingLists)
             }
 
@@ -712,8 +654,8 @@ class PhoneCaptureViewModel(
         )
     }
 
-    private suspend fun loadTaskLists(): Result<List<TaskListWithTasks>> = withContext(Dispatchers.IO) {
-        runCatching {
+    private suspend fun loadTaskLists(): Result<List<TaskListWithTasks>> {
+        return suspendRunCatching {
             val lists = tasksRepository.getTaskLists().getOrThrow()
             val tasksByList = coroutineScope {
                 lists.map { list ->
@@ -733,7 +675,6 @@ class PhoneCaptureViewModel(
     }
 
     override fun onCleared() {
-        super.onCleared()
         voiceParsingCoordinator.destroy()
         voiceCaptureManager.destroy()
         connectivityMonitor.destroy()
@@ -741,19 +682,21 @@ class PhoneCaptureViewModel(
 
     class Factory(
         private val context: Context,
-        private val tasksRepository: GoogleTasksRepository,
+        private val tasksRepository: TasksRepository,
         private val geminiRepository: GeminiCaptureRepository,
         private val geminiKeyStore: GeminiKeyStore,
         private val pendingCaptureStore: PendingCaptureStore,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val appContext = context.applicationContext
             return PhoneCaptureViewModel(
-                context = context,
                 tasksRepository = tasksRepository,
                 geminiRepository = geminiRepository,
                 geminiKeyStore = geminiKeyStore,
-                pendingCaptureStore = pendingCaptureStore
+                pendingCaptureStore = pendingCaptureStore,
+                voiceCaptureManager = VoiceCaptureManager(appContext),
+                connectivityMonitor = ConnectivityMonitor(appContext)
             ) as T
         }
     }
