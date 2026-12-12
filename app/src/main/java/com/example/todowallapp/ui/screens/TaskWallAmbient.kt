@@ -155,19 +155,16 @@ internal fun AmbientTierEffects(
     }
 
     // The sensor effect lives as long as the screen, so the listener must read the sleep hours
-    // through updated state. The settings panel can change them while the listener is registered.
+    // and the overlay flag through updated state. Both change while the listener is registered,
+    // and the wall must not dim behind an open overlay.
     val currentSleepStartHour by rememberUpdatedState(sleepStartHour)
     val currentSleepEndHour by rememberUpdatedState(sleepEndHour)
+    val currentOverlayOpen by rememberUpdatedState(isAnyOverlayOpen)
     if (lightMonitoringEnabled) {
         DisposableEffect(Unit) {
             val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
             val lightSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
             if (lightSensor == null) return@DisposableEffect onDispose {}
-
-            // Behaviour kept as it was: whether an overlay is open is read once, when the sensor
-            // is registered, and not updated afterwards. Reading the live value would stop the
-            // sensor from dimming the wall behind an overlay, but that is a separate decision.
-            val overlayOpenWhenRegistered = isAnyOverlayOpen
 
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent?) {
@@ -180,7 +177,7 @@ internal fun AmbientTierEffects(
                         lastInteractionMs = state.lastInteractionMs,
                         lowLightStartMs = state.lowLightStartMs,
                         lux = lux,
-                        overlayOpen = overlayOpenWhenRegistered,
+                        overlayOpen = currentOverlayOpen,
                         inSleepSchedule = isInSleepSchedule(currentSleepStartHour, currentSleepEndHour)
                     )
                     if (next != AmbientTier.ACTIVE) state.tier = next

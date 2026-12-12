@@ -248,6 +248,9 @@ class DayOrganizerCoordinator(
     /** Returns the IDs of calendar events created during the last acceptPlan() call. */
     fun getLastCreatedEventIds(): List<String> = lastCreatedEventIds.toList()
 
+    /** The calendar [acceptPlan] creates events in, so plan undo deletes from the same one. */
+    fun getTargetCalendarId(): String = selectedCalendarId
+
     fun cancel() {
         parseJob?.cancel()
         parseJob = null

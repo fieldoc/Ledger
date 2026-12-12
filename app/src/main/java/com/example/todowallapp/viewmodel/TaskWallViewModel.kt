@@ -188,7 +188,8 @@ class TaskWallViewModel(
     val geminiKeyPresent: StateFlow<Boolean> = _geminiKeyPresent.asStateFlow()
 
     // Plan undo state
-    data class PlanUndoState(val eventCount: Int, val eventIds: List<String>)
+    /** [calendarId] is the calendar the plan's events were created in, so undo deletes from there. */
+    data class PlanUndoState(val eventCount: Int, val eventIds: List<String>, val calendarId: String)
     private val _planUndoState = MutableStateFlow<PlanUndoState?>(null)
     val planUndoState: StateFlow<PlanUndoState?> = _planUndoState.asStateFlow()
     private var planUndoTimeoutJob: Job? = null
@@ -245,6 +246,8 @@ class TaskWallViewModel(
     private val consecutiveSyncFailures = AtomicInteger(0)
     private val isReauthenticating = AtomicBoolean(false)
     private val signInMutex = Mutex()
+    // Tasks with a completion or un-completion still on its way to the server. A sync keeps the
+    // local copy of these (keepInFlightTasks) so the optimistic update is not overwritten.
     private val inFlightTaskIds = Collections.synchronizedSet(mutableSetOf<String>())
 
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
@@ -467,7 +470,11 @@ class TaskWallViewModel(
 
         return result.fold(
             onSuccess = { taskLists ->
-                val taskListWithTasks = loadTasksForAllLists(taskLists)
+                val taskListWithTasks = keepInFlightTasks(
+                    fresh = loadTasksForAllLists(taskLists),
+                    local = _uiState.value.allTaskLists,
+                    inFlightIds = synchronized(inFlightTaskIds) { inFlightTaskIds.toSet() }
+                )
                 val sortedTaskLists = normalizeTaskLists(taskListWithTasks, LocalDate.now())
 
                 val selectedId = preferredTaskListId
@@ -1180,7 +1187,11 @@ class TaskWallViewModel(
                     }
 
                     // Set plan undo state with the 8-second timeout
-                    _planUndoState.value = PlanUndoState(eventCount = count, eventIds = createdIds)
+                    _planUndoState.value = PlanUndoState(
+                        eventCount = count,
+                        eventIds = createdIds,
+                        calendarId = dayOrganizerCoordinator.getTargetCalendarId()
+                    )
                     planUndoTimeoutJob?.cancel()
                     planUndoTimeoutJob = viewModelScope.launch {
                         delay(PLAN_UNDO_TIMEOUT_MS)
@@ -1207,7 +1218,7 @@ class TaskWallViewModel(
         viewModelScope.launch {
             var deleted = 0
             for (eventId in state.eventIds) {
-                val result = calendarRepository.deleteEvent(eventId, _uiState.value.selectedCalendarId)
+                val result = calendarRepository.deleteEvent(calendarId = state.calendarId, eventId = eventId)
                 if (result.isSuccess) deleted++
             }
             setTransientMessage("Removed $deleted event${if (deleted != 1) "s" else ""} from calendar")

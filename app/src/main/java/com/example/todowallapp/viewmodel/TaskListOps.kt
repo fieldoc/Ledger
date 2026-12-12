@@ -23,6 +23,29 @@ internal val PROMOTION_DURATION_OPTIONS_MINUTES = listOf(15, 30, 45, 60, 90, 120
 /** Index used when the draft's current duration is not one of the options (30 minutes). */
 private const val FALLBACK_DURATION_INDEX = 1
 
+/**
+ * Replaces each task in [fresh] whose id is in [inFlightIds] with its copy from [local].
+ *
+ * A sync can fetch a task before a completion or un-completion reaches the server and land
+ * after the optimistic update. Without this the task would flick back to its old state until
+ * the API call returns. A task with no local copy keeps the fetched version.
+ */
+internal fun keepInFlightTasks(
+    fresh: List<TaskListWithTasks>,
+    local: List<TaskListWithTasks>,
+    inFlightIds: Set<String>
+): List<TaskListWithTasks> {
+    if (inFlightIds.isEmpty()) return fresh
+    val localById = local.asSequence()
+        .flatMap { it.tasks.asSequence() }
+        .filter { it.id in inFlightIds }
+        .associateBy { it.id }
+    if (localById.isEmpty()) return fresh
+    return fresh.map { list ->
+        list.copy(tasks = list.tasks.map { task -> localById[task.id] ?: task })
+    }
+}
+
 /** Sorts the tasks inside every list for display, then orders the lists themselves. */
 internal fun normalizeTaskLists(
     taskLists: List<TaskListWithTasks>,

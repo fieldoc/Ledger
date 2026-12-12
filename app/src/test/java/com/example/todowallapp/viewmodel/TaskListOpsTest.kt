@@ -359,4 +359,34 @@ class TaskListOpsTest {
         assertNull(cycleWritableCalendarId(readOnly, "ro", forward = true))
         assertNull(cycleWritableCalendarId(emptyList(), "x", forward = false))
     }
+    @Test
+    fun keepInFlightTasks_keepsLocalCopyOfInFlightTask() {
+        val fresh = listOf(list("a", task("1"), task("2")))
+        val local = listOf(list("a", task("1", isCompleted = true), task("2")))
+        val result = keepInFlightTasks(fresh, local, inFlightIds = setOf("1"))
+        assertTrue(result[0].tasks.first { it.id == "1" }.isCompleted)
+        assertEquals(listOf("1", "2"), result[0].tasks.map { it.id })
+    }
+
+    @Test
+    fun keepInFlightTasks_takesServerVersionOfOtherTasks() {
+        val fresh = listOf(list("a", task("1"), task("2", isCompleted = true)))
+        val local = listOf(list("a", task("1"), task("2")))
+        val result = keepInFlightTasks(fresh, local, inFlightIds = setOf("1"))
+        assertTrue(result[0].tasks.first { it.id == "2" }.isCompleted)
+    }
+
+    @Test
+    fun keepInFlightTasks_returnsFreshWhenNothingInFlight() {
+        val fresh = listOf(list("a", task("1")))
+        val local = listOf(list("a", task("1", isCompleted = true)))
+        assertEquals(fresh, keepInFlightTasks(fresh, local, inFlightIds = emptySet()))
+    }
+
+    @Test
+    fun keepInFlightTasks_keepsFetchedTaskWithNoLocalCopy() {
+        val fresh = listOf(list("a", task("new")))
+        val result = keepInFlightTasks(fresh, local = emptyList(), inFlightIds = setOf("new"))
+        assertEquals(fresh, result)
+    }
 }
