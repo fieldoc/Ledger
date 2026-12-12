@@ -1,53 +1,27 @@
 package com.example.todowallapp.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import com.example.todowallapp.capture.DayOrganizerState
-import com.example.todowallapp.capture.repository.VoiceIntent
-import com.example.todowallapp.data.model.WeatherCondition
-import com.example.todowallapp.ui.components.DayOrganizerOverlay
-import com.example.todowallapp.ui.theme.LocalWallColors
-import com.example.todowallapp.voice.VoiceInputState
-
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import kotlinx.coroutines.delay
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronLeft
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,62 +31,46 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.focusable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.data.model.CalendarEvent
+import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.GoogleCalendar
+import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskUrgency
-import com.example.todowallapp.data.model.occursOn
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import com.example.todowallapp.data.model.CalendarViewMode
-import com.example.todowallapp.data.model.PlanBlock
+import com.example.todowallapp.data.model.WeatherCondition
 import com.example.todowallapp.ui.components.Calendar3DayView
-import com.example.todowallapp.ui.components.SlotDragRange
 import com.example.todowallapp.ui.components.CalendarMonthView
 import com.example.todowallapp.ui.components.CalendarWeekView
 import com.example.todowallapp.ui.components.ClockHeader
 import com.example.todowallapp.ui.components.EVENT_ACTION_COUNT
-import com.example.todowallapp.ui.components.EventActionMenu
-import com.example.todowallapp.ui.components.TaskPickerOverlay
 import com.example.todowallapp.ui.components.SettingsPanel
+import com.example.todowallapp.ui.components.SlotDragRange
 import com.example.todowallapp.ui.components.ViewSwitcherOption
 import com.example.todowallapp.ui.components.ViewSwitcherPill
-import com.example.todowallapp.ui.components.WaveformVisualizer
-import com.example.todowallapp.viewmodel.ThemeMode
-import com.example.todowallapp.ui.components.buildHalfHourSlots
 import com.example.todowallapp.ui.components.taskPickerFocusableCount
 import com.example.todowallapp.ui.components.taskPickerHeaderFocusIndex
 import com.example.todowallapp.ui.components.taskPickerResolveHeaderListIndex
 import com.example.todowallapp.ui.components.taskPickerResolveTask
+import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.utils.rememberLayoutDimensions
-import com.example.todowallapp.ui.theme.WallAnimations
-import com.example.todowallapp.ui.theme.WallShapes
+import com.example.todowallapp.viewmodel.ThemeMode
+import com.example.todowallapp.voice.VoiceInputState
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
-private val CalendarDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMM d")
 
 @Composable
 fun CalendarScreen(
@@ -132,6 +90,7 @@ fun CalendarScreen(
     onSelectCalendar: (String) -> Unit,
     onRequestCalendarAccess: () -> Unit,
     onOpenPromotionAt: (LocalDateTime) -> Unit,
+    modifier: Modifier = Modifier,
     isPromotionDraftOpen: Boolean = false,
     slotAnchorTime: LocalDateTime? = null,
     pendingTasksByList: List<Pair<String, List<Task>>> = emptyList(),
@@ -180,7 +139,7 @@ fun CalendarScreen(
     onAdjustDayPlan: () -> Unit = {},
     onCancelDayOrganizer: () -> Unit = {},
     onRetryDayOrganizer: () -> Unit = {},
-    onRetryFailedDayPlanBlocks: (List<com.example.todowallapp.data.model.PlanBlock>) -> Unit = {},
+    onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit = {},
     onDayOrganizerFocusChange: (Int) -> Unit = {},
     // Unified voice
     voiceState: VoiceInputState = VoiceInputState.Idle,
@@ -201,65 +160,13 @@ fun CalendarScreen(
     recentlyCreatedEventIds: Set<String> = emptySet(),
     // Energy profile for SettingsPanel
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
-    onEnergyProfileChange: (EnergyProfile) -> Unit = {},
-    modifier: Modifier = Modifier
+    onEnergyProfileChange: (EnergyProfile) -> Unit = {}
 ) {
-    val context = LocalContext.current
-
-    val dayOrganizerPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            onStartDayOrganizer()
-        } else {
-            Toast.makeText(
-                context,
-                "Microphone permission required for voice input",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
-    val unifiedVoicePermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            onStartUnifiedVoice()
-        } else {
-            Toast.makeText(
-                context,
-                "Microphone permission required for voice input",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
-    val startDayOrganizerWithPermission = remember(onStartDayOrganizer, onDismissPlanDayHint) {
-        {
-            onDismissPlanDayHint()
-            when (PackageManager.PERMISSION_GRANTED) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) -> {
-                    onStartDayOrganizer()
-                }
-                else -> {
-                    dayOrganizerPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            }
-        }
-    }
-
-    val startUnifiedVoiceWithPermission = remember(onStartUnifiedVoice) {
-        {
-            when (PackageManager.PERMISSION_GRANTED) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) -> {
-                    onStartUnifiedVoice()
-                }
-                else -> {
-                    unifiedVoicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            }
-        }
-    }
+    val startDayOrganizerWithPermission = rememberMicPermissionAction(
+        onGranted = onStartDayOrganizer,
+        beforeCheck = onDismissPlanDayHint
+    )
+    val startUnifiedVoiceWithPermission = rememberMicPermissionAction(onGranted = onStartUnifiedVoice)
 
     val focusRequester = remember { FocusRequester() }
     val displayMonth = remember(selectedDate) { selectedDate.withDayOfMonth(1) }
@@ -287,11 +194,7 @@ fun CalendarScreen(
     var threeDaySlotIndex by remember(selectedDate) { mutableIntStateOf(0) }
     val threeDayAllEvents = remember(eventsForRange) { eventsForRange.values.flatten() }
     val threeDaySlots = remember(selectedDate, threeDayAllEvents) {
-        val days = listOf(selectedDate, selectedDate.plusDays(1), selectedDate.plusDays(2))
-        days.map { date ->
-            val dayEvents = threeDayAllEvents.filter { it.occursOn(date) }
-            buildHalfHourSlots(date, dayEvents)
-        }
+        buildThreeDaySlots(selectedDate, threeDayAllEvents)
     }
     val threeDaySlotCount = threeDaySlots.firstOrNull()?.size ?: 0
 
@@ -344,7 +247,7 @@ fun CalendarScreen(
                                 }
                                 Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
                                     if (voicePreviewFocus == 0) {
-                                        onConfirmVoice((voiceState as VoiceInputState.Preview).targetListId)
+                                        onConfirmVoice(voiceState.targetListId)
                                     } else {
                                         onCancelVoice()
                                     }
@@ -354,7 +257,7 @@ fun CalendarScreen(
                             }
                         }
                         is VoiceInputState.Error -> {
-                            val errorState = voiceState as VoiceInputState.Error
+                            val errorState = voiceState
                             when (keyEvent.key) {
                                 Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
                                     if (errorState.canRetry) {
@@ -445,11 +348,9 @@ fun CalendarScreen(
                     return@onKeyEvent when (keyEvent.key) {
                         Key.DirectionRight, Key.DirectionDown -> {
                             isSettingsFocused = false
-                            // Skip Voice button if not visible
-                            val voiceButtonVisible = voiceState is VoiceInputState.Idle &&
-                                dayOrganizerState is DayOrganizerState.Idle
-                            if (voiceButtonVisible) isPlanDayFocused = true
-                            else isViewSwitcherFocused = true
+                            // The voice and day-organizer guards above return first, so the Voice button is
+                            // always visible here.
+                            isPlanDayFocused = true
                             true
                         }
                         Key.DirectionLeft, Key.DirectionUp -> {
@@ -496,10 +397,9 @@ fun CalendarScreen(
                     return@onKeyEvent when (keyEvent.key) {
                         Key.DirectionLeft, Key.DirectionUp -> {
                             isViewSwitcherFocused = false
-                            val voiceButtonVisible = voiceState is VoiceInputState.Idle &&
-                                dayOrganizerState is DayOrganizerState.Idle
-                            if (voiceButtonVisible) isPlanDayFocused = true
-                            else isSettingsFocused = true
+                            // The voice and day-organizer guards above return first, so the Voice button is
+                            // always visible here.
+                            isPlanDayFocused = true
                             true
                         }
                         Key.DirectionRight, Key.DirectionDown -> {
@@ -699,7 +599,8 @@ fun CalendarScreen(
                 }
 
                 // Event action menu intercepts keys when visible
-                if (showEventAction && eventActionTarget != null) {
+                val actionTarget = eventActionTarget
+                if (showEventAction && actionTarget != null) {
                     when (keyEvent.key) {
                         Key.DirectionUp, Key.DirectionRight -> {
                             if (eventActionFocus > 0) eventActionFocus -= 1
@@ -710,7 +611,7 @@ fun CalendarScreen(
                             return@onKeyEvent true
                         }
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            val target = eventActionTarget!!
+                            val target = actionTarget
                             when (eventActionFocus) {
                                 0 -> target.sourceTaskId?.let { onCompletePromotedTask(it) }
                                 1 -> onRescheduleEvent(target)
@@ -829,28 +730,7 @@ fun CalendarScreen(
             val voiceBtnVisible = voiceState is VoiceInputState.Idle &&
                 dayOrganizerState is DayOrganizerState.Idle
             if (voiceBtnVisible && !hasSeenPlanDayHint) {
-                var hintVisible by remember { mutableStateOf(true) }
-                val hintAlpha by animateFloatAsState(
-                    targetValue = if (hintVisible) 0.5f else 0f,
-                    animationSpec = tween(600),
-                    label = "hintAlpha"
-                )
-                LaunchedEffect(Unit) {
-                    delay(8000)
-                    hintVisible = false
-                    delay(600) // wait for fade out
-                    onDismissPlanDayHint()
-                }
-                if (hintAlpha > 0f) {
-                    Text(
-                        text = "Navigate here & click to plan your day",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LocalWallColors.current.textMuted.copy(alpha = hintAlpha),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = 8.dp, top = 4.dp)
-                    )
-                }
+                PlanDayHint(onDismiss = onDismissPlanDayHint)
             }
         }
 
@@ -935,7 +815,7 @@ fun CalendarScreen(
                         )
                         CalendarViewMode.THREE_DAY -> Calendar3DayView(
                             startDate = selectedDate,
-                            allEvents = eventsForRange.values.flatten(),
+                            allEvents = threeDayAllEvents,
                             selectedDayOffset = threeDaySelectedColumn,
                             selectedSlotIndex = threeDaySlotIndex,
                             selectedEventId = selectedEventId,
@@ -943,8 +823,7 @@ fun CalendarScreen(
                             taskUrgencyByTaskId = taskUrgencyByTaskId,
                             onSlotActivated = { date, time ->
                                 val daySlots = threeDaySlots.getOrNull(
-                                    listOf(selectedDate, selectedDate.plusDays(1), selectedDate.plusDays(2))
-                                        .indexOf(date)
+                                    threeDayDates(selectedDate).indexOf(date)
                                 )
                                 val slot = daySlots?.firstOrNull { it.start == time }
                                 if (slot != null && slot.events.isEmpty()) {
@@ -981,19 +860,32 @@ fun CalendarScreen(
         }
     }
 
-    TaskPickerOverlay(
-        visible = showTaskPicker,
-        tasksByList = pendingTasksByList,
-        focusedIndex = taskPickerFocusIndex,
-        expandedListIndex = taskPickerExpandedList,
-        onFocusIndex = { taskPickerFocusIndex = it },
-        onExpandList = { listIdx ->
+    val dismissTaskPicker = {
+        showTaskPicker = false
+        taskPickerSlotTime = null
+        taskPickerFocusIndex = 0
+        taskPickerExpandedList = 0
+        pendingDragRange = null
+    }
+    val dismissEventAction = {
+        showEventAction = false
+        eventActionTarget = null
+        eventActionFocus = 0
+    }
+
+    CalendarOverlayLayer(
+        showTaskPicker = showTaskPicker,
+        pendingTasksByList = pendingTasksByList,
+        taskPickerFocusIndex = taskPickerFocusIndex,
+        taskPickerExpandedList = taskPickerExpandedList,
+        onTaskPickerFocusIndex = { taskPickerFocusIndex = it },
+        onTaskPickerExpandList = { listIdx ->
             taskPickerExpandedList = listIdx
             taskPickerFocusIndex = taskPickerHeaderFocusIndex(
                 pendingTasksByList, listIdx, listIdx
             )
         },
-        onSelectTask = { task ->
+        onTaskPickerSelect = { task ->
             val time = taskPickerSlotTime
             if (time != null) {
                 val dragDuration = pendingDragRange?.durationMinutes
@@ -1003,528 +895,72 @@ fun CalendarScreen(
                     onScheduleTaskAtTime(task, time)
                 }
             }
-            showTaskPicker = false
-            taskPickerSlotTime = null
-            taskPickerFocusIndex = 0
-            taskPickerExpandedList = 0
-            pendingDragRange = null
+            dismissTaskPicker()
         },
-        onDismiss = {
-            showTaskPicker = false
-            taskPickerSlotTime = null
-            taskPickerFocusIndex = 0
-            taskPickerExpandedList = 0
-            pendingDragRange = null
-        }
+        onTaskPickerDismiss = dismissTaskPicker,
+        showEventAction = showEventAction,
+        eventActionTarget = eventActionTarget,
+        eventActionFocus = eventActionFocus,
+        onEventActionFocus = { eventActionFocus = it },
+        onEventActionComplete = {
+            eventActionTarget?.sourceTaskId?.let { onCompletePromotedTask(it) }
+            dismissEventAction()
+        },
+        onEventActionReschedule = {
+            eventActionTarget?.let { onRescheduleEvent(it) }
+            dismissEventAction()
+        },
+        onEventActionRemove = {
+            eventActionTarget?.let { onDeleteCalendarEvent(it) }
+            dismissEventAction()
+        },
+        onEventActionDismiss = dismissEventAction,
+        showSettings = showSettings,
+        themeMode = themeMode,
+        lightStartHour = lightStartHour,
+        lightEndHour = lightEndHour,
+        sleepStartHour = sleepStartHour,
+        sleepEndHour = sleepEndHour,
+        syncIntervalMinutes = syncIntervalMinutes,
+        onThemeSettingsChange = onThemeSettingsChange,
+        onSleepScheduleChange = onSleepScheduleChange,
+        onSyncIntervalChange = onSyncIntervalChange,
+        geminiKeyPresent = geminiKeyPresent,
+        isValidatingGeminiKey = isValidatingGeminiKey,
+        geminiKeyError = geminiKeyError,
+        onSaveGeminiKey = onSaveGeminiKey,
+        onClearGeminiKey = onClearGeminiKey,
+        weatherLocation = weatherLocation,
+        weatherApiKeyPresent = weatherApiKeyPresent,
+        onSaveWeatherLocation = onSaveWeatherLocation,
+        onSaveWeatherApiKey = onSaveWeatherApiKey,
+        onClearWeatherApiKey = onClearWeatherApiKey,
+        onSearchCities = onSearchCities,
+        onSwitchMode = onSwitchMode,
+        onSignOut = onSignOut,
+        onDismissSettings = { showSettings = false },
+        onPlanDay = startDayOrganizerWithPermission,
+        hasCalendarScope = hasCalendarScope,
+        energyProfile = energyProfile,
+        onEnergyProfileChange = onEnergyProfileChange,
+        dayOrganizerState = dayOrganizerState,
+        onAcceptDayPlan = onAcceptDayPlan,
+        onAdjustDayPlan = onAdjustDayPlan,
+        onCancelDayOrganizer = onCancelDayOrganizer,
+        onRetryDayOrganizer = onRetryDayOrganizer,
+        onRetryFailedDayPlanBlocks = onRetryFailedDayPlanBlocks,
+        onSetPendingRemoveBlock = onSetPendingRemoveBlock,
+        onConfirmRemoveBlock = onConfirmRemoveBlock,
+        taskNameById = taskNameById,
+        voiceState = voiceState,
+        voiceErrorFocus = voiceErrorFocus,
+        onStopVoice = onStopVoice,
+        onConfirmVoice = onConfirmVoice,
+        onCancelVoice = onCancelVoice,
+        onRetryVoice = onRetryVoice,
+        onDismissVoiceError = onDismissVoiceError
     )
-
-    if (showEventAction && eventActionTarget != null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.24f))
-                .clickable {
-                    showEventAction = false
-                    eventActionTarget = null
-                    eventActionFocus = 0
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            EventActionMenu(
-                event = eventActionTarget!!,
-                focusedAction = eventActionFocus,
-                onFocusAction = { eventActionFocus = it },
-                onCompleteTask = {
-                    eventActionTarget?.sourceTaskId?.let { onCompletePromotedTask(it) }
-                    showEventAction = false
-                    eventActionTarget = null
-                    eventActionFocus = 0
-                },
-                onReschedule = {
-                    eventActionTarget?.let { onRescheduleEvent(it) }
-                    showEventAction = false
-                    eventActionTarget = null
-                    eventActionFocus = 0
-                },
-                onRemoveEvent = {
-                    eventActionTarget?.let { onDeleteCalendarEvent(it) }
-                    showEventAction = false
-                    eventActionTarget = null
-                    eventActionFocus = 0
-                },
-                onDismiss = {
-                    showEventAction = false
-                    eventActionTarget = null
-                    eventActionFocus = 0
-                },
-                modifier = Modifier.clickable(enabled = false, onClick = {})
-            )
-        }
-    }
-        // Settings overlay
-        if (showSettings) {
-            SettingsPanel(
-                themeMode = themeMode,
-                lightStartHour = lightStartHour,
-                lightEndHour = lightEndHour,
-                sleepStartHour = sleepStartHour,
-                sleepEndHour = sleepEndHour,
-                syncIntervalMinutes = syncIntervalMinutes,
-                onThemeSettingsChange = onThemeSettingsChange,
-                onSleepScheduleChange = onSleepScheduleChange,
-                onSyncIntervalChange = onSyncIntervalChange,
-                geminiKeyPresent = geminiKeyPresent,
-                isValidatingGeminiKey = isValidatingGeminiKey,
-                geminiKeyError = geminiKeyError,
-                onSaveGeminiKey = onSaveGeminiKey,
-                onClearGeminiKey = onClearGeminiKey,
-                weatherLocation = weatherLocation,
-                weatherApiKeyPresent = weatherApiKeyPresent,
-                onSaveWeatherLocation = onSaveWeatherLocation,
-                onSaveWeatherApiKey = onSaveWeatherApiKey,
-                onClearWeatherApiKey = onClearWeatherApiKey,
-                onSearchCities = onSearchCities,
-                onSwitchMode = onSwitchMode,
-                onSignOut = onSignOut,
-                onDismiss = { showSettings = false },
-                onPlanDay = {
-                    startDayOrganizerWithPermission()
-                },
-                hasCalendarScope = hasCalendarScope,
-                energyProfile = energyProfile,
-                onEnergyProfileChange = onEnergyProfileChange
-            )
-        }
-
-        // Day Organizer Overlay
-        DayOrganizerOverlay(
-            state = dayOrganizerState,
-            onAccept = onAcceptDayPlan,
-            onAdjust = onAdjustDayPlan,
-            onCancel = onCancelDayOrganizer,
-            onRetry = onRetryDayOrganizer,
-            onRetryFailed = onRetryFailedDayPlanBlocks,
-            onSetPendingRemove = onSetPendingRemoveBlock,
-            onConfirmRemoveBlock = onConfirmRemoveBlock,
-            taskNameById = taskNameById
-        )
-
-        // Task voice overlay (when unified voice routes to task action)
-        AnimatedVisibility(
-            visible = voiceState !is VoiceInputState.Idle,
-            enter = fadeIn(animationSpec = tween(200)),
-            exit = fadeOut(animationSpec = tween(300))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.75f))
-                    .then(
-                        if (voiceState is VoiceInputState.Listening) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onStopVoice() }
-                        } else Modifier
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                when (val state = voiceState) {
-                    is VoiceInputState.Listening -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            WaveformVisualizer(
-                                amplitudeLevel = state.amplitudeLevel,
-                                isActive = true,
-                                modifier = Modifier.size(200.dp)
-                            )
-                            Spacer(Modifier.height(16.dp))
-                            var showHint by remember { mutableStateOf(true) }
-                            LaunchedEffect(Unit) {
-                                kotlinx.coroutines.delay(5_000)
-                                showHint = false
-                            }
-                            AnimatedVisibility(
-                                visible = showHint,
-                                exit = fadeOut(tween(800))
-                            ) {
-                                Text(
-                                    text = "add a task, or say \u201Cplan my day\u201D to schedule",
-                                    color = LocalWallColors.current.textMuted.copy(alpha = 0.45f),
-                                    fontSize = 12.sp,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                    is VoiceInputState.Processing -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                color = LocalWallColors.current.accentPrimary,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text("Processing...", color = LocalWallColors.current.textSecondary)
-                        }
-                    }
-                    is VoiceInputState.Preview -> {
-                        val response = state.response
-                        val intentLabel = when (response.intent) {
-                            VoiceIntent.ADD -> if (response.tasks.size > 1) "Draft Tasks" else "Draft Task"
-                            VoiceIntent.COMPLETE -> "Complete Task"
-                            VoiceIntent.DELETE -> "Delete Task"
-                            VoiceIntent.RESCHEDULE -> "Reschedule Task"
-                            VoiceIntent.QUERY -> "Tasks Found"
-                            VoiceIntent.AMEND -> "Amended Task"
-                            VoiceIntent.DAY_PLAN -> "Plan Day"
-                        }
-                        Card(
-                            modifier = Modifier.fillMaxWidth(0.7f).padding(32.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = LocalWallColors.current.surfaceCard
-                            ),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(24.dp)) {
-                                Text(
-                                    intentLabel,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = LocalWallColors.current.textPrimary
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                response.tasks.forEach { task ->
-                                    Text(
-                                        task.title,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = LocalWallColors.current.textPrimary
-                                    )
-                                }
-                                if (response.clarification != null) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        response.clarification,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = LocalWallColors.current.textMuted
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(20.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Button(
-                                        onClick = { onConfirmVoice(state.targetListId) },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = LocalWallColors.current.accentPrimary
-                                        )
-                                    ) { Text("Confirm") }
-                                    OutlinedButton(onClick = onCancelVoice) { Text("Cancel") }
-                                }
-                            }
-                        }
-                    }
-                    is VoiceInputState.Error -> {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth(0.7f)
-                                .padding(32.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = LocalWallColors.current.surfaceCard
-                            ),
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Column(modifier = Modifier.padding(24.dp)) {
-                                Text(
-                                    text = state.message,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = LocalWallColors.current.textPrimary
-                                )
-                                if (state.canRetry) {
-                                    Spacer(modifier = Modifier.height(20.dp))
-                                    // Retry row
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) { onRetryVoice() },
-                                        color = if (voiceErrorFocus == 0) LocalWallColors.current.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Retry",
-                                            modifier = Modifier.padding(12.dp),
-                                            color = if (voiceErrorFocus == 0) LocalWallColors.current.accentPrimary else LocalWallColors.current.textPrimary,
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    // Dismiss row
-                                    Surface(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) { onDismissVoiceError() },
-                                        color = if (voiceErrorFocus == 1) LocalWallColors.current.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Dismiss",
-                                            modifier = Modifier.padding(12.dp),
-                                            color = if (voiceErrorFocus == 1) LocalWallColors.current.accentPrimary else LocalWallColors.current.textSecondary,
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                    }
-                                } else {
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Button(onClick = onDismissVoiceError) { Text("Dismiss") }
-                                }
-                            }
-                        }
-                    }
-                    is VoiceInputState.Idle -> {} // Not shown (AnimatedVisibility handles this)
-                }
-            }
-        }
     } // end outer Box
 
     BackHandler(enabled = showSettings) { showSettings = false }
 }
-
-@Composable
-private fun DateAndCalendarBar(
-    selectedDate: LocalDate,
-    calendars: List<GoogleCalendar>,
-    selectedCalendarId: String,
-    hasCalendarScope: Boolean,
-    isFocused: Boolean,
-    isEditing: Boolean,
-    calendarViewMode: CalendarViewMode = CalendarViewMode.THREE_DAY,
-    onSelectDate: (LocalDate) -> Unit,
-    onSelectCalendar: (String) -> Unit
-) {
-    val shape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
-    val selectedCalendar = calendars.firstOrNull { it.id == selectedCalendarId }
-
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isEditing -> LocalWallColors.current.accentPrimary
-            isFocused -> LocalWallColors.current.accentPrimary.copy(alpha = 0.6f)
-            else -> LocalWallColors.current.borderColor
-        },
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "dateBarBorder"
-    )
-
-    val borderWidth = if (isFocused || isEditing) 1.5.dp else 1.dp
-
-    val dateTextColor by animateColorAsState(
-        targetValue = if (isEditing) LocalWallColors.current.accentPrimary else LocalWallColors.current.textPrimary,
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "dateBarTextColor"
-    )
-
-    val dateLabel = when (calendarViewMode) {
-        CalendarViewMode.MONTH -> selectedDate.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
-        else -> selectedDate.format(CalendarDateFormatter)
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(LocalWallColors.current.surfaceCard, shape)
-            .border(borderWidth, borderColor, shape)
-    ) {
-        // Rim gloss highlight
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(Color.Transparent, LocalWallColors.current.rimGloss, Color.Transparent)
-                    )
-                )
-        )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            HeaderIconButton(icon = Icons.Outlined.ChevronLeft, contentDescription = "Previous", onClick = {
-                if (calendarViewMode == CalendarViewMode.MONTH) {
-                    onSelectDate(selectedDate.minusMonths(1))
-                } else {
-                    onSelectDate(selectedDate.minusDays(1))
-                }
-            })
-            Text(
-                text = dateLabel,
-                style = MaterialTheme.typography.titleMedium,
-                color = dateTextColor
-            )
-            HeaderIconButton(icon = Icons.Outlined.ChevronRight, contentDescription = "Next", onClick = {
-                if (calendarViewMode == CalendarViewMode.MONTH) {
-                    onSelectDate(selectedDate.plusMonths(1))
-                } else {
-                    onSelectDate(selectedDate.plusDays(1))
-                }
-            })
-        }
-
-        if (hasCalendarScope) {
-            val writableCalendars = calendars.filter { it.isWritable }
-            val nextCalendar = writableCalendars.firstOrNull { it.id != selectedCalendarId }
-            HeaderButton(
-                text = selectedCalendar?.title ?: "Calendar",
-                onClick = { nextCalendar?.let { onSelectCalendar(it.id) } }
-            )
-        }
-    }
-    }
-}
-
-@Composable
-private fun HeaderButton(
-    text: String,
-    onClick: () -> Unit
-) {
-    val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(999.dp)
-    Box(
-        modifier = Modifier
-            .background(colors.surfaceCard.copy(alpha = 0.5f), shape)
-            .border(1.dp, colors.rimGloss, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = colors.textPrimary
-        )
-    }
-}
-
-@Composable
-private fun HeaderIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(999.dp)
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .background(colors.surfaceCard.copy(alpha = 0.5f), shape)
-            .border(1.dp, colors.rimGloss, shape)
-            .clip(shape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = colors.textPrimary,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-@Composable
-private fun AccessRequiredCard(
-    onRequestCalendarAccess: () -> Unit
-) {
-    val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(LocalWallColors.current.surfaceCard, shape)
-            .border(1.dp, LocalWallColors.current.accentPrimary.copy(alpha = 0.55f), shape)
-            .clickable(onClick = onRequestCalendarAccess)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = "Calendar access needed",
-            style = MaterialTheme.typography.titleMedium,
-            color = LocalWallColors.current.textPrimary
-        )
-        Text(
-            text = "Select or tap to grant Google Calendar permission.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = LocalWallColors.current.textSecondary
-        )
-        Text(
-            text = "Grant access",
-            style = MaterialTheme.typography.labelLarge,
-            color = LocalWallColors.current.accentPrimary,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-    }
-}
-
-@Composable
-private fun CalendarSettingsButton(isFocused: Boolean, onClick: () -> Unit) {
-    val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(16.dp)
-    val interactionSource = remember { MutableInteractionSource() }
-
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isFocused) colors.surfaceCard.copy(alpha = 0.6f) else colors.surfaceCard.copy(alpha = 0.2f),
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "settingsBg"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, if (isFocused) colors.accentPrimary.copy(alpha = 0.5f) else colors.rimGloss, shape)
-            .clickable(onClick = onClick, interactionSource = interactionSource, indication = null),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Settings,
-            contentDescription = "Settings",
-            tint = if (isFocused) colors.accentPrimary else colors.textSecondary,
-            modifier = Modifier.size(24.dp)
-        )
-    }
-}
-
-@Composable
-private fun VoiceButton(isFocused: Boolean, onClick: () -> Unit) {
-    val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(16.dp)
-    val interactionSource = remember { MutableInteractionSource() }
-
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isFocused) colors.surfaceCard.copy(alpha = 0.6f) else colors.surfaceCard.copy(alpha = 0.2f),
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "planDayBg"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, if (isFocused) colors.accentPrimary.copy(alpha = 0.5f) else colors.rimGloss, shape)
-            .clickable(onClick = onClick, interactionSource = interactionSource, indication = null),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Mic,
-            contentDescription = "Voice input",
-            tint = if (isFocused) colors.accentPrimary else colors.textSecondary,
-            modifier = Modifier.size(24.dp)
-        )
-    }
-}
-

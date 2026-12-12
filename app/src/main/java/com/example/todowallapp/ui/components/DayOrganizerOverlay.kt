@@ -38,6 +38,7 @@ import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.utils.AppHapticPattern
 import com.example.todowallapp.ui.utils.performAppHaptic
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 private val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
@@ -49,13 +50,12 @@ fun DayOrganizerOverlay(
     onAdjust: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
     onRetryFailed: (List<PlanBlock>) -> Unit = {},
     onSetPendingRemove: (Int?) -> Unit = {},
     onConfirmRemoveBlock: (Int) -> Unit = {},
-    taskNameById: Map<String, String> = emptyMap(),
-    modifier: Modifier = Modifier
+    taskNameById: Map<String, String> = emptyMap()
 ) {
-    val colors = LocalWallColors.current
     val view = LocalView.current
     val context = LocalContext.current
 
@@ -188,8 +188,8 @@ private fun PlanPreviewContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (plan.targetDate == java.time.LocalDate.now()) "Today's Plan"
-                       else plan.targetDate.format(java.time.format.DateTimeFormatter.ofPattern("EEEE's Plan")),
+                text = if (plan.targetDate == LocalDate.now()) "Today's Plan"
+                       else plan.targetDate.format(DateTimeFormatter.ofPattern("EEEE's Plan")),
                 color = colors.textPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold
