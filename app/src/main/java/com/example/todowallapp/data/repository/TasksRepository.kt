@@ -1,0 +1,60 @@
+package com.example.todowallapp.data.repository
+
+import android.accounts.Account
+import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.TaskList
+import java.time.LocalDate
+
+/**
+ * Google Tasks operations the app uses. [GoogleTasksRepository] is the real implementation;
+ * the interface exists so tests can supply a fake.
+ *
+ * Every call returns a [Result] and is safe to call from the main thread. Calls made before
+ * [initialize] fail with an [IllegalStateException].
+ */
+interface TasksRepository {
+
+    /** Points the repository at the account whose tasks it reads and writes. */
+    fun initialize(account: Account?)
+
+    suspend fun getTaskLists(): Result<List<TaskList>>
+
+    suspend fun getTasks(taskListId: String): Result<List<Task>>
+
+    suspend fun completeTask(taskListId: String, taskId: String): Result<Task>
+
+    suspend fun uncompleteTask(taskListId: String, taskId: String): Result<Task>
+
+    /** Sets the due date of a task, or clears it when [dueDate] is null. */
+    suspend fun updateTaskDueDate(
+        taskListId: String,
+        taskId: String,
+        dueDate: LocalDate?
+    ): Result<Task>
+
+    suspend fun deleteTask(taskListId: String, taskId: String): Result<Unit>
+
+    suspend fun createTaskList(title: String): Result<TaskList>
+
+    suspend fun createTask(
+        taskListId: String,
+        title: String,
+        dueDate: LocalDate? = null,
+        parentId: String? = null,
+        notes: String? = null
+    ): Result<Task>
+
+    /** Moves a task after [previousTaskId], or to the first position when that is null. */
+    suspend fun moveTask(
+        taskListId: String,
+        taskId: String,
+        previousTaskId: String? = null
+    ): Result<Task>
+
+    /** Replaces only the notes field, for metadata changes such as priority or recurrence. */
+    suspend fun updateTaskNotes(
+        taskListId: String,
+        taskId: String,
+        notes: String
+    ): Result<Task>
+}

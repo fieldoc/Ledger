@@ -1,9 +1,12 @@
+@file:Suppress("DEPRECATION") // GoogleSignIn is deprecated; the pin to play-services-auth 21.6.0 is the owner's call.
+
 package com.example.todowallapp.auth
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import com.example.todowallapp.util.suspendRunCatching
 import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
 import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
@@ -15,9 +18,12 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 /**
- * Manages Google Sign-In authentication for Google Tasks API access
+ * [AuthManager] backed by Google Sign-In. This is the only place that touches the
+ * GoogleSignIn types; everything else sees [SignedInAccount].
  */
-class GoogleAuthManager(private val context: Context) {
+class GoogleAuthManager(context: Context) : AuthManager {
+
+    private val context = context.applicationContext
 
     private val tasksScope = Scope(TasksScopes.TASKS)
     private val calendarEventsScope = Scope(CalendarScopes.CALENDAR_EVENTS)
@@ -30,14 +36,20 @@ class GoogleAuthManager(private val context: Context) {
         GoogleSignIn.getClient(context, createSignInOptions(includeCalendarScope = true))
     }
 
-    private fun createSignInOptions(includeCalendarScope: Boolean): GoogleSignInOptions {
-        val webClientId = try {
-            context.getString(
-                context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-            )
-        } catch (_: Exception) { null }
+    /**
+     * The web client ID is looked up by name because `default_web_client_id` only exists when
+     * the Google services plugin generated it, and this build does not use that plugin.
+     */
+    @SuppressLint("DiscouragedApi")
+    private fun webClientId(): String? {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        return if (resId == 0) null else context.getString(resId)
+    }
 
-        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+    private fun createSignInOptions(includeCalendarScope: Boolean): GoogleSignInOptions {
+        val webClientId = webClientId()
+
+        return GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
             .requestEmail()
             .requestScopes(tasksScope)
             .apply {
@@ -49,29 +61,19 @@ class GoogleAuthManager(private val context: Context) {
                 }
             }
             .build()
-        return gso
     }
 
-    /**
-     * Check if user is already signed in
-     */
-    fun isSignedIn(requireCalendarScope: Boolean = false): Boolean {
+    override fun isSignedIn(requireCalendarScope: Boolean): Boolean {
         val account = GoogleSignIn.getLastSignedInAccount(context) ?: return false
         if (account.isExpired) return false
-        return !requireCalendarScope || hasCalendarScope(account)
+        return !requireCalendarScope || GoogleSignIn.hasPermissions(account, calendarEventsScope)
     }
 
-    /**
-     * Get the current signed-in account, or null if not signed in
-     */
-    fun getCurrentAccount(): GoogleSignInAccount? {
-        return GoogleSignIn.getLastSignedInAccount(context)
+    override fun getCurrentAccount(): SignedInAccount? {
+        return GoogleSignIn.getLastSignedInAccount(context)?.let(::SignedInAccount)
     }
 
-    /**
-     * Get the sign-in intent to launch
-     */
-    fun getSignInIntent(includeCalendarScope: Boolean = false): Intent {
+    override fun getSignInIntent(includeCalendarScope: Boolean): Intent {
         return if (includeCalendarScope) {
             googleSignInWithCalendarClient.signInIntent
         } else {
@@ -79,64 +81,35 @@ class GoogleAuthManager(private val context: Context) {
         }
     }
 
-    /**
-     * Intent to request calendar scope re-consent from an already signed-in user.
-     */
-    fun getCalendarReconsentIntent(): Intent {
+    override fun getCalendarReconsentIntent(): Intent {
         return googleSignInWithCalendarClient.signInIntent
     }
 
-    /**
-     * Whether the account currently has Calendar Events scope.
-     */
-    fun hasCalendarScope(account: GoogleSignInAccount? = getCurrentAccount()): Boolean {
-        return account != null && GoogleSignIn.hasPermissions(account, calendarEventsScope)
+    override fun hasCalendarScope(account: SignedInAccount?): Boolean {
+        return account != null && GoogleSignIn.hasPermissions(account.google, calendarEventsScope)
     }
 
-    /**
-     * Handle the result from the sign-in intent
-     */
-    fun handleSignInResult(data: Intent?): Result<GoogleSignInAccount> {
+    override fun handleSignInResult(data: Intent?): Result<SignedInAccount> {
         return try {
             val task = GoogleSignIn.getSignedInAccountFromIntent(data)
             val account = task.getResult(ApiException::class.java)
-            Result.success(account)
+            Result.success(SignedInAccount(account))
         } catch (e: ApiException) {
             Result.failure(Exception("Sign-in failed: ${e.statusCode} - ${e.message}"))
         }
     }
 
-    /**
-     * Attempt silent sign-in (for returning users)
-     */
-    suspend fun silentSignIn(requireCalendarScope: Boolean = false): Result<GoogleSignInAccount> = withContext(Dispatchers.IO) {
-        try {
-            val account = if (requireCalendarScope) {
-                googleSignInWithCalendarClient.silentSignIn().await()
-            } else {
-                googleSignInClient.silentSignIn().await()
+    override suspend fun silentSignIn(requireCalendarScope: Boolean): Result<SignedInAccount> =
+        withContext(Dispatchers.IO) {
+            suspendRunCatching {
+                val client = if (requireCalendarScope) googleSignInWithCalendarClient else googleSignInClient
+                SignedInAccount(client.silentSignIn().await())
             }
-            Result.success(account)
-        } catch (e: Exception) {
-            Result.failure(e)
+        }
+
+    override suspend fun signOut() {
+        withContext(Dispatchers.IO) {
+            googleSignInClient.signOut().await()
         }
     }
-
-    /**
-     * Sign out the current user
-     */
-    suspend fun signOut() = withContext(Dispatchers.IO) {
-        googleSignInClient.signOut().await()
-    }
-
-}
-
-/**
- * Authentication state for the app
- */
-sealed class AuthState {
-    data object Loading : AuthState()
-    data object NotAuthenticated : AuthState()
-    data class Authenticated(val account: GoogleSignInAccount) : AuthState()
-    data class Error(val message: String) : AuthState()
 }

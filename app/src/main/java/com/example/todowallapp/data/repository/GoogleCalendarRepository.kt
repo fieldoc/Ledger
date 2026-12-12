@@ -1,12 +1,13 @@
 package com.example.todowallapp.data.repository
 
+import android.accounts.Account
 import android.content.Context
 import android.util.Log
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.occursOn
 import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.Task
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
+import com.example.todowallapp.util.suspendRunCatching
 import com.google.api.client.googleapis.extensions.android.gms.auth.GoogleAccountCredential
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.client.util.DateTime
@@ -23,28 +24,28 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
- * Repository for interacting with Google Calendar API.
+ * [CalendarRepository] backed by the Google Calendar API.
  */
 class GoogleCalendarRepository(
-    private val context: Context
-) {
+    context: Context
+) : CalendarRepository {
     companion object {
-        const val PRIMARY_CALENDAR_ID = "primary"
+        private const val TAG = "CalendarRepo"
+        const val PRIMARY_CALENDAR_ID = CalendarRepository.PRIMARY_CALENDAR_ID
         private const val TASK_TAG_REGEX = "\\[todowallapp:task:([^\\]]+)]"
         private val TASK_TAG_PATTERN = Regex(TASK_TAG_REGEX)
+        private val TASK_ID_IN_DESCRIPTION = Regex("\\[todowallapp:task:(.+?)]")
     }
 
+    private val context = context.applicationContext
     private var calendarService: Calendar? = null
 
-    /**
-     * Initialize the Calendar service with the signed-in account.
-     */
-    fun initialize(account: GoogleSignInAccount) {
+    override fun initialize(account: Account?) {
         val credential = GoogleAccountCredential.usingOAuth2(
             context,
             listOf(CalendarScopes.CALENDAR_EVENTS)
         ).apply {
-            selectedAccount = account.account
+            selectedAccount = account
         }
 
         val transport = GoogleApiTransportFactory.createTransport()
@@ -58,14 +59,14 @@ class GoogleCalendarRepository(
             .build()
     }
 
-    private inline fun <T> withCalendarService(block: (Calendar) -> T): Result<T> {
+    private suspend inline fun <T> withCalendarService(block: (Calendar) -> T): Result<T> {
         val service = calendarService ?: return Result.failure(
             IllegalStateException("Calendar service not initialized")
         )
-        return runCatching { block(service) }
+        return suspendRunCatching { block(service) }
     }
 
-    suspend fun getCalendars(): Result<List<GoogleCalendar>> = withContext(Dispatchers.IO) {
+    override suspend fun getCalendars(): Result<List<GoogleCalendar>> = withContext(Dispatchers.IO) {
         withCalendarService { service ->
             val items = service.calendarList()
                 .list()
@@ -84,15 +85,10 @@ class GoogleCalendarRepository(
         }
     }
 
-    /**
-     * Fetches all events across [startDate]..[endDateInclusive] in a single API call,
-     * then groups them by the LocalDate on which they occur.
-     * All-day events that span multiple days appear in each covered date's list.
-     */
-    suspend fun getEventsForDateRange(
+    override suspend fun getEventsForDateRange(
         startDate: LocalDate,
         endDateInclusive: LocalDate,
-        calendarId: String = PRIMARY_CALENDAR_ID
+        calendarId: String
     ): Result<Map<LocalDate, List<CalendarEvent>>> = withContext(Dispatchers.IO) {
         withCalendarService { service ->
             val zoneId = ZoneId.systemDefault()
@@ -140,11 +136,11 @@ class GoogleCalendarRepository(
         }
     }
 
-    suspend fun createEvent(
+    override suspend fun createEvent(
         task: Task,
         startDateTime: LocalDateTime,
         endDateTime: LocalDateTime,
-        calendarId: String = PRIMARY_CALENDAR_ID
+        calendarId: String
     ): Result<CalendarEvent> = withContext(Dispatchers.IO) {
         if (!endDateTime.isAfter(startDateTime)) {
             return@withContext Result.failure(
@@ -171,19 +167,11 @@ class GoogleCalendarRepository(
                 .setSummary(task.title)
                 .setDescription(description)
                 .setExtendedProperties(
-                    com.google.api.services.calendar.model.Event.ExtendedProperties()
+                    Event.ExtendedProperties()
                         .setPrivate(mapOf("todowall_task_id" to task.id))
                 )
-                .setStart(
-                    EventDateTime()
-                        .setDateTime(DateTime(startInstant.toEpochMilli()))
-                        .setTimeZone(zoneId.id)
-                )
-                .setEnd(
-                    EventDateTime()
-                        .setDateTime(DateTime(endInstant.toEpochMilli()))
-                        .setTimeZone(zoneId.id)
-                )
+                .setStart(startInstant.toEventDateTime(zoneId))
+                .setEnd(endInstant.toEventDateTime(zoneId))
 
             val created = service.events().insert(calendarId, event).execute()
             created.toCalendarEvent(calendarId = calendarId, zoneId = zoneId)
@@ -191,12 +179,12 @@ class GoogleCalendarRepository(
         }
     }
 
-    suspend fun createEvent(
+    override suspend fun createEvent(
         title: String,
         startDateTime: LocalDateTime,
         endDateTime: LocalDateTime,
-        calendarId: String = PRIMARY_CALENDAR_ID,
-        description: String? = null
+        calendarId: String,
+        description: String?
     ): Result<CalendarEvent> = withContext(Dispatchers.IO) {
         if (!endDateTime.isAfter(startDateTime)) {
             return@withContext Result.failure(
@@ -212,20 +200,12 @@ class GoogleCalendarRepository(
             val event = Event()
                 .setSummary(title)
                 .apply { if (description != null) setDescription(description) }
-                .setStart(
-                    EventDateTime()
-                        .setDateTime(DateTime(startInstant.toEpochMilli()))
-                        .setTimeZone(zoneId.id)
-                )
-                .setEnd(
-                    EventDateTime()
-                        .setDateTime(DateTime(endInstant.toEpochMilli()))
-                        .setTimeZone(zoneId.id)
-                )
+                .setStart(startInstant.toEventDateTime(zoneId))
+                .setEnd(endInstant.toEventDateTime(zoneId))
 
-            val taskIdMatch = Regex("\\[todowallapp:task:(.+?)]").find(description ?: "")
+            val taskIdMatch = TASK_ID_IN_DESCRIPTION.find(description ?: "")
             if (taskIdMatch != null) {
-                event.extendedProperties = com.google.api.services.calendar.model.Event.ExtendedProperties()
+                event.extendedProperties = Event.ExtendedProperties()
                     .setPrivate(mapOf("todowall_task_id" to taskIdMatch.groupValues[1]))
             }
 
@@ -235,7 +215,7 @@ class GoogleCalendarRepository(
         }
     }
 
-    suspend fun deleteEvent(
+    override suspend fun deleteEvent(
         calendarId: String,
         eventId: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
@@ -244,6 +224,11 @@ class GoogleCalendarRepository(
             Unit
         }
     }
+
+    private fun Instant.toEventDateTime(zoneId: ZoneId): EventDateTime =
+        EventDateTime()
+            .setDateTime(DateTime(toEpochMilli()))
+            .setTimeZone(zoneId.id)
 
     private fun mapCalendarEntry(entry: CalendarListEntry): GoogleCalendar? {
         val id = entry.id ?: return null
@@ -306,7 +291,7 @@ class GoogleCalendarRepository(
         return try {
             LocalDate.parse(dateTime.toStringRfc3339().take(10))
         } catch (e: Exception) {
-            Log.w("CalendarRepo", "Failed to parse date-only value", e)
+            Log.w(TAG, "Failed to parse date-only value", e)
             null
         }
     }
@@ -316,7 +301,7 @@ class GoogleCalendarRepository(
         return try {
             LocalDateTime.ofInstant(Instant.ofEpochMilli(dateTime.value), zoneId)
         } catch (e: Exception) {
-            Log.w("CalendarRepo", "Failed to parse datetime value", e)
+            Log.w(TAG, "Failed to parse datetime value", e)
             null
         }
     }

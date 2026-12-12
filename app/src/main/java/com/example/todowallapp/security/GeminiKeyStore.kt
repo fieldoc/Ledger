@@ -2,6 +2,7 @@ package com.example.todowallapp.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 
 // DISTRIBUTION NOTE: This store uses plain SharedPreferences (not encrypted) so that
 // API keys survive app reinstalls via Android Auto Backup. This is acceptable for a
@@ -10,6 +11,7 @@ import android.content.SharedPreferences
 // EncryptedSharedPreferences (and accept that keys won't persist across reinstalls)
 // or use a server-side key vault.
 
+/** Stores the user's Gemini API key. */
 class GeminiKeyStore internal constructor(
     private val keyValueStore: KeyValueStore
 ) {
@@ -51,11 +53,11 @@ class GeminiKeyStore internal constructor(
         }
 
         override fun putString(key: String, value: String) {
-            preferences.edit().putString(key, value).apply()
+            preferences.edit { putString(key, value) }
         }
 
         override fun remove(key: String) {
-            preferences.edit().remove(key).apply()
+            preferences.edit { remove(key) }
         }
     }
 

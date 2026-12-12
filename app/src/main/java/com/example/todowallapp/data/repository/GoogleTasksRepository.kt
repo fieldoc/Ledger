@@ -1,11 +1,13 @@
 package com.example.todowallapp.data.repository
 
+import android.accounts.Account
 import android.content.Context
+import android.util.Log
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.sortTasksForDisplay
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
+import com.example.todowallapp.util.suspendRunCatching
 import com.google.api.client.googleapis.extensions.android.gms.auth.GoogleAccountCredential
 import com.google.api.client.googleapis.extensions.android.gms.auth.UserRecoverableAuthIOException
 import com.google.api.client.json.gson.GsonFactory
@@ -13,7 +15,6 @@ import com.google.api.services.tasks.Tasks
 import com.google.api.services.tasks.TasksScopes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import android.util.Log
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -22,22 +23,20 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
- * Repository for interacting with Google Tasks API
+ * [TasksRepository] backed by the Google Tasks API.
  */
 class GoogleTasksRepository(
-    private val context: Context
-) {
+    context: Context
+) : TasksRepository {
+    private val context = context.applicationContext
     private var tasksService: Tasks? = null
 
-    /**
-     * Initialize the Tasks service with the signed-in account
-     */
-    fun initialize(account: GoogleSignInAccount) {
+    override fun initialize(account: Account?) {
         val credential = GoogleAccountCredential.usingOAuth2(
             context,
             listOf(TasksScopes.TASKS)
         ).apply {
-            selectedAccount = account.account
+            selectedAccount = account
         }
 
         val transport = GoogleApiTransportFactory.createTransport()
@@ -51,17 +50,14 @@ class GoogleTasksRepository(
             .build()
     }
 
-    private inline fun <T> withTasksService(block: (Tasks) -> T): Result<T> {
+    private suspend inline fun <T> withTasksService(block: (Tasks) -> T): Result<T> {
         val service = tasksService ?: return Result.failure(
             IllegalStateException("Tasks service not initialized")
         )
-        return runCatching { block(service) }
+        return suspendRunCatching { block(service) }
     }
 
-    /**
-     * Get all task lists
-     */
-    suspend fun getTaskLists(): Result<List<TaskList>> = withContext(Dispatchers.IO) {
+    override suspend fun getTaskLists(): Result<List<TaskList>> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             val response = service.tasklists().list().execute()
             val taskLists = response.items?.map { googleTaskList ->
@@ -71,15 +67,16 @@ class GoogleTasksRepository(
                     updatedAt = parseDateTime(googleTaskList.updated) ?: LocalDateTime.MIN
                 )
             } ?: emptyList()
-            Log.d("TasksRepo", "Fetched ${taskLists.size} task lists")
+            Log.d(TAG, "Fetched ${taskLists.size} task lists")
             taskLists
         }
     }
 
     /**
-     * Get tasks from a specific task list
+     * Fetches every page of the list (100 tasks per request), skips deleted tasks and sorts
+     * the rest for display.
      */
-    suspend fun getTasks(taskListId: String): Result<List<Task>> = withContext(Dispatchers.IO) {
+    override suspend fun getTasks(taskListId: String): Result<List<Task>> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             val allGoogleTasks = mutableListOf<com.google.api.services.tasks.model.Task>()
             var pageToken: String? = null
@@ -102,15 +99,12 @@ class GoogleTasksRepository(
 
                 googleTask.toAppTask()
             }.let(::sortTasksForDisplay)
-            Log.d("TasksRepo", "Fetched ${tasks.size} tasks from list $taskListId")
+            Log.d(TAG, "Fetched ${tasks.size} tasks from list $taskListId")
             tasks
         }
     }
 
-    /**
-     * Mark a task as completed
-     */
-    suspend fun completeTask(taskListId: String, taskId: String): Result<Task> = withContext(Dispatchers.IO) {
+    override suspend fun completeTask(taskListId: String, taskId: String): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             // Get the current task
             val currentTask = service.tasks().get(taskListId, taskId).execute()
@@ -124,10 +118,7 @@ class GoogleTasksRepository(
         }
     }
 
-    /**
-     * Mark a task as not completed (uncomplete)
-     */
-    suspend fun uncompleteTask(taskListId: String, taskId: String): Result<Task> = withContext(Dispatchers.IO) {
+    override suspend fun uncompleteTask(taskListId: String, taskId: String): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             // Get the current task
             val currentTask = service.tasks().get(taskListId, taskId).execute()
@@ -142,11 +133,7 @@ class GoogleTasksRepository(
         }
     }
 
-    /**
-     * Update the due date of an existing task.
-     * Pass null to clear the due date.
-     */
-    suspend fun updateTaskDueDate(
+    override suspend fun updateTaskDueDate(
         taskListId: String,
         taskId: String,
         dueDate: LocalDate?
@@ -167,14 +154,14 @@ class GoogleTasksRepository(
         }
     }
 
-    suspend fun deleteTask(taskListId: String, taskId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    override suspend fun deleteTask(taskListId: String, taskId: String): Result<Unit> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             service.tasks().delete(taskListId, taskId).execute()
             Unit
         }
     }
 
-    suspend fun createTaskList(title: String): Result<TaskList> = withContext(Dispatchers.IO) {
+    override suspend fun createTaskList(title: String): Result<TaskList> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             val request = com.google.api.services.tasks.model.TaskList()
                 .setTitle(title)
@@ -188,12 +175,12 @@ class GoogleTasksRepository(
         }
     }
 
-    suspend fun createTask(
+    override suspend fun createTask(
         taskListId: String,
         title: String,
-        dueDate: LocalDate? = null,
-        parentId: String? = null,
-        notes: String? = null
+        dueDate: LocalDate?,
+        parentId: String?,
+        notes: String?
     ): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             val googleTask = com.google.api.services.tasks.model.Task()
@@ -220,14 +207,10 @@ class GoogleTasksRepository(
         }
     }
 
-    /**
-     * Move a task to a new position within a list.
-     * @param previousTaskId ID of the task to place after, or null to move to first position
-     */
-    suspend fun moveTask(
+    override suspend fun moveTask(
         taskListId: String,
         taskId: String,
-        previousTaskId: String? = null
+        previousTaskId: String?
     ): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             val request = service.tasks().move(taskListId, taskId)
@@ -239,11 +222,7 @@ class GoogleTasksRepository(
         }
     }
 
-    /**
-     * Update only the notes field of a task. Used for metadata changes
-     * (priority, recurrence) without touching other fields.
-     */
-    suspend fun updateTaskNotes(
+    override suspend fun updateTaskNotes(
         taskListId: String,
         taskId: String,
         notes: String
@@ -257,6 +236,8 @@ class GoogleTasksRepository(
     }
 
     companion object {
+        private const val TAG = "TasksRepo"
+
         /**
          * Detect whether an exception represents an auth/token error (401, expired token, etc.)
          * Used by the ViewModel to decide whether to attempt silent re-authentication.
@@ -304,7 +285,7 @@ class GoogleTasksRepository(
             val instant = Instant.parse(rfc3339)
             LocalDateTime.ofInstant(instant, ZoneId.systemDefault())
         } catch (e: Exception) {
-            Log.w("TasksRepo", "Failed to parse datetime: ", e)
+            Log.w(TAG, "Failed to parse datetime: ", e)
             null
         }
     }
@@ -318,7 +299,7 @@ class GoogleTasksRepository(
             // Google Tasks due dates are in format "yyyy-MM-dd'T'00:00:00.000Z"
             LocalDate.parse(due.substring(0, 10), DateTimeFormatter.ISO_LOCAL_DATE)
         } catch (e: Exception) {
-            Log.w("TasksRepo", "Failed to parse due date: ", e)
+            Log.w(TAG, "Failed to parse due date: ", e)
             null
         }
     }

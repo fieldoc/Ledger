@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.todowallapp.auth.AuthState
 import com.example.todowallapp.auth.GoogleAuthManager
+import com.example.todowallapp.auth.SignedInAccount
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.RescheduleRetryContext
@@ -45,7 +46,6 @@ import com.example.todowallapp.security.WeatherKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
 import com.example.todowallapp.voice.VoiceCaptureManager
 import com.example.todowallapp.voice.VoiceInputState
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
 import com.google.api.client.googleapis.json.GoogleJsonResponseException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -408,7 +408,7 @@ class TaskWallViewModel(
     /**
      * Handle successful sign-in
      */
-    fun onSignedIn(account: GoogleSignInAccount) {
+    fun onSignedIn(account: SignedInAccount) {
         viewModelScope.launch {
             signInMutex.withLock {
                 consecutiveSyncFailures.set(0)
@@ -425,10 +425,10 @@ class TaskWallViewModel(
                 ) }
 
                 // Initialize the repository
-                tasksRepository.initialize(account)
+                tasksRepository.initialize(account.androidAccount)
 
                 if (calendarAccount != null) {
-                    calendarRepository.initialize(calendarAccount)
+                    calendarRepository.initialize(calendarAccount.androidAccount)
                     loadCalendars()
                 }
 

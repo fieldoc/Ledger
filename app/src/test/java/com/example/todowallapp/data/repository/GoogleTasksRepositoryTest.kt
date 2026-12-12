@@ -1,5 +1,6 @@
 package com.example.todowallapp.data.repository
 
+import com.google.android.gms.auth.UserRecoverableAuthException
 import com.google.api.client.googleapis.extensions.android.gms.auth.UserRecoverableAuthIOException
 import com.google.api.client.http.HttpHeaders
 import com.google.api.client.http.HttpResponseException
@@ -32,23 +33,11 @@ class GoogleTasksRepositoryTest {
 
     @Test
     fun `isAuthError returns true for UserRecoverableAuthIOException`() {
-        // UserRecoverableAuthIOException requires an Intent, but we can create
-        // one with a null intent for testing the type check
-        val exception = try {
-            // Use reflection to create instance since constructor requires Intent
-            val constructor = UserRecoverableAuthIOException::class.java
-                .getDeclaredConstructor(String::class.java, Throwable::class.java)
-            constructor.isAccessible = true
-            constructor.newInstance("test", IOException("token expired"))
-        } catch (e: Exception) {
-            // If reflection fails, create via the public constructor path
-            null
-        }
+        val exception = UserRecoverableAuthIOException(
+            UserRecoverableAuthException("token expired", null)
+        )
 
-        // Only run assertion if we could create the exception
-        if (exception != null) {
-            assertTrue(GoogleTasksRepository.isAuthError(exception))
-        }
+        assertTrue(GoogleTasksRepository.isAuthError(exception))
     }
 
     // ── isAuthError: false cases ─────────────────────────────────────

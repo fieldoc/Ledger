@@ -9,6 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/**
+ * Tracks whether the device has a validated internet connection. Call [destroy] when the
+ * owner goes away, so the network callback is unregistered.
+ */
 class ConnectivityMonitor(context: Context) {
 
     private val connectivityManager =

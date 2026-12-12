@@ -11,6 +11,7 @@ import javax.net.ssl.TrustManagerFactory
 object GoogleApiTransportFactory {
     const val APP_NAME = "Ledger"
 
+    /** Builds a transport that trusts the device's default certificate authorities. */
     fun createTransport(): NetHttpTransport {
         val trustManagerFactory = TrustManagerFactory.getInstance(
             TrustManagerFactory.getDefaultAlgorithm()

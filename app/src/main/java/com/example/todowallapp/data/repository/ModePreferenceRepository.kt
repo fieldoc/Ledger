@@ -7,6 +7,10 @@ import com.example.todowallapp.data.model.AppMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+/**
+ * Persists the mode (wall or phone) picked at first launch. A null mode means none has been
+ * chosen yet.
+ */
 class ModePreferenceRepository(
     private val context: Context
 ) {
