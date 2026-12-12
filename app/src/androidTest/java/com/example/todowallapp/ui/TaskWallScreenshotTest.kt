@@ -21,6 +21,7 @@ import java.io.File
 import java.io.FileOutputStream
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -79,6 +80,7 @@ class TaskWallScreenshotTest {
         saveRootScreenshot("02-collapsed-folder")
     }
 
+    @Ignore("Quiet tier is timed by the real clock (System.currentTimeMillis), which the compose test clock cannot move, so this only captured the active wall; idleAmbientTier and nextAmbientTier are covered by the unit tests in TaskWallAmbientTest.")
     @Test
     fun captureQuietMode() {
         renderTaskWall(taskLists = defaultLists)
