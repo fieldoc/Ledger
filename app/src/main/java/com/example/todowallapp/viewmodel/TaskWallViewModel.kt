@@ -2,10 +2,6 @@ package com.example.todowallapp.viewmodel
 
 import android.content.Context
 import android.util.Log
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -35,15 +31,15 @@ import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.RecurrenceRule
-import com.example.todowallapp.data.model.sortTasksForDisplay
 import com.example.todowallapp.data.model.WeatherCondition
 import com.example.todowallapp.data.repository.GoogleCalendarRepository
 import com.example.todowallapp.data.repository.GoogleTasksRepository
 import com.example.todowallapp.data.repository.WeatherRepository
-import com.example.todowallapp.data.repository.dataStore
+import com.example.todowallapp.data.repository.WallSettingsRepository
 import com.example.todowallapp.security.GeminiKeyStore
 import com.example.todowallapp.security.WeatherKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
+import com.example.todowallapp.util.suspendRunCatching
 import com.example.todowallapp.voice.VoiceCaptureManager
 import com.example.todowallapp.voice.VoiceInputState
 import com.google.api.client.googleapis.json.GoogleJsonResponseException
@@ -54,7 +50,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -134,6 +129,7 @@ class TaskWallViewModel(
 
     private val _uiState = MutableStateFlow(TaskWallUiState())
     val uiState: StateFlow<TaskWallUiState> = _uiState.asStateFlow()
+    private val settingsRepository = WallSettingsRepository(context)
     private val voiceCaptureManager = VoiceCaptureManager(context)
     val voiceState: StateFlow<VoiceInputState> = voiceCaptureManager.state
 
@@ -166,7 +162,7 @@ class TaskWallViewModel(
     val lightEndHour: StateFlow<Int> = _lightEndHour.asStateFlow()
 
     // Plan Day hint
-    private val _hasSeenPlanDayHint = MutableStateFlow(true) // default true, DataStore overrides to false if unseen
+    private val _hasSeenPlanDayHint = MutableStateFlow(true) // true until the stored value loads, so the hint never flashes
     val hasSeenPlanDayHint: StateFlow<Boolean> = _hasSeenPlanDayHint.asStateFlow()
 
     // Gemini grounding setting
@@ -204,19 +200,6 @@ class TaskWallViewModel(
     private val _weatherForecast = MutableStateFlow<Map<LocalDate, WeatherCondition>>(emptyMap())
     val weatherForecast: StateFlow<Map<LocalDate, WeatherCondition>> = _weatherForecast.asStateFlow()
 
-    // Preference keys
-    private val selectedTaskListIdKey = stringPreferencesKey("selected_task_list_id")
-    private val sleepStartHourKey = intPreferencesKey("sleep_start_hour")
-    private val sleepEndHourKey = intPreferencesKey("sleep_end_hour")
-    private val syncIntervalMinutesKey = intPreferencesKey("sync_interval_minutes")
-    private val selectedCalendarDateKey = stringPreferencesKey("selected_calendar_date")
-    private val themeModeKey = stringPreferencesKey("theme_mode")
-    private val lightStartHourKey = intPreferencesKey("light_start_hour")
-    private val lightEndHourKey = intPreferencesKey("light_end_hour")
-    private val hasSeenPlanDayHintKey = booleanPreferencesKey("has_seen_plan_day_hint")
-    private val geminiGroundingEnabledKey = booleanPreferencesKey("gemini_grounding_enabled")
-    private val energyProfileKey = stringPreferencesKey("energy_profile")
-
     companion object {
         private const val SILENT_SIGN_IN_TIMEOUT_MS = 3_000L
         private const val UNDO_TIMEOUT_MS = 5_000L
@@ -251,7 +234,6 @@ class TaskWallViewModel(
     private var promotionAnchorExpiryJob: Job? = null
     private var _promotionAnchor: PromotionAnchor? = null
 
-    private val durationOptionsMinutes = listOf(15, 30, 45, 60, 90, 120)
     private val promotionTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
     init {
@@ -338,33 +320,26 @@ class TaskWallViewModel(
      * Load saved settings from DataStore
      */
     private fun loadSettings() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val prefs = try {
-                context.dataStore.data.first()
-            } catch (e: Exception) {
-                android.util.Log.e("TaskWallViewModel", "DataStore read failed, using defaults", e)
-                return@launch
-            }
-            prefs[sleepStartHourKey]?.let { _sleepStartHour.value = it }
-            prefs[sleepEndHourKey]?.let { _sleepEndHour.value = it }
+        viewModelScope.launch {
+            val settings = suspendRunCatching { settingsRepository.load() }
+                .getOrElse { error ->
+                    android.util.Log.e("TaskWallViewModel", "DataStore read failed, using defaults", error)
+                    return@launch
+                }
+            _sleepStartHour.value = settings.sleepStartHour
+            _sleepEndHour.value = settings.sleepEndHour
             // Re-configure day planning context with the persisted wake/sleep hours so
             // that the coordinator doesn't use the default values baked in at init time.
             refreshDayPlanningContext()
-            prefs[syncIntervalMinutesKey]?.let { _syncIntervalMinutes.value = it }
-            _themeMode.value = prefs[themeModeKey]
-                ?.let { savedMode -> ThemeMode.entries.firstOrNull { it.name == savedMode } }
-                ?: ThemeMode.AUTO
-            _lightStartHour.value = prefs[lightStartHourKey] ?: 8
-            _lightEndHour.value = prefs[lightEndHourKey] ?: 19
-            _hasSeenPlanDayHint.value = prefs[hasSeenPlanDayHintKey] ?: false
-            prefs[geminiGroundingEnabledKey]?.let { _geminiGroundingEnabled.value = it }
-            _energyProfile.value = prefs[energyProfileKey]
-                ?.let { saved -> EnergyProfile.entries.firstOrNull { it.name == saved } }
-                ?: EnergyProfile.BALANCED
+            _syncIntervalMinutes.value = settings.syncIntervalMinutes
+            _themeMode.value = settings.themeMode
+            _lightStartHour.value = settings.lightStartHour
+            _lightEndHour.value = settings.lightEndHour
+            _hasSeenPlanDayHint.value = settings.hasSeenPlanDayHint
+            _geminiGroundingEnabled.value = settings.geminiGroundingEnabled
+            _energyProfile.value = settings.energyProfile
 
-            val selectedCalendarDate = prefs[selectedCalendarDateKey]
-                ?.let { savedDate -> parseLocalDate(savedDate) }
-                ?: LocalDate.now()
+            val selectedCalendarDate = settings.selectedCalendarDate ?: LocalDate.now()
 
             _uiState.update { it.copy(
                 selectedCalendarDate = selectedCalendarDate
@@ -433,9 +408,7 @@ class TaskWallViewModel(
                 }
 
                 // Load saved task list preference
-                val savedTaskListId = context.dataStore.data
-                    .map { preferences -> preferences[selectedTaskListIdKey] }
-                    .first()
+                val savedTaskListId = settingsRepository.selectedTaskListId()
 
                 // Load task lists
                 loadTaskLists(savedTaskListId)
@@ -465,7 +438,7 @@ class TaskWallViewModel(
         return result.fold(
             onSuccess = { taskLists ->
                 val taskListWithTasks = loadTasksForAllLists(taskLists)
-                val sortedTaskLists = normalizeTaskLists(taskListWithTasks)
+                val sortedTaskLists = normalizeTaskLists(taskListWithTasks, LocalDate.now())
 
                 val selectedId = preferredTaskListId
                     ?.takeIf { preferredId -> sortedTaskLists.any { it.taskList.id == preferredId } }
@@ -677,9 +650,7 @@ class TaskWallViewModel(
             ) }
 
             // Save preference
-            context.dataStore.edit { preferences ->
-                preferences[selectedTaskListIdKey] = taskListId
-            }
+            settingsRepository.setSelectedTaskListId(taskListId)
         }
     }
 
@@ -702,14 +673,14 @@ class TaskWallViewModel(
 
             // Optimistic update
             inFlightTaskIds.add(task.id)
-            updateTaskAcrossLists(task.id) { completedTask }
+            applyTaskUpdate(task.id) { completedTask }
 
             // API call
             val result = tasksRepository.completeTask(taskListId, task.id)
 
             result.onSuccess { serverTask ->
                 inFlightTaskIds.remove(task.id)
-                updateTaskAcrossLists(task.id) { serverTask }
+                applyTaskUpdate(task.id) { serverTask }
                 if (task.recurrenceRule != null) {
                     spawnNextRecurrence(task, taskListId)
                 }
@@ -717,7 +688,7 @@ class TaskWallViewModel(
             result.onFailure { error ->
                 inFlightTaskIds.remove(task.id)
                 // Revert on failure
-                updateTaskAcrossLists(task.id) { task }
+                applyTaskUpdate(task.id) { task }
                 _undoState.value = null
                 undoTimeoutJob?.cancel()
                 val exception = error as? Exception
@@ -799,19 +770,19 @@ class TaskWallViewModel(
 
             // Optimistic update
             inFlightTaskIds.add(task.id)
-            updateTaskAcrossLists(task.id) { uncompletedTask }
+            applyTaskUpdate(task.id) { uncompletedTask }
 
             // API call
             val result = tasksRepository.uncompleteTask(taskListId, task.id)
 
             result.onSuccess { serverTask ->
                 inFlightTaskIds.remove(task.id)
-                updateTaskAcrossLists(task.id) { serverTask }
+                applyTaskUpdate(task.id) { serverTask }
             }
             result.onFailure { error ->
                 inFlightTaskIds.remove(task.id)
                 // Revert on failure
-                updateTaskAcrossLists(task.id) { task }
+                applyTaskUpdate(task.id) { task }
                 val exception = error as? Exception
                 if (exception != null && GoogleTasksRepository.isAuthError(exception)) {
                     attemptReauthAndRetry { performRefresh(false) }
@@ -828,13 +799,13 @@ class TaskWallViewModel(
 
             // Save state before removing for local revert on failure
             val snapshotLists = _uiState.value.allTaskLists
-            removeTaskAcrossLists(task.id)
+            applyTaskRemoval(task.id)
 
             val result = tasksRepository.deleteTask(taskListId, task.id)
 
             result.onFailure { error ->
                 // Re-insert the task by restoring the snapshot
-                updateUiWithLists(_uiState.value, normalizeTaskLists(snapshotLists))
+                updateUiWithLists(_uiState.value, normalizeTaskLists(snapshotLists, LocalDate.now()))
                 val exception = error as? Exception
                 if (exception != null && GoogleTasksRepository.isAuthError(exception)) {
                     attemptReauthAndRetry { performRefresh(false) }
@@ -1302,9 +1273,8 @@ class TaskWallViewModel(
 
     fun acceptDayPlan() {
         viewModelScope.launch {
-            val result = dayOrganizerCoordinator.acceptPlan()
-            result.fold(
-                onSuccess = { count ->
+            dayOrganizerCoordinator.acceptPlan()
+                .onSuccess { count ->
                     val createdIds = dayOrganizerCoordinator.getLastCreatedEventIds()
 
                     // Set recently-created IDs for highlight animation (clear after 3s)
@@ -1323,11 +1293,10 @@ class TaskWallViewModel(
                     }
 
                     loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
-                },
-                onFailure = { error ->
+                }
+                .onFailure { error ->
                     setTransientMessage("Failed to create events: ${error.message}")
                 }
-            )
             // Only restore voice pipeline when coordinator has fully finished (not PartialSuccess)
             if (dayOrganizerCoordinator.state.value is DayOrganizerState.Idle) {
                 restoreVoicePipelineCallback()
@@ -1400,11 +1369,7 @@ class TaskWallViewModel(
 
     fun setEnergyProfile(profile: EnergyProfile) {
         _energyProfile.value = profile
-        viewModelScope.launch {
-            context.dataStore.edit { prefs ->
-                prefs[energyProfileKey] = profile.name
-            }
-        }
+        viewModelScope.launch { settingsRepository.setEnergyProfile(profile) }
         refreshDayPlanningContext()
     }
 
@@ -1418,16 +1383,14 @@ class TaskWallViewModel(
 
     fun retryFailedDayPlanBlocks(blocks: List<com.example.todowallapp.data.model.PlanBlock>) {
         viewModelScope.launch {
-            val result = dayOrganizerCoordinator.retryFailedBlocks(blocks)
-            result.fold(
-                onSuccess = { count ->
+            dayOrganizerCoordinator.retryFailedBlocks(blocks)
+                .onSuccess { count ->
                     setTransientMessage("$count additional event${if (count != 1) "s" else ""} created")
                     loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
-                },
-                onFailure = { error ->
+                }
+                .onFailure { error ->
                     setTransientMessage("Retry failed: ${error.message}")
                 }
-            )
             if (dayOrganizerCoordinator.state.value is DayOrganizerState.Idle) {
                 restoreVoicePipelineCallback()
             }
@@ -1503,7 +1466,7 @@ class TaskWallViewModel(
     fun selectCalendarDate(date: LocalDate) {
         viewModelScope.launch {
             _uiState.update { it.copy(selectedCalendarDate = date) }
-            persistSelectedCalendarDate(date)
+            settingsRepository.setSelectedCalendarDate(date)
             loadCalendarRangeInternal(_uiState.value.calendarViewMode, date)
         }
     }
@@ -1623,7 +1586,7 @@ class TaskWallViewModel(
 
         val duration = prefilledDurationMinutes
             ?: currentState.promotionDraft?.durationMinutes
-                ?.takeIf { it in durationOptionsMinutes }
+                ?.takeIf { it in PROMOTION_DURATION_OPTIONS_MINUTES }
             ?: 30
 
         _uiState.update { it.copy(
@@ -1643,14 +1606,10 @@ class TaskWallViewModel(
     fun cyclePromotionDuration(forward: Boolean) {
         _uiState.update { state ->
             val draft = state.promotionDraft ?: return@update state
-            val currentIndex = durationOptionsMinutes.indexOf(draft.durationMinutes).takeIf { it >= 0 } ?: 1
-            val nextIndex = if (forward) {
-                (currentIndex + 1) % durationOptionsMinutes.size
-            } else {
-                (currentIndex - 1 + durationOptionsMinutes.size) % durationOptionsMinutes.size
-            }
             state.copy(
-                promotionDraft = draft.copy(durationMinutes = durationOptionsMinutes[nextIndex])
+                promotionDraft = draft.copy(
+                    durationMinutes = cyclePromotionDuration(draft.durationMinutes, forward)
+                )
             )
         }
     }
@@ -1667,15 +1626,8 @@ class TaskWallViewModel(
     fun cyclePromotionCalendar(forward: Boolean) {
         _uiState.update { state ->
             val draft = state.promotionDraft ?: return@update state
-            val writableCalendars = state.calendars.filter { it.isWritable }
-            if (writableCalendars.isEmpty()) return@update state
-            val currentIndex = writableCalendars.indexOfFirst { it.id == draft.calendarId }.takeIf { it >= 0 } ?: 0
-            val nextIndex = if (forward) {
-                (currentIndex + 1) % writableCalendars.size
-            } else {
-                (currentIndex - 1 + writableCalendars.size) % writableCalendars.size
-            }
-            val nextCalendarId = writableCalendars[nextIndex].id
+            val nextCalendarId = cycleWritableCalendarId(state.calendars, draft.calendarId, forward)
+                ?: return@update state
             state.copy(
                 selectedCalendarId = nextCalendarId,
                 promotionDraft = draft.copy(calendarId = nextCalendarId)
@@ -1786,12 +1738,7 @@ class TaskWallViewModel(
     fun updateSleepSchedule(startHour: Int, endHour: Int) {
         _sleepStartHour.value = startHour
         _sleepEndHour.value = endHour
-        viewModelScope.launch {
-            context.dataStore.edit { prefs ->
-                prefs[sleepStartHourKey] = startHour
-                prefs[sleepEndHourKey] = endHour
-            }
-        }
+        viewModelScope.launch { settingsRepository.setSleepSchedule(startHour, endHour) }
         refreshDayPlanningContext()
     }
 
@@ -1806,31 +1753,17 @@ class TaskWallViewModel(
         _themeMode.value = mode
         _lightStartHour.value = lightStart
         _lightEndHour.value = lightEnd
-        viewModelScope.launch {
-            context.dataStore.edit { prefs ->
-                prefs[themeModeKey] = mode.name
-                prefs[lightStartHourKey] = lightStart
-                prefs[lightEndHourKey] = lightEnd
-            }
-        }
+        viewModelScope.launch { settingsRepository.setThemeSettings(mode, lightStart, lightEnd) }
     }
 
     fun dismissPlanDayHint() {
         _hasSeenPlanDayHint.value = true
-        viewModelScope.launch {
-            context.dataStore.edit { prefs ->
-                prefs[hasSeenPlanDayHintKey] = true
-            }
-        }
+        viewModelScope.launch { settingsRepository.markPlanDayHintSeen() }
     }
 
     fun setGeminiGroundingEnabled(enabled: Boolean) {
         _geminiGroundingEnabled.value = enabled
-        viewModelScope.launch {
-            context.dataStore.edit { prefs ->
-                prefs[geminiGroundingEnabledKey] = enabled
-            }
-        }
+        viewModelScope.launch { settingsRepository.setGeminiGroundingEnabled(enabled) }
     }
 
     /**
@@ -1838,11 +1771,7 @@ class TaskWallViewModel(
      */
     fun updateSyncInterval(minutes: Int) {
         _syncIntervalMinutes.value = minutes
-        viewModelScope.launch {
-            context.dataStore.edit { prefs ->
-                prefs[syncIntervalMinutesKey] = minutes
-            }
-        }
+        viewModelScope.launch { settingsRepository.setSyncIntervalMinutes(minutes) }
         // Restart auto-sync with the new interval
         startAutoSync()
     }
@@ -1854,7 +1783,7 @@ class TaskWallViewModel(
         autoSyncJob?.cancel()
         autoSyncJob = viewModelScope.launch {
             while (true) {
-                delay(nextAutoSyncDelayMillis())
+                delay(nextAutoSyncDelayMillis(_syncIntervalMinutes.value, consecutiveSyncFailures.get()))
                 if (_uiState.value.authState !is AuthState.Authenticated) continue
                 if (!isOnline.value) continue
 
@@ -1862,13 +1791,6 @@ class TaskWallViewModel(
             }
         }
     }
-
-    private fun nextAutoSyncDelayMillis(): Long {
-        val baseDelay = _syncIntervalMinutes.value * 60_000L
-        val backoffMultiplier = 1L shl consecutiveSyncFailures.get().coerceAtMost(3)
-        return baseDelay * backoffMultiplier
-    }
-
 
     private suspend fun loadCalendars() {
         calendarRepository.getCalendars().fold(
@@ -1901,28 +1823,12 @@ class TaskWallViewModel(
         )
     }
 
-    private suspend fun persistSelectedCalendarDate(date: LocalDate) {
-        context.dataStore.edit { prefs ->
-            prefs[selectedCalendarDateKey] = date.toString()
-        }
-    }
-
-    private fun parseLocalDate(rawDate: String): LocalDate? {
-        return runCatching { LocalDate.parse(rawDate) }.getOrNull()
-    }
-
     private fun schedulePromotionAnchorExpiry() {
         promotionAnchorExpiryJob?.cancel()
         promotionAnchorExpiryJob = viewModelScope.launch {
             delay(PROMOTION_ANCHOR_EXPIRY_MS)
             _promotionAnchor = null
         }
-    }
-
-    private fun nextQuarterHour(base: LocalDateTime): LocalDateTime {
-        val truncated = base.withSecond(0).withNano(0)
-        val remainder = truncated.minute % 15
-        return if (remainder == 0) truncated else truncated.plusMinutes((15 - remainder).toLong())
     }
 
     private fun isCalendarForbidden(error: Throwable): Boolean {
@@ -1959,15 +1865,6 @@ class TaskWallViewModel(
         ) }
     }
 
-    private fun normalizeTaskLists(taskLists: List<TaskListWithTasks>): List<TaskListWithTasks> {
-        val today = LocalDate.now()
-        return sortTaskListsByNearestDueDate(
-            taskLists.map { listWithTasks ->
-                listWithTasks.copy(tasks = sortTasksForDisplay(listWithTasks.tasks, today))
-            }
-        )
-    }
-
     private fun updateUiWithLists(
         currentState: TaskWallUiState,
         normalizedTaskLists: List<TaskListWithTasks>
@@ -1986,23 +1883,14 @@ class TaskWallViewModel(
         }
     }
 
-    private fun updateTaskAcrossLists(taskId: String, update: (Task) -> Task) {
+    private fun applyTaskUpdate(taskId: String, update: (Task) -> Task) {
         val currentState = _uiState.value
-        var changed = false
-        val updatedLists = currentState.allTaskLists.map { listWithTasks ->
-            val taskIndex = listWithTasks.tasks.indexOfFirst { it.id == taskId }
-            if (taskIndex < 0) {
-                listWithTasks
-            } else {
-                changed = true
-                val updatedTasks = listWithTasks.tasks.toMutableList()
-                updatedTasks[taskIndex] = update(updatedTasks[taskIndex])
-                // Keep folder order stable during optimistic updates; only re-sort tasks in the touched folder.
-                listWithTasks.copy(tasks = sortTasksForDisplay(updatedTasks))
-            }
-        }
-
-        if (!changed) return
+        val updatedLists = updateTaskAcrossLists(
+            lists = currentState.allTaskLists,
+            taskId = taskId,
+            today = LocalDate.now(),
+            update = update
+        ) ?: return
 
         updateUiWithLists(
             currentState = currentState,
@@ -2010,20 +1898,9 @@ class TaskWallViewModel(
         )
     }
 
-    private fun removeTaskAcrossLists(taskId: String) {
+    private fun applyTaskRemoval(taskId: String) {
         val currentState = _uiState.value
-        var changed = false
-        val updatedLists = currentState.allTaskLists.map { listWithTasks ->
-            val updatedTasks = listWithTasks.tasks.filterNot { task -> task.id == taskId }
-            if (updatedTasks.size == listWithTasks.tasks.size) {
-                listWithTasks
-            } else {
-                changed = true
-                listWithTasks.copy(tasks = updatedTasks)
-            }
-        }
-
-        if (!changed) return
+        val updatedLists = removeTaskAcrossLists(currentState.allTaskLists, taskId) ?: return
 
         updateUiWithLists(
             currentState = currentState,
@@ -2062,41 +1939,12 @@ class TaskWallViewModel(
     fun getFilteredTasks(): List<Pair<Task, String>> {
         val state = _uiState.value
         if (!state.isSearchActive) return emptyList()
-        val today = LocalDate.now()
-        val queryWords = state.searchQuery?.lowercase()?.split(" ")?.filter { it.isNotBlank() }
-
-        return state.allTaskLists.flatMap { listWithTasks ->
-            listWithTasks.tasks
-                .filter { task -> matchesFilters(task, state.activeFilters, today) }
-                .filter { task -> matchesQuery(task, queryWords) }
-                .filter { !it.isCompleted }
-                .map { task -> task to listWithTasks.taskList.title }
-        }.sortedWith(
-            compareBy<Pair<Task, String>> { (task, _) ->
-                if (task.priority == TaskPriority.HIGH) 0
-                else if (task.priority == TaskPriority.MEDIUM) 1
-                else 2
-            }.thenBy { (task, _) -> task.dueDate ?: LocalDate.MAX }
+        return filterTasks(
+            allTaskLists = state.allTaskLists,
+            searchQuery = state.searchQuery,
+            activeFilters = state.activeFilters,
+            today = LocalDate.now()
         )
-    }
-
-    private fun matchesFilters(task: Task, filters: Set<TaskFilter>, today: LocalDate): Boolean {
-        if (filters.isEmpty()) return true
-        return filters.all { filter ->
-            when (filter) {
-                TaskFilter.OVERDUE -> task.getUrgencyLevel(today) == com.example.todowallapp.data.model.TaskUrgency.OVERDUE
-                TaskFilter.DUE_TODAY -> task.getUrgencyLevel(today) == com.example.todowallapp.data.model.TaskUrgency.DUE_TODAY
-                TaskFilter.DUE_THIS_WEEK -> task.dueDate != null && java.time.temporal.ChronoUnit.DAYS.between(today, task.dueDate) in 0..7
-                TaskFilter.HIGH_PRIORITY -> task.priority == TaskPriority.HIGH || task.priority == TaskPriority.MEDIUM
-                TaskFilter.RECURRING -> task.recurrenceRule != null
-            }
-        }
-    }
-
-    private fun matchesQuery(task: Task, queryWords: List<String>?): Boolean {
-        if (queryWords.isNullOrEmpty()) return true
-        val searchable = "${task.title} ${task.cleanNotes.orEmpty()}".lowercase()
-        return queryWords.any { word -> word in searchable }
     }
 
     // ─── Priority ───
@@ -2106,7 +1954,7 @@ class TaskWallViewModel(
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
             // Optimistic update
-            updateTaskAcrossLists(task.id) { it.copy(priority = newPriority) }
+            applyTaskUpdate(task.id) { it.copy(priority = newPriority) }
 
             val encodedNotes = TaskMetadata.encode(
                 task.cleanNotes, task.recurrenceRule, newPriority
@@ -2114,7 +1962,7 @@ class TaskWallViewModel(
             val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
             result.onFailure { error ->
                 // Revert
-                updateTaskAcrossLists(task.id) { it.copy(priority = task.priority) }
+                applyTaskUpdate(task.id) { it.copy(priority = task.priority) }
                 _uiState.update { it.copy(error = "Failed to update priority: ${error.message}") }
             }
         }
@@ -2206,12 +2054,12 @@ class TaskWallViewModel(
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
             // Optimistic update
-            updateTaskAcrossLists(task.id) { it.copy(recurrenceRule = rule) }
+            applyTaskUpdate(task.id) { it.copy(recurrenceRule = rule) }
 
             val encodedNotes = TaskMetadata.encode(task.cleanNotes, rule, task.priority)
             val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
             result.onFailure { error ->
-                updateTaskAcrossLists(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
+                applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
                 _uiState.update { it.copy(error = "Failed to set recurrence: ${error.message}") }
             }
         }
@@ -2221,12 +2069,12 @@ class TaskWallViewModel(
         viewModelScope.launch {
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
-            updateTaskAcrossLists(task.id) { it.copy(recurrenceRule = null) }
+            applyTaskUpdate(task.id) { it.copy(recurrenceRule = null) }
 
             val encodedNotes = TaskMetadata.encode(task.cleanNotes, null, task.priority)
             val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
             result.onFailure { error ->
-                updateTaskAcrossLists(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
+                applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
                 _uiState.update { it.copy(error = "Failed to remove recurrence: ${error.message}") }
             }
         }
@@ -2246,17 +2094,17 @@ class TaskWallViewModel(
 
             val completedTask = task.copy(isCompleted = true, completedAt = LocalDateTime.now())
             inFlightTaskIds.add(task.id)
-            updateTaskAcrossLists(task.id) { completedTask }
+            applyTaskUpdate(task.id) { completedTask }
 
             val result = tasksRepository.completeTask(taskListId, task.id)
             result.onSuccess {
                 inFlightTaskIds.remove(task.id)
-                updateTaskAcrossLists(task.id) { it }
+                applyTaskUpdate(task.id) { it }
                 // Deliberately NOT calling spawnNextRecurrence
             }
             result.onFailure { error ->
                 inFlightTaskIds.remove(task.id)
-                updateTaskAcrossLists(task.id) { task }
+                applyTaskUpdate(task.id) { task }
                 _undoState.value = null
                 undoTimeoutJob?.cancel()
                 _uiState.update { it.copy(error = "Failed to skip occurrence: ${error.message}") }
@@ -2282,44 +2130,6 @@ class TaskWallViewModel(
             ?.taskList
             ?.id
             ?: _uiState.value.selectedTaskListId
-    }
-
-    private fun sortTaskListsByNearestDueDate(taskLists: List<TaskListWithTasks>): List<TaskListWithTasks> {
-        data class IndexedList(
-            val index: Int,
-            val listWithTasks: TaskListWithTasks,
-            val nearestPendingDueDate: LocalDate?
-        )
-
-        return taskLists
-            .withIndex()
-            .map { indexed ->
-                IndexedList(
-                    index = indexed.index,
-                    listWithTasks = indexed.value,
-                    nearestPendingDueDate = indexed.value.tasks
-                        .asSequence()
-                        .filter { !it.isCompleted }
-                        .mapNotNull { it.dueDate }
-                        .minOrNull()
-                )
-            }
-            .sortedWith { first, second ->
-                val firstDue = first.nearestPendingDueDate
-                val secondDue = second.nearestPendingDueDate
-
-                when {
-                    firstDue != null && secondDue != null -> firstDue.compareTo(secondDue)
-                    firstDue != null -> -1
-                    secondDue != null -> 1
-                    else -> {
-                        val updatedCompare = second.listWithTasks.taskList.updatedAt
-                            .compareTo(first.listWithTasks.taskList.updatedAt)
-                        if (updatedCompare != 0) updatedCompare else first.index.compareTo(second.index)
-                    }
-                }
-            }
-            .map { it.listWithTasks }
     }
 
     // ── Gemini key management (for wall-mode settings) ──

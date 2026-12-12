@@ -1,0 +1,237 @@
+package com.example.todowallapp.viewmodel
+
+import com.example.todowallapp.data.model.GoogleCalendar
+import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.TaskFilter
+import com.example.todowallapp.data.model.TaskListWithTasks
+import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.sortTasksForDisplay
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
+
+/*
+ * Pure list, filter, timing and cycling logic pulled out of TaskWallViewModel so it can be
+ * unit tested without Android. Nothing here reads the clock: callers pass `today` or the base
+ * time, so a test can pin it.
+ */
+
+/** Durations the promotion draft cycles through, in minutes. */
+internal val PROMOTION_DURATION_OPTIONS_MINUTES = listOf(15, 30, 45, 60, 90, 120)
+
+/** Index used when the draft's current duration is not one of the options (30 minutes). */
+private const val FALLBACK_DURATION_INDEX = 1
+
+/** Sorts the tasks inside every list for display, then orders the lists themselves. */
+internal fun normalizeTaskLists(
+    taskLists: List<TaskListWithTasks>,
+    today: LocalDate
+): List<TaskListWithTasks> {
+    return sortTaskListsByNearestDueDate(
+        taskLists.map { listWithTasks ->
+            listWithTasks.copy(tasks = sortTasksForDisplay(listWithTasks.tasks, today))
+        }
+    )
+}
+
+/**
+ * Replaces the task with [taskId] using [update] and re-sorts only the list that holds it, so
+ * folder order stays stable during optimistic updates.
+ *
+ * @return the new lists, or null when no list contains the task.
+ */
+internal fun updateTaskAcrossLists(
+    lists: List<TaskListWithTasks>,
+    taskId: String,
+    today: LocalDate,
+    update: (Task) -> Task
+): List<TaskListWithTasks>? {
+    var changed = false
+    val updatedLists = lists.map { listWithTasks ->
+        val taskIndex = listWithTasks.tasks.indexOfFirst { it.id == taskId }
+        if (taskIndex < 0) {
+            listWithTasks
+        } else {
+            changed = true
+            val updatedTasks = listWithTasks.tasks.toMutableList()
+            updatedTasks[taskIndex] = update(updatedTasks[taskIndex])
+            listWithTasks.copy(tasks = sortTasksForDisplay(updatedTasks, today))
+        }
+    }
+    return updatedLists.takeIf { changed }
+}
+
+/**
+ * Removes the task with [taskId] from whichever list holds it.
+ *
+ * @return the new lists, or null when no list contains the task.
+ */
+internal fun removeTaskAcrossLists(
+    lists: List<TaskListWithTasks>,
+    taskId: String
+): List<TaskListWithTasks>? {
+    var changed = false
+    val updatedLists = lists.map { listWithTasks ->
+        val updatedTasks = listWithTasks.tasks.filterNot { task -> task.id == taskId }
+        if (updatedTasks.size == listWithTasks.tasks.size) {
+            listWithTasks
+        } else {
+            changed = true
+            listWithTasks.copy(tasks = updatedTasks)
+        }
+    }
+    return updatedLists.takeIf { changed }
+}
+
+/**
+ * Orders folders for the wall (design spec #4): the list whose nearest pending due date is
+ * soonest comes first, lists with no pending due date follow, ordered by most recently
+ * updated, and the API order breaks any remaining tie.
+ */
+internal fun sortTaskListsByNearestDueDate(
+    taskLists: List<TaskListWithTasks>
+): List<TaskListWithTasks> {
+    data class IndexedList(
+        val index: Int,
+        val listWithTasks: TaskListWithTasks,
+        val nearestPendingDueDate: LocalDate?
+    )
+
+    return taskLists
+        .withIndex()
+        .map { indexed ->
+            IndexedList(
+                index = indexed.index,
+                listWithTasks = indexed.value,
+                nearestPendingDueDate = indexed.value.tasks
+                    .asSequence()
+                    .filter { !it.isCompleted }
+                    .mapNotNull { it.dueDate }
+                    .minOrNull()
+            )
+        }
+        .sortedWith { first, second ->
+            val firstDue = first.nearestPendingDueDate
+            val secondDue = second.nearestPendingDueDate
+
+            when {
+                firstDue != null && secondDue != null -> firstDue.compareTo(secondDue)
+                firstDue != null -> -1
+                secondDue != null -> 1
+                else -> {
+                    val updatedCompare = second.listWithTasks.taskList.updatedAt
+                        .compareTo(first.listWithTasks.taskList.updatedAt)
+                    if (updatedCompare != 0) updatedCompare else first.index.compareTo(second.index)
+                }
+            }
+        }
+        .map { it.listWithTasks }
+}
+
+/**
+ * Pending tasks that match every active filter and any of the search words, paired with their
+ * list title, across all lists. High priority first, then earliest due date.
+ *
+ * @param searchQuery the raw query; split on spaces and compared case-insensitively.
+ */
+internal fun filterTasks(
+    allTaskLists: List<TaskListWithTasks>,
+    searchQuery: String?,
+    activeFilters: Set<TaskFilter>,
+    today: LocalDate
+): List<Pair<Task, String>> {
+    val queryWords = searchQuery?.lowercase()?.split(" ")?.filter { it.isNotBlank() }
+
+    return allTaskLists.flatMap { listWithTasks ->
+        listWithTasks.tasks
+            .filter { task -> matchesFilters(task, activeFilters, today) }
+            .filter { task -> matchesQuery(task, queryWords) }
+            .filter { !it.isCompleted }
+            .map { task -> task to listWithTasks.taskList.title }
+    }.sortedWith(
+        compareBy<Pair<Task, String>> { (task, _) ->
+            if (task.priority == TaskPriority.HIGH) 0
+            else if (task.priority == TaskPriority.MEDIUM) 1
+            else 2
+        }.thenBy { (task, _) -> task.dueDate ?: LocalDate.MAX }
+    )
+}
+
+/** True when the task satisfies every filter in [filters]; an empty set matches everything. */
+internal fun matchesFilters(task: Task, filters: Set<TaskFilter>, today: LocalDate): Boolean {
+    if (filters.isEmpty()) return true
+    return filters.all { filter ->
+        when (filter) {
+            TaskFilter.OVERDUE -> task.getUrgencyLevel(today) == TaskUrgency.OVERDUE
+            TaskFilter.DUE_TODAY -> task.getUrgencyLevel(today) == TaskUrgency.DUE_TODAY
+            TaskFilter.DUE_THIS_WEEK ->
+                task.dueDate != null && ChronoUnit.DAYS.between(today, task.dueDate) in 0..7
+            TaskFilter.HIGH_PRIORITY ->
+                task.priority == TaskPriority.HIGH || task.priority == TaskPriority.MEDIUM
+            TaskFilter.RECURRING -> task.recurrenceRule != null
+        }
+    }
+}
+
+/**
+ * True when any of [queryWords] (already lower case) appears in the title or notes. A null or
+ * empty word list matches everything.
+ */
+internal fun matchesQuery(task: Task, queryWords: List<String>?): Boolean {
+    if (queryWords.isNullOrEmpty()) return true
+    val searchable = "${task.title} ${task.cleanNotes.orEmpty()}".lowercase()
+    return queryWords.any { word -> word in searchable }
+}
+
+/** Rounds [base] up to the next :00, :15, :30 or :45, dropping seconds. */
+internal fun nextQuarterHour(base: LocalDateTime): LocalDateTime {
+    val truncated = base.withSecond(0).withNano(0)
+    val remainder = truncated.minute % 15
+    return if (remainder == 0) truncated else truncated.plusMinutes((15 - remainder).toLong())
+}
+
+/**
+ * Wait before the next automatic sync: the user's interval doubled for each consecutive
+ * failure, capped at three doublings (8x).
+ */
+internal fun nextAutoSyncDelayMillis(syncIntervalMinutes: Int, consecutiveFailures: Int): Long {
+    val baseDelay = syncIntervalMinutes * 60_000L
+    val backoffMultiplier = 1L shl consecutiveFailures.coerceAtMost(3)
+    return baseDelay * backoffMultiplier
+}
+
+/**
+ * Next promotion duration in [PROMOTION_DURATION_OPTIONS_MINUTES], wrapping at both ends. A
+ * current value that is not an option counts as 30 minutes.
+ */
+internal fun cyclePromotionDuration(currentMinutes: Int, forward: Boolean): Int {
+    val options = PROMOTION_DURATION_OPTIONS_MINUTES
+    val currentIndex = options.indexOf(currentMinutes).takeIf { it >= 0 } ?: FALLBACK_DURATION_INDEX
+    val nextIndex = if (forward) {
+        (currentIndex + 1) % options.size
+    } else {
+        (currentIndex - 1 + options.size) % options.size
+    }
+    return options[nextIndex]
+}
+
+/**
+ * Id of the next writable calendar after [currentId], wrapping at both ends. A current id that
+ * is not writable counts as the first writable calendar. Null when none is writable.
+ */
+internal fun cycleWritableCalendarId(
+    calendars: List<GoogleCalendar>,
+    currentId: String,
+    forward: Boolean
+): String? {
+    val writableCalendars = calendars.filter { it.isWritable }
+    if (writableCalendars.isEmpty()) return null
+    val currentIndex = writableCalendars.indexOfFirst { it.id == currentId }.takeIf { it >= 0 } ?: 0
+    val nextIndex = if (forward) {
+        (currentIndex + 1) % writableCalendars.size
+    } else {
+        (currentIndex - 1 + writableCalendars.size) % writableCalendars.size
+    }
+    return writableCalendars[nextIndex].id
+}
