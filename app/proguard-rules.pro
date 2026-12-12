@@ -31,8 +31,7 @@
 # Optional Apache transport classes are referenced but not bundled in this app path.
 -dontwarn org.apache.http.**
 
-# Gemini and ML Kit scanner APIs.
--keep class com.google.ai.client.generativeai.** { *; }
+# ML Kit scanner APIs.
 -keep class com.google.mlkit.vision.documentscanner.** { *; }
 -dontwarn com.google.mlkit.**
 
