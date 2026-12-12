@@ -43,13 +43,12 @@ class ResultExtTest {
     }
 
     @Test
-    fun `does not catch an Error`() = runTest {
-        try {
-            suspendRunCatching<Int> { throw OutOfMemoryError("test") }
-            fail("Error should have propagated")
-        } catch (e: OutOfMemoryError) {
-            assertEquals("test", e.message)
-        }
+    fun `wraps an Error in a failed result`() = runTest {
+        val error = OutOfMemoryError("test")
+
+        val result = suspendRunCatching<Int> { throw error }
+
+        assertSame(error, result.exceptionOrNull())
     }
 
     @Test

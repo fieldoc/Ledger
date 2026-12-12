@@ -12,6 +12,7 @@ import com.example.todowallapp.data.model.RecurrenceFrequency
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.validated
+import com.example.todowallapp.util.suspendRunCatching
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -276,7 +277,7 @@ class GeminiCaptureRepository(
     // ── Public API ────────────────────────────────────────────────────
 
     suspend fun validateApiKey(apiKey: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             val requestBody = JsonObject().apply {
                 add("contents", JsonArray().apply {
                     add(JsonObject().apply {
@@ -306,12 +307,12 @@ class GeminiCaptureRepository(
         existingLists: List<ExistingListRef>,
         todayDate: LocalDate = LocalDate.now()
     ): Result<ParsedCapture> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             val firstPrompt = buildCaptureGeminiPrompt(existingLists, todayDate, malformedRetry = false)
             val firstAttemptText = callGeminiForJson(apiKey, firstPrompt, imageJpegBytes)
             val firstParse = jsonParser.parse(firstAttemptText)
             if (firstParse.isSuccess) {
-                return@runCatching firstParse.getOrThrow()
+                return@suspendRunCatching firstParse.getOrThrow()
             }
 
             val retryPrompt = buildCaptureGeminiPrompt(existingLists, todayDate, malformedRetry = true)
@@ -332,7 +333,7 @@ class GeminiCaptureRepository(
         wakeHour: Int = 7,
         sleepHour: Int = 23
     ): Result<ParsedVoiceResponse> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             withVoiceModelFallback { config ->
                 val prompt = buildVoiceGeminiPrompt(
                     rawText = rawText,
@@ -371,7 +372,7 @@ class GeminiCaptureRepository(
         existingTasks: List<ExistingTaskRef>,
         todayDate: LocalDate = LocalDate.now()
     ): Result<ParsedVoiceResponse> = withContext(Dispatchers.IO) {
-        runCatching {
+        suspendRunCatching {
             withVoiceModelFallback { config ->
                 val prompt = buildRescheduleRetryGeminiPrompt(
                     originalTranscript = originalTranscript,
