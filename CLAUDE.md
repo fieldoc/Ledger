@@ -25,7 +25,7 @@ gradlew connectedAndroidTest   # needs a device or emulator
 
 `JAVA_HOME` is not set on this machine. From a shell, set it to Android Studio's bundled Java first (`C:/Program Files/Android/Android Studio/jbr`), which `gradle.properties` also points Gradle at. A full build, unit test and lint run takes about 5 minutes.
 
-JDK 11 target, compileSdk 37.1, minSdk 24.
+JDK 11 target, compileSdk 37.1, minSdk 23. The wall tablet (Lenovo Yoga Tab 3, YT3-850F) runs Android 6.0.1, so minSdk must stay at 23.
 
 ## Architecture
 
@@ -46,6 +46,7 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - Times are parsed in `ZoneId.systemDefault()`. Due dates are `LocalDate`; completed and updated times are `LocalDateTime`. Core library desugaring is on for `java.time` below API 26.
 - Google sign-in needs the SHA-1 of both debug and release keystores registered in Google Cloud Console.
 - `play-services-auth` is pinned at 21.6.0 because 22.0.0 removed `GoogleSignIn`.
+- Compose BOM is held at 2026.09.00 (Material 3 1.4.0) and DataStore at 1.2.1, because Material 3 1.5.0 and DataStore 1.3.0 need Android 7 and would drop the wall tablet. Before raising any dependency, check that it still allows minSdk 23: setting minSdk to 23 makes the manifest merge fail on any library that does not.
 - Claude model ids (`claude-haiku-5-5`, and `claude-sonnet-5-5` for the overload fallback) are constants in `capture/repository/ClaudeModels.kt`. Check them first if voice parsing starts failing with a 404 or 400. The API version is pinned to `2026-10-21`, which rejects `temperature`, `top_p` and `top_k`, so never add them.
 - The Claude API key is saved by `ClaudeKeyStore` (pref file `claude_api_prefs`). A Gemini key from before the move is in a different file and is never read.
 - `ThemeMode` lives in `data/model/ThemeMode.kt`.
