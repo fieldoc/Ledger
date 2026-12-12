@@ -5,14 +5,13 @@ import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.GeminiCaptureRepository
 import com.example.todowallapp.capture.repository.GeminiPrompt
-import com.google.gson.JsonObject
 import com.example.todowallapp.data.model.DayPlan
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.data.repository.GoogleCalendarRepository
 import com.example.todowallapp.security.GeminiKeyStore
-
-import kotlinx.coroutines.CancellationException
+import com.example.todowallapp.util.suspendRunCatching
+import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -161,13 +160,12 @@ class DayOrganizerCoordinator(
                 description = buildEventDescription(block)
             )
 
-            result.fold(
-                onSuccess = { event ->
+            result
+                .onSuccess { event ->
                     succeeded.add(block)
                     lastCreatedEventIds.add(event.id)
-                },
-                onFailure = { failed.add(block) }
-            )
+                }
+                .onFailure { failed.add(block) }
             // Emit progress after each attempt
             _state.value = DayOrganizerState.Confirming(
                 current = succeeded.size + failed.size,
@@ -213,13 +211,12 @@ class DayOrganizerCoordinator(
                 calendarId = selectedCalendarId,
                 description = buildEventDescription(block)
             )
-            result.fold(
-                onSuccess = { event ->
+            result
+                .onSuccess { event ->
                     succeeded.add(block)
                     lastCreatedEventIds.add(event.id)
-                },
-                onFailure = { stillFailed.add(block) }
-            )
+                }
+                .onFailure { stillFailed.add(block) }
             _state.value = DayOrganizerState.Confirming(
                 current = succeeded.size + stillFailed.size,
                 total = blocks.size
@@ -323,69 +320,69 @@ class DayOrganizerCoordinator(
         _state.value = DayOrganizerState.Processing()
 
         parseJob = scope?.launch {
+            // suspendRunCatching rethrows cancellation, so the timeout (itself a
+            // CancellationException) and a user cancel both reach the outer catches.
             try {
-                val apiKey = geminiKeyStore.getApiKey()
-                if (apiKey == null) {
-                    if (_state.value is DayOrganizerState.Idle) return@launch
-                    _state.value = DayOrganizerState.Error("Gemini API key not configured.", canRetry = false)
-                    return@launch
-                }
-
-                val events = eventsProvider?.invoke() ?: emptyList()
-                val tasks = taskProvider?.invoke() ?: emptyList()
-                val weather = weatherProvider?.invoke()
-                val grounding = groundingContextProvider?.invoke()
-                val targetDate = LocalDate.now()
-
-                val prompt: GeminiPrompt = geminiCaptureRepository.buildDayPlanGeminiPrompt(
-                    rawTranscription = trimmed,
-                    existingEvents = events,
-                    existingTasks = tasks,
-                    targetDate = targetDate,
-                    currentTime = LocalTime.now(),
-                    weatherForecast = weather,
-                    wakeHour = wakeHour,
-                    sleepHour = sleepHour,
-                    focusedListTitle = focusedListTitle,
-                    groundingContext = grounding,
-                    energyProfile = energyProfile
-                )
-
-                // Cache system instruction & generation config for multi-turn adjustments
-                planSystemInstruction = prompt.systemInstruction
-                planGenerationConfig = prompt.generationConfig
-
-                val responseJson = withContext(Dispatchers.IO) {
-                    withTimeout(GEMINI_TIMEOUT_MS) {
-                        geminiCaptureRepository.callGeminiForDayPlan(apiKey, prompt)
+                suspendRunCatching {
+                    val apiKey = geminiKeyStore.getApiKey()
+                    if (apiKey == null) {
+                        if (_state.value is DayOrganizerState.Idle) return@launch
+                        _state.value = DayOrganizerState.Error("Gemini API key not configured.", canRetry = false)
+                        return@launch
                     }
+
+                    val events = eventsProvider?.invoke() ?: emptyList()
+                    val tasks = taskProvider?.invoke() ?: emptyList()
+                    val weather = weatherProvider?.invoke()
+                    val grounding = groundingContextProvider?.invoke()
+                    val targetDate = LocalDate.now()
+
+                    val prompt: GeminiPrompt = geminiCaptureRepository.buildDayPlanGeminiPrompt(
+                        rawTranscription = trimmed,
+                        existingEvents = events,
+                        existingTasks = tasks,
+                        targetDate = targetDate,
+                        currentTime = LocalTime.now(),
+                        weatherForecast = weather,
+                        wakeHour = wakeHour,
+                        sleepHour = sleepHour,
+                        focusedListTitle = focusedListTitle,
+                        groundingContext = grounding,
+                        energyProfile = energyProfile
+                    )
+
+                    // Cache system instruction & generation config for multi-turn adjustments
+                    planSystemInstruction = prompt.systemInstruction
+                    planGenerationConfig = prompt.generationConfig
+
+                    val responseJson = withContext(Dispatchers.IO) {
+                        withTimeout(GEMINI_TIMEOUT_MS) {
+                            geminiCaptureRepository.callGeminiForDayPlan(apiKey, prompt)
+                        }
+                    }
+
+                    if (_state.value is DayOrganizerState.Idle) return@launch
+
+                    // Initialize conversation history for future adjustments
+                    conversationTurns.clear()
+                    conversationTurns.add("user" to prompt.userContent)
+                    conversationTurns.add("model" to responseJson)
+
+                    val plan = geminiCaptureRepository.parseDayPlanResponse(responseJson, targetDate)
+                    currentPlan = plan
+                    _state.value = DayOrganizerState.PlanReady(plan = plan)
+                }.onFailure { e ->
+                    if (_state.value is DayOrganizerState.Idle) return@launch
+                    _state.value = DayOrganizerState.Error(
+                        message = e.message ?: "Planning failed. Try again.",
+                        canRetry = true
+                    )
                 }
-
-                if (_state.value is DayOrganizerState.Idle) return@launch
-
-                // Initialize conversation history for future adjustments
-                conversationTurns.clear()
-                conversationTurns.add("user" to prompt.userContent)
-                conversationTurns.add("model" to responseJson)
-
-                val plan = geminiCaptureRepository.parseDayPlanResponse(responseJson, targetDate)
-                currentPlan = plan
-                _state.value = DayOrganizerState.PlanReady(plan = plan)
-
             } catch (e: TimeoutCancellationException) {
                 if (_state.value is DayOrganizerState.Idle) return@launch
                 Log.w(TAG, "Day plan Gemini call timed out after ${GEMINI_TIMEOUT_MS}ms")
                 _state.value = DayOrganizerState.Error(
                     message = "Request timed out. Try again.",
-                    canRetry = true
-                )
-            } catch (e: CancellationException) {
-                // Job was cancelled (e.g., user pressed cancel) — don't overwrite state
-                throw e
-            } catch (e: Exception) {
-                if (_state.value is DayOrganizerState.Idle) return@launch
-                _state.value = DayOrganizerState.Error(
-                    message = e.message ?: "Planning failed. Try again.",
                     canRetry = true
                 )
             }
@@ -417,54 +414,53 @@ class DayOrganizerCoordinator(
 
         parseJob = scope?.launch {
             try {
-                val apiKey = geminiKeyStore.getApiKey()
-                if (apiKey == null) {
-                    conversationTurns.removeLastOrNull()
-                    if (_state.value is DayOrganizerState.Idle) return@launch
-                    _state.value = DayOrganizerState.Error("Gemini API key not configured.", canRetry = false)
-                    return@launch
-                }
-
-                val sysInstruction = planSystemInstruction
-                    ?: error("Missing system instruction from initial plan request.")
-
-                val responseJson = withContext(Dispatchers.IO) {
-                    withTimeout(GEMINI_TIMEOUT_MS) {
-                        geminiCaptureRepository.callGeminiForDayPlanMultiTurn(
-                            apiKey = apiKey,
-                            systemInstruction = sysInstruction,
-                            turns = conversationTurns.toList(),
-                            generationConfig = planGenerationConfig
-                        )
+                suspendRunCatching {
+                    val apiKey = geminiKeyStore.getApiKey()
+                    if (apiKey == null) {
+                        conversationTurns.removeLastOrNull()
+                        if (_state.value is DayOrganizerState.Idle) return@launch
+                        _state.value = DayOrganizerState.Error("Gemini API key not configured.", canRetry = false)
+                        return@launch
                     }
+
+                    val sysInstruction = planSystemInstruction
+                        ?: error("Missing system instruction from initial plan request.")
+
+                    val responseJson = withContext(Dispatchers.IO) {
+                        withTimeout(GEMINI_TIMEOUT_MS) {
+                            geminiCaptureRepository.callGeminiForDayPlanMultiTurn(
+                                apiKey = apiKey,
+                                systemInstruction = sysInstruction,
+                                turns = conversationTurns.toList(),
+                                generationConfig = planGenerationConfig
+                            )
+                        }
+                    }
+
+                    if (_state.value is DayOrganizerState.Idle) return@launch
+
+                    // Store model response for future turns
+                    conversationTurns.add("model" to responseJson)
+
+                    val updatedPlan = geminiCaptureRepository.parseDayPlanResponse(responseJson, previousPlan.targetDate)
+                    currentPlan = updatedPlan
+                    _state.value = DayOrganizerState.PlanReady(plan = updatedPlan)
+                }.onFailure { e ->
+                    // Remove the failed user turn so conversation stays consistent
+                    if (conversationTurns.lastOrNull() == userTurn) {
+                        conversationTurns.removeLastOrNull()
+                    }
+                    if (_state.value is DayOrganizerState.Idle) return@launch
+                    val message = e.message ?: "Adjustment failed. Try again."
+                    Log.w(TAG, "Adjustment failed: $message")
+                    _adjustmentErrors.tryEmit(message)
+                    _state.value = DayOrganizerState.PlanReady(plan = previousPlan)
                 }
-
-                if (_state.value is DayOrganizerState.Idle) return@launch
-
-                // Store model response for future turns
-                conversationTurns.add("model" to responseJson)
-
-                val updatedPlan = geminiCaptureRepository.parseDayPlanResponse(responseJson, previousPlan.targetDate)
-                currentPlan = updatedPlan
-                _state.value = DayOrganizerState.PlanReady(plan = updatedPlan)
-
             } catch (e: TimeoutCancellationException) {
                 if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
                 if (_state.value is DayOrganizerState.Idle) return@launch
                 Log.w(TAG, "Adjustment Gemini call timed out after ${GEMINI_TIMEOUT_MS}ms")
                 _adjustmentErrors.tryEmit("Adjustment timed out. Try again.")
-                _state.value = DayOrganizerState.PlanReady(plan = previousPlan)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Remove the failed user turn so conversation stays consistent
-                if (conversationTurns.lastOrNull() == userTurn) {
-                    conversationTurns.removeLastOrNull()
-                }
-                if (_state.value is DayOrganizerState.Idle) return@launch
-                val message = e.message ?: "Adjustment failed. Try again."
-                Log.w(TAG, "Adjustment failed: $message")
-                _adjustmentErrors.tryEmit(message)
                 _state.value = DayOrganizerState.PlanReady(plan = previousPlan)
             }
         }
@@ -478,5 +474,4 @@ class DayOrganizerCoordinator(
         }
         return parts.joinToString("\n")
     }
-
 }

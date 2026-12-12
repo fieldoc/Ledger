@@ -5,7 +5,6 @@ import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.GeminiCaptureRepository
 import com.example.todowallapp.capture.repository.GeminiError
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
-import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.security.GeminiKeyStore
 import com.example.todowallapp.voice.VoiceCaptureManager
 import kotlinx.coroutines.CancellationException
@@ -206,7 +205,7 @@ class VoiceParsingCoordinator(
 
             parseResult.fold(
                 onSuccess = { response ->
-                    // Successful parse \u2014 drop the stashed transcript so a later
+                    // Successful parse — drop the stashed transcript so a later
                     // retryLastParse() call is a no-op.
                     lastTranscript = null
                     // Validate list IDs through the validator
@@ -229,19 +228,6 @@ class VoiceParsingCoordinator(
         }
     }
 
-    private fun errorToMessage(error: Throwable): String = when (error) {
-        is GeminiError.Overloaded ->
-            "Gemini's busy — try again in a minute"
-        is GeminiError.BadApiKey ->
-            "Gemini API key looks wrong — check Settings"
-        is GeminiError.NoNetwork ->
-            "No connection — check the wall is online"
-        is GeminiError.BadResponse ->
-            "Gemini sent something unexpected — try again"
-        else ->
-            "Couldn't reach Gemini — try again"
-    }
-
     /** Cancel any in-flight parse and reset stored response. */
     fun clearMetadata() {
         lastResponse = null
@@ -262,5 +248,24 @@ class VoiceParsingCoordinator(
         cancelParse()
         clearMetadata()
         lastTranscript = null
+    }
+
+    internal companion object {
+        /**
+         * Maps a failed Gemini parse to the retryable-error text shown on the voice overlay.
+         * Lives in the companion so tests can call it without building a coordinator.
+         */
+        fun errorToMessage(error: Throwable): String = when (error) {
+            is GeminiError.Overloaded ->
+                "Gemini's busy — try again in a minute"
+            is GeminiError.BadApiKey ->
+                "Gemini API key looks wrong — check Settings"
+            is GeminiError.NoNetwork ->
+                "No connection — check the wall is online"
+            is GeminiError.BadResponse ->
+                "Gemini sent something unexpected — try again"
+            else ->
+                "Couldn't reach Gemini — try again"
+        }
     }
 }

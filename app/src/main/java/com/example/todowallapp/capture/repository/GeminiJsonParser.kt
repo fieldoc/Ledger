@@ -10,6 +10,11 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.time.LocalDate
 
+/**
+ * Turns Gemini's free-form capture JSON (possibly fenced in markdown, with bullets,
+ * checkmarks and deep nesting) into a clean [ParsedCapture] at most two levels deep.
+ * Lenient on purpose: bad entries are dropped with a warning rather than failing the parse.
+ */
 class GeminiJsonParser {
 
     private data class NormalizedListContent(
@@ -124,11 +129,10 @@ class GeminiJsonParser {
             return null
         }
 
-        val normalizedTitle = normalizeTaskTitle(cleanedTitle)
         val dueDate = parseDueDate(
             rawDate = nullableStringValue(taskObject, "dueDate"),
             warnings = warnings,
-            taskTitle = normalizedTitle
+            taskTitle = cleanedTitle
         )
 
         val subtasks = mutableListOf<ParsedTaskDraft>()
@@ -138,10 +142,10 @@ class GeminiJsonParser {
             parseTaskTree(childObject, warnings, listName)?.let(subtasks::add)
         }
 
-        maybeSplitColonTask(normalizedTitle, dueDate, subtasks, warnings)?.let { return it }
+        maybeSplitColonTask(cleanedTitle, dueDate, subtasks, warnings)?.let { return it }
 
         return ParsedTaskDraft(
-            title = normalizedTitle,
+            title = cleanedTitle,
             dueDate = dueDate,
             subtasks = subtasks
         )
@@ -286,7 +290,7 @@ class GeminiJsonParser {
     }
 
     private fun isHeadingLikeTitle(title: String): Boolean {
-        val normalized = normalizeTaskTitle(title)
+        val normalized = title.trim()
         if (normalized.length > 32) return false
         if (normalized.any(Char::isDigit)) return false
 
@@ -298,7 +302,7 @@ class GeminiJsonParser {
     }
 
     private fun isGenericListName(listName: String): Boolean {
-        return when (normalizeFreeformText(listName)) {
+        return when (normalizeForMatching(listName)) {
             "extracted tasks",
             "tasks",
             "task list",
@@ -312,18 +316,7 @@ class GeminiJsonParser {
     }
 
     private fun titlesEquivalent(first: String, second: String): Boolean {
-        return normalizeFreeformText(first) == normalizeFreeformText(second)
-    }
-
-    private fun normalizeTaskTitle(title: String): String {
-        return title.trim()
-    }
-
-    private fun normalizeFreeformText(text: String): String {
-        return text.lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        return normalizeForMatching(first) == normalizeForMatching(second)
     }
 
     private fun normalizeToDepthTwo(

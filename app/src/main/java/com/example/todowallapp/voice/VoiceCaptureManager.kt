@@ -376,6 +376,13 @@ class VoiceCaptureManager(private val context: Context) {
         speechRecognizer?.stopListening()
     }
 
+    /**
+     * Full teardown of the current listening session. Invalidates a pending
+     * [startListening] post (via [sessionId]), removes both timeout callbacks, unmutes
+     * the beep streams, cancels and destroys the recognizer, clears the listener and
+     * flips to Idle. The buffered transcript is discarded and [rawResultCallback] never
+     * fires. Use this on every teardown path; compare [resetToIdle].
+     */
     fun cancel() {
         sessionId++  // invalidate any pending mainHandler.post from startListening()
         mainHandler.removeCallbacks(timeoutRunnable)
@@ -388,6 +395,11 @@ class VoiceCaptureManager(private val context: Context) {
         _state.value = VoiceInputState.Idle
     }
 
+    /**
+     * Only flips the state to Idle and leaves the recognizer alive. For the day-organizer
+     * adjustment hand-off, where the recognizer has already produced its text; anywhere
+     * else use [cancel].
+     */
     fun resetToIdle() {
         _state.value = VoiceInputState.Idle
     }

@@ -1,6 +1,7 @@
 package com.example.todowallapp.capture.repository
 
 import android.content.Context
+import androidx.core.content.edit
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
@@ -76,9 +77,7 @@ class PendingCaptureStore(
     }
 
     private fun writeMetadata(records: List<PendingCaptureRecord>) {
-        metadataPreferences.edit()
-            .putString(KEY_PENDING_METADATA, gson.toJson(records))
-            .apply()
+        metadataPreferences.edit { putString(KEY_PENDING_METADATA, gson.toJson(records)) }
     }
 
     companion object {
