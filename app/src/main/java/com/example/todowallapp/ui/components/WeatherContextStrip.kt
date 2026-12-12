@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,7 +37,6 @@ import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.WallColors
 import java.time.LocalDate
 import java.time.format.TextStyle
-import java.util.Locale
 
 private val StripShape = RoundedCornerShape(10.dp)
 private val MiniCardShape = RoundedCornerShape(8.dp)
@@ -177,7 +177,7 @@ private fun MiniWeatherCard(
     val dayLabel = if (isToday) {
         "Today"
     } else {
-        date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())
+        date.dayOfWeek.getDisplayName(TextStyle.SHORT, LocalLocale.current.platformLocale)
     }
 
     Column(

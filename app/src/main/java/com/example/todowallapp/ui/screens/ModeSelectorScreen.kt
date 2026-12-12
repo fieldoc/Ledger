@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -366,7 +367,7 @@ private fun Modifier.focusHalo(
         drawIntoCanvas { canvas ->
             val paint = Paint().apply {
                 this.color = color.copy(alpha = animatedAlpha)
-                asFrameworkPaint().maskFilter =
+                nativePaint.maskFilter =
                     BlurMaskFilter(r, BlurMaskFilter.Blur.NORMAL)
             }
             canvas.drawRoundRect(

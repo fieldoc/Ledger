@@ -23,9 +23,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.nativePaint
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -123,7 +125,7 @@ private fun WeekDayCard(
                 if (isSelected) {
                     Modifier.drawBehind {
                         drawIntoCanvas { canvas ->
-                            val paint = Paint().asFrameworkPaint().apply {
+                            val paint = Paint().nativePaint.apply {
                                 isAntiAlias = true
                                 color = glowColor.copy(alpha = 0.25f).toArgb()
                                 setShadowLayer(
@@ -264,7 +266,7 @@ private fun DayHeader(
                     isToday -> "Today"
                     isTomorrow -> "Tomorrow"
                     else -> date.dayOfWeek.getDisplayName(
-                        TextStyle.FULL, Locale.getDefault()
+                        TextStyle.FULL, LocalLocale.current.platformLocale
                     )
                 },
                 style = MaterialTheme.typography.titleSmall,

@@ -49,6 +49,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
@@ -65,7 +66,6 @@ import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.viewmodel.ThemeMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 private val SYNC_INTERVAL_OPTIONS = listOf(1, 2, 5, 10, 15, 30)
 
@@ -698,7 +698,7 @@ private fun TimeDisplay(
     onClick: (() -> Unit)? = null
 ) {
     val colors = LocalWallColors.current
-    val formatted = String.format(Locale.getDefault(), "%d:00", hour)
+    val formatted = String.format(LocalLocale.current.platformLocale, "%d:00", hour)
     Text(
         text = formatted,
         style = MaterialTheme.typography.bodyMedium,
