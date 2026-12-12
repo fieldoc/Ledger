@@ -155,6 +155,7 @@ internal fun DueDateBadge(
     isAmbientMode: Boolean,
     today: LocalDate = LocalDate.now()
 ) {
+    val colors = LocalWallColors.current
     val daysUntilDue = ChronoUnit.DAYS.between(today, dueDate)
     val isOverdue = daysUntilDue < 0
 
@@ -167,9 +168,9 @@ internal fun DueDateBadge(
     }
 
     val textColor = when {
-        isAmbientMode -> LocalWallColors.current.ambientText.copy(alpha = 0.85f)
-        isOverdue -> LocalWallColors.current.urgencyOverdue
-        else -> LocalWallColors.current.textSecondary.copy(alpha = 0.92f)
+        isAmbientMode -> colors.ambientText.copy(alpha = 0.85f)
+        isOverdue -> colors.urgencyOverdue
+        else -> colors.textSecondary.copy(alpha = 0.92f)
     }
 
     if (isOverdue) {
@@ -177,11 +178,11 @@ internal fun DueDateBadge(
             modifier = Modifier
                 .border(
                     1.dp,
-                    LocalWallColors.current.urgencyOverdue,
+                    colors.urgencyOverdue,
                     SmallBadgeShape
                 )
                 .background(
-                    LocalWallColors.current.urgencyOverdueSubtle,
+                    colors.urgencyOverdueSubtle,
                     shape = SmallBadgeShape
                 )
                 .padding(horizontal = 10.dp, vertical = 6.dp)

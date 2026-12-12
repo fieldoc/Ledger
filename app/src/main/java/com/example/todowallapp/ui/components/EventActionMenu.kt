@@ -33,20 +33,21 @@ fun EventActionMenu(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalWallColors.current
     val shape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
 
     Column(
         modifier = modifier
             .fillMaxWidth(0.6f)
-            .background(LocalWallColors.current.surfaceCard, shape)
-            .border(1.dp, LocalWallColors.current.accentPrimary.copy(alpha = 0.4f), shape)
+            .background(colors.surfaceCard, shape)
+            .border(1.dp, colors.accentPrimary.copy(alpha = 0.4f), shape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
             text = event.title,
             style = MaterialTheme.typography.labelMedium,
-            color = LocalWallColors.current.textSecondary,
+            color = colors.textSecondary,
             maxLines = 1,
             modifier = Modifier.padding(bottom = 4.dp)
         )
@@ -86,18 +87,19 @@ private fun EventActionRow(
     isFocused: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = LocalWallColors.current
     val bg by animateColorAsState(
-        targetValue = if (isFocused) LocalWallColors.current.accentPrimary.copy(alpha = 0.18f) else LocalWallColors.current.surfaceElevated,
+        targetValue = if (isFocused) colors.accentPrimary.copy(alpha = 0.18f) else colors.surfaceElevated,
         animationSpec = tween(WallAnimations.SHORT),
         label = "actionRowBg"
     )
-    val borderColor = if (isFocused) LocalWallColors.current.accentPrimary else LocalWallColors.current.borderColor
+    val borderColor = if (isFocused) colors.accentPrimary else colors.borderColor
     val borderWidth = if (isFocused) 1.5.dp else 1.dp
 
     Text(
         text = label,
         style = MaterialTheme.typography.bodyMedium,
-        color = if (isFocused) LocalWallColors.current.textPrimary else LocalWallColors.current.textSecondary,
+        color = if (isFocused) colors.textPrimary else colors.textSecondary,
         modifier = Modifier
             .fillMaxWidth()
             .background(bg, RoundedCornerShape(WallShapes.SmallCornerRadius.dp))

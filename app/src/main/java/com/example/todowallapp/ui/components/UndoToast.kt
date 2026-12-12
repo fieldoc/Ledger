@@ -34,12 +34,13 @@ import com.example.todowallapp.ui.theme.WallShapes
 @Composable
 fun UndoToast(
     visible: Boolean,
+    modifier: Modifier = Modifier,
     taskTitle: String? = null,
     overrideMessage: String? = null,
     onUndo: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    onDismiss: () -> Unit
 ) {
+    val colors = LocalWallColors.current
     val message = overrideMessage ?: taskTitle
         ?.takeIf { it.isNotBlank() }
         ?.let { "Completed \"$it\"" }
@@ -59,8 +60,8 @@ fun UndoToast(
             Row(
                 modifier = Modifier
                     .clip(cardShape)
-                    .background(LocalWallColors.current.surfaceElevated)
-                    .border(1.dp, LocalWallColors.current.borderColor, cardShape)
+                    .background(colors.surfaceElevated)
+                    .border(1.dp, colors.borderColor, cardShape)
                     .semantics { contentDescription = "$message. Undo available." }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -68,7 +69,7 @@ fun UndoToast(
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LocalWallColors.current.textSecondary
+                    color = colors.textSecondary
                 )
 
                 Spacer(modifier = Modifier.width(24.dp))
@@ -76,7 +77,7 @@ fun UndoToast(
                 Text(
                     text = "Undo",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = LocalWallColors.current.accentPrimary,
+                    color = colors.accentPrimary,
                     modifier = Modifier.clickable(onClick = onUndo)
                 )
 
@@ -85,7 +86,7 @@ fun UndoToast(
                 Text(
                     text = "Dismiss",
                     style = MaterialTheme.typography.bodySmall,
-                    color = LocalWallColors.current.textSecondary,
+                    color = colors.textSecondary,
                     modifier = Modifier.clickable(onClick = onDismiss)
                 )
             }

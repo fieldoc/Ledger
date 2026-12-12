@@ -52,8 +52,8 @@ fun WeatherContextStrip(
     weatherForecast: Map<LocalDate, WeatherCondition>,
     isExpanded: Boolean,
     onToggleExpanded: () -> Unit,
-    isFocused: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isFocused: Boolean = false
 ) {
     val condition = weatherForecast[date] ?: return
     val colors = LocalWallColors.current

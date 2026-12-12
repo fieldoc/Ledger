@@ -2,6 +2,7 @@ package com.example.todowallapp.ui.components
 
 import com.example.todowallapp.ui.theme.LocalWallColors
 
+import android.annotation.SuppressLint
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -40,6 +42,9 @@ import java.time.format.DateTimeFormatter
 
 private val DueDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
 
+// Phone mode shows system bars, so LocalWindowInfo.containerSize would measure a different height
+// than screenHeightDp and change the overlay's max height. Keep screenHeightDp.
+@SuppressLint("ConfigurationScreenWidthHeight")
 @Composable
 fun TaskPickerOverlay(
     visible: Boolean,
@@ -58,12 +63,14 @@ fun TaskPickerOverlay(
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
 
     // Build accordion flat list: all headers visible, only expanded list's tasks shown
-    val nonEmptyLists = tasksByList.filter { it.second.isNotEmpty() }
-    val flatItems = buildList {
-        nonEmptyLists.forEachIndexed { listIndex, (listName, tasks) ->
-            add(PickerItem.ListHeader(listName, listIndex, tasks.size))
-            if (listIndex == expandedListIndex) {
-                tasks.forEach { add(PickerItem.TaskRow(it)) }
+    val flatItems = remember(tasksByList, expandedListIndex) {
+        val nonEmptyLists = tasksByList.filter { it.second.isNotEmpty() }
+        buildList {
+            nonEmptyLists.forEachIndexed { listIndex, (listName, tasks) ->
+                add(PickerItem.ListHeader(listName, listIndex, tasks.size))
+                if (listIndex == expandedListIndex) {
+                    tasks.forEach { add(PickerItem.TaskRow(it)) }
+                }
             }
         }
     }

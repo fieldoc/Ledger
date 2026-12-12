@@ -51,12 +51,12 @@ import java.util.Locale
 
 @Composable
 fun ClockHeader(
+    modifier: Modifier = Modifier,
     isAmbientMode: Boolean = false,
     isOnline: Boolean = true,
     lastSyncTime: LocalDateTime? = null,
     lastSyncSuccess: Boolean? = null,
-    onSyncClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onSyncClick: (() -> Unit)? = null
 ) {
     var currentTime by remember {
         mutableStateOf(LocalDateTime.now().withSecond(0).withNano(0))
@@ -90,6 +90,7 @@ fun ClockHeader(
     val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault()) }
 
     val minutesSinceSync = lastSyncTime?.let {
+        // Read so the "Synced Nm ago" text recomposes on each 30 s tick.
         @Suppress("UNUSED_EXPRESSION")
         syncTextTick
         ChronoUnit.MINUTES.between(it, currentTime)
@@ -195,7 +196,7 @@ private fun HeaderBentoTile(
 ) {
     val colors = LocalWallColors.current
     val shape = RoundedCornerShape(20.dp)
-    
+
     Box(
         modifier = Modifier
             .clip(shape)

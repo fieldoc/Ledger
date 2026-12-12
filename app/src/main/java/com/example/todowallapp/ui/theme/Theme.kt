@@ -1,6 +1,7 @@
 package com.example.todowallapp.ui.theme
 
 import android.app.Activity
+import android.view.Window
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -104,8 +105,7 @@ fun LedgerTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
-            window.statusBarColor = wallColors.surfaceBackground.toArgb()
-            window.navigationBarColor = wallColors.surfaceBackground.toArgb()
+            setSystemBarColors(window, wallColors.surfaceBackground.toArgb())
 
             val insetsController = WindowCompat.getInsetsController(window, view)
             val isLightBars = !darkTheme
@@ -121,6 +121,19 @@ fun LedgerTheme(
             content = content
         )
     }
+}
+
+/**
+ * Paints the status and navigation bars in the wall background colour.
+ *
+ * The bar-colour setters are deprecated because they have no effect once an app draws edge to edge
+ * (the default when targeting SDK 36). targetSdk is still 35, and switching to edge to edge would
+ * change how the wall looks, so the calls stay until that move is decided on purpose.
+ */
+@Suppress("DEPRECATION")
+private fun setSystemBarColors(window: Window, color: Int) {
+    window.statusBarColor = color
+    window.navigationBarColor = color
 }
 
 // Custom shape definitions for the app

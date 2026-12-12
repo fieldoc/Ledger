@@ -55,12 +55,9 @@ fun SearchFilterOverlay(
     val colors = LocalWallColors.current
     val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
 
-    // Items: 0 = Voice Search, 1..5 = filters, 6 = Clear All
-    val allItems = buildList {
-        add("voice_search")
-        TaskFilter.entries.forEach { add(it.name) }
-        if (activeFilters.isNotEmpty() || hasActiveSearch) add("clear_all")
-    }
+    // Items: 0 = Voice Search, 1..5 = filters, 6 = Clear All (only when something is active)
+    val showClearAll = activeFilters.isNotEmpty() || hasActiveSearch
+    val clearAllIndex = TaskFilter.entries.size + 1
 
     Box(
         modifier = Modifier
@@ -118,14 +115,14 @@ fun SearchFilterOverlay(
             }
 
             // Clear All (only shown when filters are active)
-            if (activeFilters.isNotEmpty() || hasActiveSearch) {
+            if (showClearAll) {
                 HorizontalDivider(
                     color = colors.borderColor,
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
                 SearchFilterItem(
                     label = "Clear All Filters",
-                    isSelected = selectedIndex == allItems.size - 1,
+                    isSelected = selectedIndex == clearAllIndex,
                     isActive = false,
                     onClick = onClearAll
                 )

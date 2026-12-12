@@ -51,13 +51,14 @@ fun ViewSwitcherPill(
     isAmbientMode: Boolean = false
 ) {
     if (options.isEmpty()) return
+    val colors = LocalWallColors.current
     val containerShape = RoundedCornerShape(999.dp)
 
     Row(
         modifier = modifier
             .clip(containerShape)
-            .background(if (isAmbientMode) LocalWallColors.current.surfaceBlack.copy(alpha = 0.52f) else LocalWallColors.current.surfaceExpanded.copy(alpha = 0.88f))
-            .border(1.dp, LocalWallColors.current.borderColor, containerShape)
+            .background(if (isAmbientMode) colors.surfaceBlack.copy(alpha = 0.52f) else colors.surfaceExpanded.copy(alpha = 0.88f))
+            .border(1.dp, colors.borderColor, containerShape)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -66,8 +67,8 @@ fun ViewSwitcherPill(
             val backgroundColor by animateColorAsState(
                 targetValue = when {
                     !option.enabled -> Color.Transparent
-                    isSelected && isAmbientMode -> LocalWallColors.current.accentPrimary.copy(alpha = 0.16f)
-                    isSelected -> LocalWallColors.current.accentPrimary.copy(alpha = 0.2f)
+                    isSelected && isAmbientMode -> colors.accentPrimary.copy(alpha = 0.16f)
+                    isSelected -> colors.accentPrimary.copy(alpha = 0.2f)
                     else -> Color.Transparent
                 },
                 animationSpec = tween(WallAnimations.MEDIUM),
@@ -75,10 +76,10 @@ fun ViewSwitcherPill(
             )
             val textColor by animateColorAsState(
                 targetValue = when {
-                    !option.enabled -> LocalWallColors.current.textDisabled
-                    isSelected && isAmbientMode -> LocalWallColors.current.textPrimary.copy(alpha = 0.92f)
-                    isSelected -> LocalWallColors.current.textPrimary
-                    else -> LocalWallColors.current.textPrimary.copy(alpha = 0.78f)
+                    !option.enabled -> colors.textDisabled
+                    isSelected && isAmbientMode -> colors.textPrimary.copy(alpha = 0.92f)
+                    isSelected -> colors.textPrimary
+                    else -> colors.textPrimary.copy(alpha = 0.78f)
                 },
                 animationSpec = tween(WallAnimations.SHORT),
                 label = "viewSwitcherTextColor"
@@ -123,14 +124,14 @@ fun ViewSwitcherPill(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (isSelected) LocalWallColors.current.surfaceCard else LocalWallColors.current.surfaceCard.copy(alpha = 0.72f))
+                                    .background(if (isSelected) colors.surfaceCard else colors.surfaceCard.copy(alpha = 0.72f))
                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = count.toString(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) LocalWallColors.current.accentPrimary else LocalWallColors.current.textPrimary.copy(alpha = 0.85f)
+                                    color = if (isSelected) colors.accentPrimary else colors.textPrimary.copy(alpha = 0.85f)
                                 )
                             }
                         }

@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -70,13 +71,13 @@ fun PromotionSheet(
 ) {
     if (!visible) return
 
+    val colors = LocalWallColors.current
     val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
-    val focusRequester = androidx.compose.runtime.remember { FocusRequester() }
+    val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            focusRequester.requestFocus()
-        }
+    // Takes focus when the sheet opens so the encoder keys reach onKeyEvent below.
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
     }
 
     Box(
@@ -91,8 +92,8 @@ fun PromotionSheet(
                 .fillMaxWidth(0.92f)
                 .heightIn(min = 280.dp)
                 .padding(bottom = 36.dp)
-                .background(LocalWallColors.current.surfaceCard, shape)
-                .border(1.dp, LocalWallColors.current.borderColor, shape)
+                .background(colors.surfaceCard, shape)
+                .border(1.dp, colors.borderColor, shape)
                 .clickable(enabled = false, onClick = {})
                 .focusRequester(focusRequester)
                 .focusable()
@@ -146,12 +147,12 @@ fun PromotionSheet(
                 Text(
                     text = state.taskTitle,
                     style = MaterialTheme.typography.titleLarge,
-                    color = LocalWallColors.current.textPrimary
+                    color = colors.textPrimary
                 )
                 Text(
                     text = "Close",
                     style = MaterialTheme.typography.labelMedium,
-                    color = LocalWallColors.current.textSecondary,
+                    color = colors.textSecondary,
                     modifier = Modifier.clickable(onClick = onDismiss)
                 )
             }
@@ -192,7 +193,7 @@ fun PromotionSheet(
 
             val confirmFocused = state.focusedRow == 3
             val confirmBg by animateColorAsState(
-                targetValue = if (confirmFocused) LocalWallColors.current.accentPrimary.copy(alpha = 0.2f) else LocalWallColors.current.surfaceElevated,
+                targetValue = if (confirmFocused) colors.accentPrimary.copy(alpha = 0.2f) else colors.surfaceElevated,
                 animationSpec = tween(WallAnimations.SHORT),
                 label = "promotionConfirm"
             )
@@ -202,7 +203,7 @@ fun PromotionSheet(
                     .background(confirmBg, RoundedCornerShape(WallShapes.MediumCornerRadius.dp))
                     .border(
                         width = if (confirmFocused) 1.5.dp else 1.dp,
-                        color = if (confirmFocused) LocalWallColors.current.accentPrimary else LocalWallColors.current.borderColor,
+                        color = if (confirmFocused) colors.accentPrimary else colors.borderColor,
                         shape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
                     )
                     .clickable {
@@ -215,7 +216,7 @@ fun PromotionSheet(
                 Text(
                     text = "Confirm",
                     style = MaterialTheme.typography.labelLarge,
-                    color = LocalWallColors.current.textPrimary,
+                    color = colors.textPrimary,
                     textAlign = TextAlign.Center
                 )
             }
@@ -224,7 +225,7 @@ fun PromotionSheet(
                 text = if (state.isAdjusting) "Twist to change value \u2022 Click to confirm"
                        else "Twist to move \u2022 Click to adjust",
                 style = MaterialTheme.typography.labelSmall,
-                color = LocalWallColors.current.textMuted
+                color = colors.textMuted
             )
         }
     }
@@ -238,13 +239,14 @@ private fun PromotionFieldRow(
     isAdjusting: Boolean = false,
     onClick: () -> Unit
 ) {
+    val colors = LocalWallColors.current
     val bgAlpha = when {
         isAdjusting -> 0.28f
         isFocused -> 0.18f
         else -> 0f
     }
     val bg by animateColorAsState(
-        targetValue = if (isFocused || isAdjusting) LocalWallColors.current.accentPrimary.copy(alpha = bgAlpha) else LocalWallColors.current.surfaceElevated,
+        targetValue = if (isFocused || isAdjusting) colors.accentPrimary.copy(alpha = bgAlpha) else colors.surfaceElevated,
         animationSpec = tween(WallAnimations.SHORT),
         label = "promotionFieldBg"
     )
@@ -266,9 +268,9 @@ private fun PromotionFieldRow(
     }
 
     val borderColor = when {
-        isAdjusting -> LocalWallColors.current.accentPrimary.copy(alpha = borderPulseAlpha)
-        isFocused -> LocalWallColors.current.accentPrimary
-        else -> LocalWallColors.current.borderColor
+        isAdjusting -> colors.accentPrimary.copy(alpha = borderPulseAlpha)
+        isFocused -> colors.accentPrimary
+        else -> colors.borderColor
     }
     val borderWidth = if (isFocused || isAdjusting) 1.5.dp else 1.dp
 
@@ -289,15 +291,12 @@ private fun PromotionFieldRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = LocalWallColors.current.textSecondary
+            color = colors.textSecondary
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodyLarge,
-            color = LocalWallColors.current.textPrimary
+            color = colors.textPrimary
         )
     }
 }
-
-
-

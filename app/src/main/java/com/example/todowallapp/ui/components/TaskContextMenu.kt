@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,11 +56,12 @@ fun TaskContextMenu(
 ) {
     if (!visible) return
 
+    val colors = LocalWallColors.current
     val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
     var subMenu by remember { mutableStateOf<TaskContextMenuAction?>(null) }
-    var subMenuSelectedIndex by remember { mutableStateOf(0) }
+    var subMenuSelectedIndex by remember { mutableIntStateOf(0) }
 
-    // Reset sub-menu state when menu becomes visible
+    // The early return above drops this state whenever the menu is hidden, so it starts fresh each time.
     val currentActions = subMenu?.subActions ?: actions
     val currentTitle = subMenu?.label ?: title
     val currentSelectedIndex = if (subMenu != null) subMenuSelectedIndex else selectedActionIndex
@@ -81,23 +83,23 @@ fun TaskContextMenu(
             modifier = modifier
                 .align(Alignment.Center)
                 .widthIn(min = 280.dp, max = 420.dp)
-                .background(LocalWallColors.current.surfaceElevated, shape)
-                .border(1.dp, LocalWallColors.current.borderColor, shape)
+                .background(colors.surfaceElevated, shape)
+                .border(1.dp, colors.borderColor, shape)
                 .padding(vertical = 8.dp)
                 .semantics { dialog() }
         ) {
             Text(
                 text = currentTitle,
                 style = MaterialTheme.typography.titleMedium,
-                color = LocalWallColors.current.textPrimary,
+                color = colors.textPrimary,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
             )
-            HorizontalDivider(color = LocalWallColors.current.borderColor)
+            HorizontalDivider(color = colors.borderColor)
 
             currentActions.forEachIndexed { index, action ->
                 val isSelected = index == currentSelectedIndex
                 val rowBackground by animateColorAsState(
-                    targetValue = if (isSelected) LocalWallColors.current.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
+                    targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
                     animationSpec = tween(WallAnimations.SHORT),
                     label = "taskContextMenuRow"
                 )
@@ -121,7 +123,7 @@ fun TaskContextMenu(
                     Text(
                         text = action.label,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (action.isDestructive) LocalWallColors.current.textSecondary else LocalWallColors.current.textPrimary
+                        color = if (action.isDestructive) colors.textSecondary else colors.textPrimary
                     )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -131,14 +133,14 @@ fun TaskContextMenu(
                             Text(
                                 text = action.trailingIndicator,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = LocalWallColors.current.accentPrimary
+                                color = colors.accentPrimary
                             )
                         }
                         if (action.subActions != null) {
                             Text(
                                 text = "\u25B6",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = LocalWallColors.current.textMuted
+                                color = colors.textMuted
                             )
                         }
                     }
@@ -147,10 +149,10 @@ fun TaskContextMenu(
 
             // Back action when in sub-menu
             if (subMenu != null) {
-                HorizontalDivider(color = LocalWallColors.current.borderColor)
+                HorizontalDivider(color = colors.borderColor)
                 val backSelected = currentSelectedIndex == currentActions.size
                 val backBackground by animateColorAsState(
-                    targetValue = if (backSelected) LocalWallColors.current.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
+                    targetValue = if (backSelected) colors.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
                     animationSpec = tween(WallAnimations.SHORT),
                     label = "backRow"
                 )
@@ -167,7 +169,7 @@ fun TaskContextMenu(
                     Text(
                         text = "\u25C0  Back",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = LocalWallColors.current.textMuted
+                        color = colors.textMuted
                     )
                 }
             }

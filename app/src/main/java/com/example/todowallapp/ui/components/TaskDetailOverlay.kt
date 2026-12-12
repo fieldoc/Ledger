@@ -55,10 +55,10 @@ fun TaskDetailOverlay(
     visible: Boolean,
     task: Task?,
     listName: String,
+    modifier: Modifier = Modifier,
     subtaskProgress: SubtaskProgress? = null,
     scheduledTime: LocalDateTime? = null,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    onDismiss: () -> Unit
 ) {
     if (!visible || task == null) return
 
