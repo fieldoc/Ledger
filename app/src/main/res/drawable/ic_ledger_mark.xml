@@ -1,25 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ledger mark, the L alone (small size). Tinted by the caller.
+     ic_ledger_mark_row draws the child row on top in the accent colour. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="22dp"
     android:height="22dp"
-    android:viewportWidth="22"
-    android:viewportHeight="22">
-    <!-- Rounded square outline (rx=4) -->
+    android:viewportWidth="30"
+    android:viewportHeight="30">
     <path
-        android:pathData="M6.5,2.5 L15.5,2.5 A4,4 0 0 1 19.5,6.5 L19.5,15.5 A4,4 0 0 1 15.5,19.5 L6.5,19.5 A4,4 0 0 1 2.5,15.5 L2.5,6.5 A4,4 0 0 1 6.5,2.5 Z"
+        android:pathData="M5,3 V21 A6,6 0 0,0 11,27 H25"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="1.4"
+        android:strokeWidth="3.4"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"/>
-    <!-- Top ledger line -->
-    <path
-        android:pathData="M6,9 L16,9"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="1.4"
-        android:strokeLineCap="round"/>
-    <!-- Bottom ledger line (shorter) -->
-    <path
-        android:pathData="M6,13 L13,13"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="1.4"
-        android:strokeLineCap="round"/>
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
 </vector>

@@ -213,12 +213,21 @@ fun ModeSelectorScreen(
 private fun WordmarkRow() {
     val scheme = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            painter = painterResource(R.drawable.ic_ledger_mark),
-            contentDescription = null,
-            tint = scheme.primary,
-            modifier = Modifier.size(22.dp)
-        )
+        // The Ledger mark: the L in the text colour, its child row in the accent.
+        Box(modifier = Modifier.size(22.dp)) {
+            Icon(
+                painter = painterResource(R.drawable.ic_ledger_mark),
+                contentDescription = null,
+                tint = scheme.onBackground,
+                modifier = Modifier.size(22.dp)
+            )
+            Icon(
+                painter = painterResource(R.drawable.ic_ledger_mark_row),
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
         Spacer(modifier = Modifier.width(Spacing.s))
         Text(
             text = "Ledger",
