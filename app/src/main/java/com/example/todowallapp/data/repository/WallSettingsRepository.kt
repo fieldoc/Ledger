@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.ThemeMode
 import kotlinx.coroutines.flow.first
@@ -31,7 +32,9 @@ data class WallSettings(
     val hasSeenPlanDayHint: Boolean = false,
     val groundingEnabled: Boolean = false,
     val energyProfile: EnergyProfile = EnergyProfile.BALANCED,
-    val selectedCalendarDate: LocalDate? = null
+    val selectedCalendarDate: LocalDate? = null,
+    /** The calendar view the user last chose. Read once at start; written only when the user picks one. */
+    val calendarViewMode: CalendarViewMode = CalendarViewMode.MONTH
 )
 
 /**
@@ -51,6 +54,7 @@ internal object WallSettingsKeys {
     // Stored name kept from the Gemini days so an existing on/off choice survives the move to Claude.
     val groundingEnabled = booleanPreferencesKey("gemini_grounding_enabled")
     val energyProfile = stringPreferencesKey("energy_profile")
+    val calendarViewMode = stringPreferencesKey("calendar_view_mode")
 }
 
 /**
@@ -76,7 +80,10 @@ internal fun Preferences.toWallSettings(): WallSettings {
         energyProfile = this[WallSettingsKeys.energyProfile]
             ?.let { saved -> EnergyProfile.entries.firstOrNull { it.name == saved } }
             ?: defaults.energyProfile,
-        selectedCalendarDate = this[WallSettingsKeys.selectedCalendarDate]?.let(::parseLocalDate)
+        selectedCalendarDate = this[WallSettingsKeys.selectedCalendarDate]?.let(::parseLocalDate),
+        calendarViewMode = this[WallSettingsKeys.calendarViewMode]
+            ?.let { saved -> CalendarViewMode.entries.firstOrNull { it.name == saved } }
+            ?: defaults.calendarViewMode
     )
 }
 
@@ -112,6 +119,10 @@ class WallSettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[WallSettingsKeys.selectedCalendarDate] = date.toString()
         }
+    }
+
+    suspend fun setCalendarViewMode(mode: CalendarViewMode) {
+        context.dataStore.edit { prefs -> prefs[WallSettingsKeys.calendarViewMode] = mode.name }
     }
 
     suspend fun setSleepSchedule(startHour: Int, endHour: Int) {

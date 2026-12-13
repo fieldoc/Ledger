@@ -37,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,8 +49,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.MonthDayFormatter
 import com.example.todowallapp.ui.components.wallFocusGlow
@@ -250,7 +247,7 @@ internal fun QuietModeContent(tasks: List<SpotlightTask>) {
             Text(
                 text = "All clear.",
                 style = MaterialTheme.typography.headlineSmall,
-                color = colors.textMuted,
+                color = if (colors.isDark) colors.textMuted else colors.textSecondary,
                 fontWeight = FontWeight.Light
             )
         } else {
@@ -259,7 +256,9 @@ internal fun QuietModeContent(tasks: List<SpotlightTask>) {
                 Text(
                     text = item.task.title,
                     style = MaterialTheme.typography.headlineSmall,
-                    color = colors.textSecondary,
+                    // Light theme: the whole screen fades to 0.8 in quiet mode (see screenAlpha in
+                    // TaskWallScreen), so the text starts one step darker to stay at 3:1 or better.
+                    color = if (colors.isDark) colors.textSecondary else colors.textPrimary,
                     fontWeight = FontWeight.Normal,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
@@ -269,7 +268,7 @@ internal fun QuietModeContent(tasks: List<SpotlightTask>) {
                 Text(
                     text = quietContextLine(item, today),
                     style = MaterialTheme.typography.labelMedium,
-                    color = colors.textMuted,
+                    color = if (colors.isDark) colors.textMuted else colors.textSecondary,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

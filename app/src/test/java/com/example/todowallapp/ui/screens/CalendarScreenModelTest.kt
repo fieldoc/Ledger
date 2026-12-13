@@ -86,10 +86,112 @@ class CalendarScreenModelTest {
     }
 
     @Test
-    fun calendarHeaderTitle_weekAndThreeDayShowWeekdayAndDay() {
-        val expected = start.format(DateTimeFormatter.ofPattern("EEEE, MMM d"))
+    fun calendarHeaderTitle_weekShowsTheDrawnWeek() {
+        // Friday Dec 11 2026 sits in the week Sunday Dec 6 to Saturday Dec 12.
+        val expected = "${LocalDate.of(2026, 12, 6).format(DateTimeFormatter.ofPattern("MMM d"))} – 12"
 
         assertEquals(expected, calendarHeaderTitle(start, CalendarViewMode.WEEK))
+    }
+
+    @Test
+    fun calendarHeaderTitle_threeDayShowsTheThreeDrawnDays() {
+        val expected = "${start.format(DateTimeFormatter.ofPattern("MMM d"))} – 13"
+
         assertEquals(expected, calendarHeaderTitle(start, CalendarViewMode.THREE_DAY))
+    }
+
+    @Test
+    fun calendarRangeTitle_namesBothMonthsAcrossAMonthEnd() {
+        val first = LocalDate.of(2026, 11, 29)
+        val last = LocalDate.of(2026, 12, 5)
+        val format = DateTimeFormatter.ofPattern("MMM d")
+
+        assertEquals("${first.format(format)} – ${last.format(format)}", calendarRangeTitle(first, last))
+    }
+
+    @Test
+    fun weekDates_isTheSundayToSaturdayWeekHoldingTheDate() {
+        val week = weekDates(start)
+
+        assertEquals(7, week.size)
+        assertEquals(LocalDate.of(2026, 12, 6), week.first())
+        assertEquals(LocalDate.of(2026, 12, 12), week.last())
+        assertTrue(start in week)
+    }
+
+    @Test
+    fun weekStartOf_aSundayIsItsOwnWeekStart() {
+        val sunday = LocalDate.of(2026, 12, 6)
+
+        assertEquals(sunday, weekStartOf(sunday))
+        assertEquals(sunday, weekStartOf(LocalDate.of(2026, 12, 12)))
+        assertEquals(LocalDate.of(2026, 12, 13), weekStartOf(LocalDate.of(2026, 12, 13)))
+    }
+
+    @Test
+    fun dateCursor_threeFastDetentsMoveThreeDays() {
+        val cursor = CalendarDateCursor(start)
+
+        // Three detents before the screen recomposes; the stale composed date comes back between.
+        cursor.step(1)
+        cursor.sync(start)
+        cursor.step(1)
+        cursor.step(1)
+
+        assertEquals(start.plusDays(3), cursor.current)
+    }
+
+    @Test
+    fun dateCursor_echoesOfItsOwnStepsDoNotPullItBack() {
+        val cursor = CalendarDateCursor(start)
+        cursor.step(1)
+        cursor.step(1)
+        cursor.step(1)
+
+        cursor.sync(start.plusDays(1))
+        cursor.sync(start.plusDays(2))
+        assertEquals(start.plusDays(3), cursor.current)
+
+        cursor.sync(start.plusDays(3))
+        assertEquals(start.plusDays(3), cursor.current)
+    }
+
+    @Test
+    fun dateCursor_conflatedEchoesStillSettle() {
+        val cursor = CalendarDateCursor(start)
+        cursor.step(1)
+        cursor.step(1)
+        cursor.step(1)
+
+        // The flow skipped the first two values.
+        cursor.sync(start.plusDays(3))
+        cursor.step(-1)
+
+        assertEquals(start.plusDays(2), cursor.current)
+    }
+
+    @Test
+    fun dateCursor_anOutsideChangeMovesTheCursor() {
+        val cursor = CalendarDateCursor(start)
+        cursor.step(1)
+
+        // The jump back to today, a tap or a header arrow: a date the cursor never sent.
+        val today = LocalDate.of(2026, 12, 20)
+        cursor.sync(today)
+
+        assertEquals(today, cursor.current)
+        assertEquals(today.plusDays(1), cursor.step(1))
+    }
+
+    @Test
+    fun dateCursor_backAndForthEndsWhereItStarted() {
+        val cursor = CalendarDateCursor(start)
+        cursor.step(1)
+        cursor.step(-1)
+
+        cursor.sync(start.plusDays(1))
+        cursor.sync(start)
+
+        assertEquals(start, cursor.current)
     }
 }

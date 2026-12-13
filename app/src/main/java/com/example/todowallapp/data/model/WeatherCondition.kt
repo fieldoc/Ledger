@@ -5,11 +5,12 @@ import androidx.compose.ui.graphics.Color
 /**
  * Weather for a calendar day.
  *
- * The tints are opaque, very quiet shifts of the calendar page colour (`surfaceBlack`: `#0A0A0A`
- * dark, `#E6DFDB` light), a hint of the day's weather rather than a coloured block. Light theme
- * tints sit slightly lighter than the page so they read as a soft raised surface, never as a
- * disabled grey. Every tint keeps primary text above 12:1 and the calendar's muted text above
- * 4.5:1, and none of them is coral, amber or the today marker's blush fill.
+ * The tints are opaque, very quiet shifts of the calendar page colour (`surfaceBackground`:
+ * `#15110F` dark, `#F4EEEB` light, the same as the tasks page), a hint of the day's weather rather
+ * than a coloured block. Dark tints sit a touch lighter than the page. In light theme clear and
+ * snow sit a touch lighter and cloud, rain and storm a touch darker, all within 1.14:1 of the
+ * page. Every tint keeps primary text above 13:1 and the calendar's muted text above 5:1, and
+ * none of them is coral, amber or the today marker's blush fill.
  *
  * The icon itself is drawn in the UI layer (`WeatherCondition.iconVector()` in
  * `ui/components/CalendarMonthView.kt`) as a monochrome Material icon tinted with a text colour.
@@ -20,12 +21,12 @@ enum class WeatherCondition(
     val darkTintColor: Color,
     val icon: String
 ) {
-    CLEAR(Color(0xFFF3EADB), Color(0xFF1E1810), "Sun"),            // warm cream / warm umber
+    CLEAR(Color(0xFFFAF1E1), Color(0xFF221A11), "Sun"),            // warm cream / warm umber
     PARTLY_CLOUDY(Color.Transparent, Color.Transparent, "Partly cloudy"), // no tint (neutral default)
-    CLOUDY(Color(0xFFECE6E3), Color(0xFF161413), "Cloud"),         // warm grey, barely off the page
-    RAIN(Color(0xFFEBE2E0), Color(0xFF1B1716), "Rain"),            // warm taupe
-    SNOW(Color(0xFFF5F1EF), Color(0xFF201C1B), "Snow"),            // lightest warm shift
-    STORM(Color(0xFFE2D6D0), Color(0xFF1F1714), "Storm");          // deepest warm shift
+    CLOUDY(Color(0xFFEFEAE8), Color(0xFF1B1816), "Cloud"),         // warm grey, barely off the page
+    RAIN(Color(0xFFF0E7E5), Color(0xFF1D1817), "Rain"),            // warm taupe
+    SNOW(Color(0xFFFAF7F6), Color(0xFF231F1E), "Snow"),            // lightest warm shift
+    STORM(Color(0xFFEADFD9), Color(0xFF251B17), "Storm");          // deepest warm shift
 
     /** Theme-aware tint, drawn as the day's cell or column background. */
     fun tintColor(isDark: Boolean): Color = if (isDark) darkTintColor else lightTintColor

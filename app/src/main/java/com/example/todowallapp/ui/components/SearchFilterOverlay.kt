@@ -14,12 +14,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.TaskFilter
@@ -118,15 +123,18 @@ fun SearchFilterOverlay(
                 .padding(Spacing.l),
             verticalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
+            // A plain title, not a row: larger and bolder than the rows, with the same left edge as
+            // their text, and no divider that would make it read as the first row. The encoder
+            // never lands on it.
             Text(
                 text = "Find tasks",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
                 color = colors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s)
+                modifier = Modifier.padding(start = Spacing.m, end = Spacing.m, top = Spacing.xs, bottom = Spacing.m)
             )
-            HorizontalDivider(color = colors.dividerColor, modifier = Modifier.padding(bottom = Spacing.xs))
 
             // Voice search item
             SearchFilterItem(
@@ -239,10 +247,11 @@ private fun SearchFilterItem(
             modifier = Modifier.weight(1f)
         )
         if (isActive) {
-            Text(
-                text = "✓",
-                style = MaterialTheme.typography.bodyLarge,
-                color = colors.textPrimary
+            Icon(
+                imageVector = Icons.Outlined.Check,
+                contentDescription = "On",
+                tint = colors.textPrimary,
+                modifier = Modifier.size(20.dp)
             )
         }
     }

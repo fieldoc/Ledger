@@ -75,8 +75,10 @@ internal fun Modifier.wallFocusGlow(
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
         label = "focusGlow"
     )
-    // Low opacity: dark theme needs a little more to read as light from 6 feet.
-    val peakAlpha = if (colors.isDark) 0.26f else 0.18f
+    // Dark theme reads well at 0.26. On the light page a faint halo vanished from 6 feet, so the
+    // light theme runs the deep coral (B83E25) much stronger (design decision 2: focus must be
+    // unambiguous from across the room). Callers add a 2 dp coral edge on the item itself.
+    val peakAlpha = if (colors.isDark) 0.26f else 0.45f
     val glowColor = colors.accentPrimary
     drawBehind {
         if (progress <= 0f) return@drawBehind
@@ -167,7 +169,11 @@ internal fun TaskStatusIndicator(
                             )
                             if (animatedProgress > 0f) {
                                 drawArc(
-                                    color = colors.accentPrimary.copy(alpha = 0.55f),
+                                    color = if (isSelected) {
+                                        colors.accentPrimary.copy(alpha = 0.55f)
+                                    } else {
+                                        colors.textSecondary.copy(alpha = 0.7f)
+                                    },
                                     startAngle = -90f,
                                     sweepAngle = 360f * animatedProgress,
                                     useCenter = false,
@@ -191,7 +197,8 @@ internal fun TaskStatusIndicator(
                         isAmbientMode -> colors.ambientText.copy(alpha = 0.65f)
                         isCompleted -> colors.borderColor
                         isSelected -> colors.accentPrimary
-                        else -> colors.accentPrimary.copy(alpha = 0.8f)
+                        // Coral belongs to the focused row only; other rings are a plain neutral.
+                        else -> colors.textMuted
                     },
                     shape = CircleShape
                 ),

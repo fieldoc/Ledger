@@ -86,3 +86,8 @@ val OnScrimMuted = Color(0xFFC2B5AF)
 // TEXT ON AN ACCENT FILL - Dark brown on light coral, white on deep coral
 val OnAccent = Color(0xFF3A0F05)
 val LightOnAccent = Color(0xFFFFFFFF)
+
+// DANGER - Destructive text (Remove, Sign out). Reads clearly as red on the elevated panel surface:
+// 5.96:1 on SurfaceElevated in dark theme, 5.64:1 on LightSurfaceElevated in light theme.
+val Danger = Color(0xFFFF8A80)
+val LightDanger = Color(0xFFB3261E)

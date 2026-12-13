@@ -23,7 +23,7 @@ import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.FilterDrama
 import androidx.compose.material.icons.outlined.Thunderstorm
-import androidx.compose.material.icons.outlined.Umbrella
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,12 +59,13 @@ import java.time.temporal.TemporalAdjusters
 private const val MONTH_MAX_EVENT_LINES = 3
 
 // ---- Calendar text tokens, shared by the month, week and 3-day views ----
-// The calendar page sits on surfaceBlack. In light theme that is #E6DFDB, where the theme's
-// textMuted (#8F837E) is only 2.8:1 and textSecondary (#6E625D) 4.47:1, so the calendar uses two
-// darker warm greys there. Dark theme keeps the theme tokens (textSecondary 9.9:1, textMuted
-// 6.1:1 on #0A0A0A, and 4.8:1 even on surfaceCard).
-private val CalendarLightTextSecondary = Color(0xFF574C47) // 6.3:1 on #E6DFDB, 5.8:1 on the storm tint
-private val CalendarLightTextMuted = Color(0xFF645853)     // 5.2:1 on #E6DFDB, 4.8:1 on the storm tint
+// The calendar page sits on surfaceBackground, the same as the tasks page (#F4EEEB light,
+// #15110F dark). In light theme the theme's textMuted (#8F837E) is under 3:1 there and
+// textSecondary (#6E625D) only 4.5:1 on the storm tint, so the calendar uses two darker warm
+// greys. Dark theme keeps the theme tokens: textSecondary 9.4:1 and textMuted 5.8:1 on the page,
+// at least 5.1:1 on every weather tint and 4.8:1 on surfaceCard.
+private val CalendarLightTextSecondary = Color(0xFF574C47) // 7.2:1 on #F4EEEB, 6.3:1 on the storm tint
+private val CalendarLightTextMuted = Color(0xFF645853)     // 6.0:1 on #F4EEEB, 5.2:1 on the storm tint
 
 /** Secondary calendar text: at least 4.5:1 on the page and on every weather tint. */
 internal val WallColors.calendarTextSecondary: Color
@@ -82,7 +83,7 @@ internal fun WeatherCondition.iconVector(): ImageVector = when (this) {
     WeatherCondition.CLEAR -> Icons.Outlined.WbSunny
     WeatherCondition.PARTLY_CLOUDY -> Icons.Outlined.FilterDrama
     WeatherCondition.CLOUDY -> Icons.Outlined.Cloud
-    WeatherCondition.RAIN -> Icons.Outlined.Umbrella
+    WeatherCondition.RAIN -> Icons.Outlined.WaterDrop
     WeatherCondition.SNOW -> Icons.Outlined.AcUnit
     WeatherCondition.STORM -> Icons.Outlined.Thunderstorm
 }
@@ -92,7 +93,8 @@ internal fun WeatherIcon(
     condition: WeatherCondition,
     tint: Color,
     modifier: Modifier = Modifier,
-    size: Dp = 16.dp
+    // 20 dp: the old 16 dp icons were unreadable from across the room.
+    size: Dp = 20.dp
 ) {
     Icon(
         imageVector = condition.iconVector(),
@@ -134,6 +136,8 @@ internal fun TodayDateBadge(
 fun CalendarMonthView(
     displayMonth: LocalDate,
     selectedDate: LocalDate,
+    /** False while encoder focus is in the header: the selected day gets a neutral outline, not coral. */
+    showFocus: Boolean = true,
     eventsForRange: Map<LocalDate, List<CalendarEvent>>,
     onDaySelected: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
@@ -202,6 +206,7 @@ fun CalendarMonthView(
                             date = date,
                             isCurrentMonth = date.month == month && date.year == year,
                             isSelected = date == selectedDate,
+                            showFocus = showFocus,
                             isToday = date == today,
                             events = eventsForRange[date].orEmpty(),
                             weatherTint = weatherForecast[date]?.tintColor(colors.isDark) ?: Color.Transparent,
@@ -226,20 +231,26 @@ private fun CalendarDayCell(
     events: List<CalendarEvent>,
     onDaySelected: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
-    weatherTint: Color = Color.Transparent
+    weatherTint: Color = Color.Transparent,
+    showFocus: Boolean = true
 ) {
     val colors = LocalWallColors.current
     val shape = MaterialTheme.shapes.small
 
     // Today no longer fills or outlines the cell; it is marked by TodayDateBadge on the number.
-    // The coral border is kept for the encoder-selected day only.
+    // The coral border is for the encoder-selected day only, and only while the encoder is in
+    // the grid. With focus in the header the selected day keeps a quiet neutral outline.
     val backgroundColor by animateColorAsState(
         targetValue = if (weatherTint != Color.Transparent) weatherTint else colors.surfaceCard.copy(alpha = 0f),
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "calendarDayBackground"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) colors.accentPrimary else colors.surfaceCard.copy(alpha = 0f),
+        targetValue = when {
+            isSelected && showFocus -> colors.accentPrimary
+            isSelected -> colors.borderColor
+            else -> colors.surfaceCard.copy(alpha = 0f)
+        },
         animationSpec = tween(durationMillis = WallAnimations.SHORT),
         label = "calendarDayBorder"
     )
@@ -253,7 +264,7 @@ private fun CalendarDayCell(
         modifier = modifier
             .padding(2.dp)
             .background(backgroundColor, shape)
-            .border(if (isSelected) 1.5.dp else 1.dp, borderColor, shape)
+            .border(if (isSelected && showFocus) 1.5.dp else 1.dp, borderColor, shape)
             .clickable { onDaySelected(date) }
             .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {

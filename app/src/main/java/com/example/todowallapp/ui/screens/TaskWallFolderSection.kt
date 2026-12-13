@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskUrgency
 import com.example.todowallapp.ui.components.FocusGlowEasing
@@ -175,12 +174,13 @@ internal fun FolderSection(
                     Text(
                         text = model.taskList.title.uppercase(),
                         style = MaterialTheme.typography.labelLarge,
+                        // Weight, not coral, marks the open folder. Coral is for focus only.
                         color = when {
                             isAmbientMode -> colors.ambientText
-                            isExpanded -> colors.accentPrimary
+                            isExpanded || isHeaderSelected -> colors.textPrimary
                             else -> colors.textSecondary
                         },
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = if (isExpanded) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -191,24 +191,11 @@ internal fun FolderSection(
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textMuted
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    // Expand indicator
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .background(colors.accentPrimary.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (isExpanded) "\u25BE" else "\u25B8",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.accentPrimary
-                        )
-                    }
+                    // (A small coral open/closed triangle chip used to sit here. It repeated what
+                    // the chevron on the right already shows, so it was removed.)
                 }
                 if (!isAmbientMode) {
-                    Icon(imageVector = Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = if (isExpanded) colors.accentPrimary else colors.textMuted, modifier = Modifier.size(28.dp).rotate(chevronRotation))
+                    Icon(imageVector = Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = if (isHeaderSelected) colors.accentPrimary else colors.textSecondary, modifier = Modifier.size(28.dp).rotate(chevronRotation))
                 }
             }
 

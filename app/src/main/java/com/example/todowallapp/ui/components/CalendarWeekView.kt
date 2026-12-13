@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.components
 
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.WeatherCondition
 import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.ui.screens.weekDates
 import com.example.todowallapp.ui.theme.WallColors
 import com.example.todowallapp.ui.utils.rememberLayoutDimensions
 import java.time.LocalDate
@@ -52,9 +54,14 @@ fun CalendarWeekView(
     selectedDate: LocalDate,
     onDaySelected: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
-    weatherForecast: Map<LocalDate, WeatherCondition> = emptyMap()
+    weatherForecast: Map<LocalDate, WeatherCondition> = emptyMap(),
+    /** False while encoder focus is in the header: the selected day gets a neutral outline, not the coral glow. */
+    showFocus: Boolean = true
 ) {
     val today = LocalDate.now()
+    // The Sunday-to-Saturday week that holds the selected date, so the dial always lands on a
+    // drawn day and the view follows it across week boundaries.
+    val days = remember(selectedDate) { weekDates(selectedDate) }
     val dims = rememberLayoutDimensions()
     val colors = LocalWallColors.current
 
@@ -64,15 +71,16 @@ fun CalendarWeekView(
     BoxWithConstraints(modifier = modifier) {
         val useColumns = maxWidth > maxHeight
 
-        val dayCard: @Composable (offset: Int, cardModifier: Modifier) -> Unit = { offset, cardModifier ->
-            val date = today.plusDays(offset.toLong())
+        val dayCard: @Composable (date: LocalDate, cardModifier: Modifier) -> Unit = { date, cardModifier ->
+            val daysFromToday = date.toEpochDay() - today.toEpochDay()
             WeekDayCard(
                 date = date,
                 events = eventsForRange[date].orEmpty(),
                 isToday = date == today,
                 isTomorrow = date == today.plusDays(1),
                 isSelected = date == selectedDate,
-                isNearFuture = offset <= 2, // today, tomorrow, day after
+                showFocus = showFocus,
+                isNearFuture = daysFromToday in 0L..2L, // today, tomorrow, day after
                 weatherCondition = weatherForecast[date],
                 colors = colors,
                 onDaySelected = { onDaySelected(date) },
@@ -86,8 +94,8 @@ fun CalendarWeekView(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(dims.weekRowSpacing)
             ) {
-                repeat(7) { offset ->
-                    dayCard(offset, Modifier.weight(weekCardWeight(offset)))
+                days.forEach { date ->
+                    dayCard(date, Modifier.weight(weekCardWeight(date.toEpochDay() - today.toEpochDay())))
                 }
             }
         } else {
@@ -95,19 +103,22 @@ fun CalendarWeekView(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(dims.weekRowSpacing)
             ) {
-                repeat(7) { offset ->
-                    dayCard(offset, Modifier.weight(weekCardWeight(offset)))
+                days.forEach { date ->
+                    dayCard(date, Modifier.weight(weekCardWeight(date.toEpochDay() - today.toEpochDay())))
                 }
             }
         }
     }
 }
 
-/** Today gets more space, near-future slightly more, distant days baseline. */
-private fun weekCardWeight(offset: Int): Float = when (offset) {
-    0 -> 1.4f
-    1 -> 1.2f
-    2 -> 1.1f
+/**
+ * Today gets more space, the next two days slightly more, every other day the baseline. Keyed on
+ * the day, never on the selection, so turning the dial does not shift the layout.
+ */
+private fun weekCardWeight(daysFromToday: Long): Float = when (daysFromToday) {
+    0L -> 1.4f
+    1L -> 1.2f
+    2L -> 1.1f
     else -> 1f
 }
 
@@ -118,6 +129,7 @@ private fun WeekDayCard(
     isToday: Boolean,
     isTomorrow: Boolean,
     isSelected: Boolean,
+    showFocus: Boolean,
     isNearFuture: Boolean,
     weatherCondition: WeatherCondition?,
     colors: WallColors,
@@ -142,7 +154,7 @@ private fun WeekDayCard(
         modifier = modifier
             .then(if (isColumn) Modifier.fillMaxHeight() else Modifier.fillMaxWidth())
             .then(
-                if (isSelected) {
+                if (isSelected && showFocus) {
                     Modifier.drawBehind {
                         drawIntoCanvas { canvas ->
                             val paint = Paint().nativePaint.apply {
@@ -170,25 +182,23 @@ private fun WeekDayCard(
                 .clip(cardShape)
                 .background(cardBackground, cardShape)
                 .border(
-                    width = if (isSelected) 1.5.dp else 0.5.dp,
-                    color = if (isSelected) glowColor
-                    else colors.borderColor.copy(alpha = 0.5f),
+                    width = when {
+                        isSelected && showFocus -> 1.5.dp
+                        isSelected -> 1.dp
+                        else -> 0.5.dp
+                    },
+                    color = when {
+                        isSelected && showFocus -> glowColor
+                        // Quiet neutral selection while encoder focus is in the header.
+                        isSelected -> colors.borderColor
+                        else -> colors.borderColor.copy(alpha = 0.5f)
+                    },
                     shape = cardShape
                 )
                 .clickable(onClick = onDaySelected)
         ) {
-            // Left edge: a thin neutral divider. Today is marked by its label and date badge;
-            // coral is reserved for the encoder glow.
-            Box(
-                modifier = Modifier
-                    .width(if (isToday) 3.dp else 2.dp)
-                    .fillMaxHeight()
-                    .background(
-                        if (isToday) colors.textPrimary.copy(alpha = 0.35f)
-                        else colors.borderColor.copy(alpha = if (isNearFuture) 0.6f else 0.3f)
-                    )
-            )
-
+            // No left-edge bar: it was a leftover accent stripe that read as a dark band down
+            // every card. Today is marked by its label and date badge.
             Column(
                 modifier = Modifier
                     .weight(1f)

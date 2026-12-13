@@ -34,6 +34,7 @@ data class WallColors(
     val onScrim: Color,
     val onScrimMuted: Color,
     val onAccent: Color,
+    val danger: Color,
     val isDark: Boolean
 )
 
@@ -67,6 +68,7 @@ fun darkWallColors(): WallColors = WallColors(
     onScrim = OnScrim,
     onScrimMuted = OnScrimMuted,
     onAccent = OnAccent,
+    danger = Danger,
     isDark = true
 )
 
@@ -100,6 +102,7 @@ fun lightWallColors(): WallColors = WallColors(
     onScrim = OnScrim,
     onScrimMuted = OnScrimMuted,
     onAccent = LightOnAccent,
+    danger = LightDanger,
     isDark = false
 )
 

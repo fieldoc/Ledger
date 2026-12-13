@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.screens
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import android.Manifest
 import android.content.pm.PackageManager
 import android.widget.Toast
@@ -69,7 +71,9 @@ internal fun DateAndCalendarBar(
     onSelectCalendar: (String) -> Unit
 ) {
     val shape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
+    // The default id is the "primary" alias, which matches no listed calendar's own id.
     val selectedCalendar = calendars.firstOrNull { it.id == selectedCalendarId }
+        ?: calendars.firstOrNull { it.isPrimary && selectedCalendarId == "primary" }
 
     val borderColor by animateColorAsState(
         targetValue = when {
@@ -116,69 +120,54 @@ internal fun DateAndCalendarBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.weight(1f, fill = false),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HeaderIconButton(icon = Icons.Outlined.ChevronLeft, contentDescription = "Previous", onClick = {
-                if (calendarViewMode == CalendarViewMode.MONTH) {
-                    onSelectDate(selectedDate.minusMonths(1))
-                } else {
-                    onSelectDate(selectedDate.minusDays(1))
+        // Both arrows come first, so they never move when the title changes width and repeated
+        // taps keep landing on them. Each steps by what the view draws: a month, a week or a day.
+        HeaderIconButton(icon = Icons.Outlined.ChevronLeft, contentDescription = "Previous", onClick = {
+            onSelectDate(
+                when (calendarViewMode) {
+                    CalendarViewMode.MONTH -> selectedDate.minusMonths(1)
+                    CalendarViewMode.WEEK -> selectedDate.minusWeeks(1)
+                    CalendarViewMode.THREE_DAY -> selectedDate.minusDays(1)
                 }
-            })
+            )
+        })
+        Spacer(modifier = Modifier.width(6.dp))
+        HeaderIconButton(icon = Icons.Outlined.ChevronRight, contentDescription = "Next", onClick = {
+            onSelectDate(
+                when (calendarViewMode) {
+                    CalendarViewMode.MONTH -> selectedDate.plusMonths(1)
+                    CalendarViewMode.WEEK -> selectedDate.plusWeeks(1)
+                    CalendarViewMode.THREE_DAY -> selectedDate.plusDays(1)
+                }
+            )
+        })
+        Text(
+            text = dateLabel,
+            style = MaterialTheme.typography.titleMedium,
+            color = dateTextColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp)
+        )
+
+        // Which calendar is shown, as a plain label. It used to look like a button, but a tap
+        // only did something with a second writable calendar and the encoder could never reach
+        // it. Choosing a calendar on the wall would need its own encoder stop.
+        if (hasCalendarScope) {
             Text(
-                text = dateLabel,
-                style = MaterialTheme.typography.titleMedium,
-                color = dateTextColor,
+                text = selectedCalendar?.title ?: "Calendar",
+                style = MaterialTheme.typography.labelLarge,
+                color = LocalWallColors.current.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            HeaderIconButton(icon = Icons.Outlined.ChevronRight, contentDescription = "Next", onClick = {
-                if (calendarViewMode == CalendarViewMode.MONTH) {
-                    onSelectDate(selectedDate.plusMonths(1))
-                } else {
-                    onSelectDate(selectedDate.plusDays(1))
-                }
-            })
-        }
-
-        if (hasCalendarScope) {
-            val writableCalendars = calendars.filter { it.isWritable }
-            val nextCalendar = writableCalendars.firstOrNull { it.id != selectedCalendarId }
-            HeaderButton(
-                text = selectedCalendar?.title ?: "Calendar",
-                onClick = { nextCalendar?.let { onSelectCalendar(it.id) } }
+                modifier = Modifier
+                    .weight(0.6f, fill = false)
+                    .padding(start = 8.dp)
             )
         }
     }
-    }
-}
-
-@Composable
-private fun HeaderButton(
-    text: String,
-    onClick: () -> Unit
-) {
-    val colors = LocalWallColors.current
-    val shape = CircleShape
-    Box(
-        modifier = Modifier
-            .padding(start = 8.dp)
-            .background(colors.surfaceCard.copy(alpha = 0.5f), shape)
-            .border(1.dp, colors.rimGloss, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

@@ -142,6 +142,9 @@ class TaskWallViewModel(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TaskWallUiState())
+
+    /** Set once the user picks a calendar view, so the saved view read at start never overrides it. */
+    private var calendarViewModeChosen = false
     val uiState: StateFlow<TaskWallUiState> = _uiState.asStateFlow()
     val voiceState: StateFlow<VoiceInputState> = voiceCaptureManager.state
 
@@ -377,6 +380,14 @@ class TaskWallViewModel(
             _uiState.update { it.copy(
                 selectedCalendarDate = selectedCalendarDate
             ) }
+
+            // The saved calendar view is read once, here. A view the user picked before this read
+            // finished wins. Nothing else (sync, rotation, a state rebuild) sets the view.
+            val savedViewMode = settings.calendarViewMode
+            if (!calendarViewModeChosen && savedViewMode != _uiState.value.calendarViewMode) {
+                _uiState.update { it.copy(calendarViewMode = savedViewMode) }
+                loadCalendarRange(savedViewMode, selectedCalendarDate)
+            }
         }
     }
 
@@ -447,7 +458,7 @@ class TaskWallViewModel(
                 loadTaskLists(savedTaskListId)
 
                 if (hasCalendarScope) {
-                    loadCalendarRange(CalendarViewMode.MONTH, _uiState.value.selectedCalendarDate)
+                    loadCalendarRange(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
                 } else {
                     _uiState.update { it.copy(
                         calendars = emptyList(),
@@ -1368,9 +1379,20 @@ class TaskWallViewModel(
         }
     }
 
-    fun setCalendarViewMode(mode: CalendarViewMode) {
+    /**
+     * Changes the calendar view. Only user actions call this. [persist] saves it as the view to
+     * start in next time; Plan Day passes false because it shows 3-day without the user choosing it.
+     */
+    fun setCalendarViewMode(mode: CalendarViewMode, persist: Boolean = true) {
+        calendarViewModeChosen = true
         _uiState.update { it.copy(calendarViewMode = mode) }
         loadCalendarRange(mode, _uiState.value.selectedCalendarDate)
+        if (persist) {
+            viewModelScope.launch {
+                suspendRunCatching { settingsRepository.setCalendarViewMode(mode) }
+                    .onFailure { error -> Log.e(TAG, "Saving the calendar view failed", error) }
+            }
+        }
     }
 
     private fun loadCalendarRange(mode: CalendarViewMode, anchor: LocalDate) {
@@ -1398,8 +1420,9 @@ class TaskWallViewModel(
                 Pair(gridStart, gridEnd)
             }
             CalendarViewMode.WEEK -> {
-                val today = LocalDate.now()
-                Pair(today, today.plusDays(6))
+                // The Sunday-to-Saturday week holding the anchor, the same week the view draws.
+                val weekStart = anchor.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+                Pair(weekStart, weekStart.plusDays(6))
             }
             CalendarViewMode.THREE_DAY -> {
                 Pair(anchor, anchor.plusDays(2))

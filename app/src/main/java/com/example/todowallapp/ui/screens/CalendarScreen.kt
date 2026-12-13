@@ -35,6 +35,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -86,6 +95,8 @@ fun CalendarScreen(
     lastSyncTime: LocalDateTime?,
     lastSyncSuccess: Boolean?,
     currentPage: Int,
+    /** The pager's settled page. Key focus is taken again once a page change has finished. */
+    settledPage: Int = currentPage,
     onSwitchPage: (Int) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onSelectCalendar: (String) -> Unit,
@@ -199,16 +210,80 @@ fun CalendarScreen(
     }
     val threeDaySlotCount = threeDaySlots.firstOrNull()?.size ?: 0
 
-    // Default to 3-day view in landscape
-    LaunchedEffect(dims.isLandscape) {
-        if (dims.isLandscape && calendarViewMode == CalendarViewMode.MONTH) {
-            onViewModeChange(CalendarViewMode.THREE_DAY)
+    // The view only changes when the user changes it. A switch to 3-day on entering landscape
+    // used to sit here; every view now lays itself out for landscape on its own.
+
+    // The date the encoder is on. See CalendarDateCursor: stepping from the composed date
+    // dropped detents when the dial was turned faster than the screen recomposed.
+    val dateCursor = remember { CalendarDateCursor(selectedDate) }
+    SideEffect { dateCursor.sync(selectedDate) }
+
+    // Key focus. The encoder's keys only reach this page while the Column below holds Compose
+    // focus. It used to be requested once, on first composition, and never again, so once a trip
+    // to the tasks page and back left it without focus the dial stayed dead until a touch on the
+    // tasks tab. Now, while this is the current page and nothing else owns the encoder, focus is
+    // requested after every page change, rotation, resume, window focus gain and overlay close,
+    // and again whenever it is lost.
+    val isCalendarPageShowing = currentPage == 1
+    val configuration = LocalConfiguration.current
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeCount by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeCount++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    var hasKeyFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(
+        configuration.orientation,
+        configuration.screenWidthDp,
+        resumeCount,
+        isWindowFocused,
+        isCalendarPageShowing,
+        settledPage,
+        showSettings,
+        isPromotionDraftOpen,
+        hasKeyFocus
+    ) {
+        // Settings and the promotion sheet hold their own focus while open.
+        if (!isCalendarPageShowing || showSettings || isPromotionDraftOpen) return@LaunchedEffect
+        // A few tries, because a request made while the pager is still moving can land before
+        // this page is placed.
+        repeat(6) { attempt ->
+            delay(50L + 50L * attempt)
+            if (hasKeyFocus) return@LaunchedEffect
+            runCatching { focusRequester.requestFocus() }
         }
     }
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+    // Scheduling onto a day that has already gone is blocked with a quiet line, not the picker.
+    var showPastDayNotice by remember { mutableStateOf(false) }
+    LaunchedEffect(showPastDayNotice) {
+        if (showPastDayNotice) {
+            delay(3_000)
+            showPastDayNotice = false
+        }
     }
+    fun openTaskPicker(time: LocalDateTime, range: SlotDragRange? = null) {
+        if (time.toLocalDate().isBefore(LocalDate.now())) {
+            pendingDragRange = null
+            showPastDayNotice = true
+            return
+        }
+        pendingDragRange = range
+        showTaskPicker = true
+        taskPickerSlotTime = time
+        taskPickerFocusIndex = 0
+        taskPickerExpandedList = 0
+    }
+
+    // Only the element that has encoder focus shows the coral ring. While focus is in the
+    // header or an overlay, the selected day falls back to a neutral outline.
+    val isContentFocused = !isPlanDayFocused && !isSettingsFocused && !isViewSwitcherFocused &&
+        !isDateBarFocused && !showSettings && !showTaskPicker && !showEventAction
 
     // Reset voice error focus when entering Error state
     LaunchedEffect(voiceState) {
@@ -221,7 +296,9 @@ fun CalendarScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(LocalWallColors.current.surfaceBlack)
+            // Warm page colour, the same as the tasks page, so the tone holds across pages.
+            .background(LocalWallColors.current.surfaceBackground)
+            .onFocusChanged { hasKeyFocus = it.hasFocus }
             .focusRequester(focusRequester)
             .focusable()
             .onKeyEvent { keyEvent ->
@@ -229,6 +306,7 @@ fun CalendarScreen(
 
                 // Dismiss first-use hint on any encoder input
                 if (!hasSeenPlanDayHint) onDismissPlanDayHint()
+                if (showPastDayNotice) showPastDayNotice = false
 
                 // Voice overlay active — handle encoder navigation
                 if (voiceState !is VoiceInputState.Idle) {
@@ -561,18 +639,18 @@ fun CalendarScreen(
                 if (calendarViewMode == CalendarViewMode.MONTH) {
                     return@onKeyEvent when (keyEvent.key) {
                         Key.DirectionRight, Key.DirectionDown -> {
-                            onSelectDate(selectedDate.plusDays(1)); true
+                            onSelectDate(dateCursor.step(1)); true
                         }
                         Key.DirectionLeft, Key.DirectionUp -> {
-                            if (selectedDate.dayOfMonth == 1) {
+                            if (dateCursor.current.dayOfMonth == 1) {
                                 isViewSwitcherFocused = true
                             } else {
-                                onSelectDate(selectedDate.minusDays(1))
+                                onSelectDate(dateCursor.step(-1))
                             }
                             true
                         }
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            onDaySelectedFromGrid(selectedDate)
+                            onDaySelectedFromGrid(dateCursor.current)
                             onViewModeChange(CalendarViewMode.WEEK)
                             true
                         }
@@ -585,19 +663,19 @@ fun CalendarScreen(
                 if (calendarViewMode == CalendarViewMode.WEEK) {
                     return@onKeyEvent when (keyEvent.key) {
                         Key.DirectionRight, Key.DirectionDown -> {
-                            onSelectDate(selectedDate.plusDays(1)); true
+                            onSelectDate(dateCursor.step(1)); true
                         }
                         Key.DirectionLeft, Key.DirectionUp -> {
-                            val weekStartDate = selectedDate.with(DayOfWeek.MONDAY)
-                            if (selectedDate <= weekStartDate) {
+                            // The week view draws the Sunday-to-Saturday week holding the date.
+                            if (dateCursor.current <= weekStartOf(dateCursor.current)) {
                                 isViewSwitcherFocused = true
                             } else {
-                                onSelectDate(selectedDate.minusDays(1))
+                                onSelectDate(dateCursor.step(-1))
                             }
                             true
                         }
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            onDaySelectedFromGrid(selectedDate)
+                            onDaySelectedFromGrid(dateCursor.current)
                             onViewModeChange(CalendarViewMode.THREE_DAY)
                             true
                         }
@@ -633,13 +711,8 @@ fun CalendarScreen(
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
                             val slot = threeDaySlots.getOrNull(threeDaySelectedColumn)
                                 ?.getOrNull(threeDaySlotIndex)
-                            if (slot != null) {
-                                if (slot.events.isEmpty()) {
-                                    showTaskPicker = true
-                                    taskPickerSlotTime = slot.start
-                                    taskPickerFocusIndex = 0
-                                    taskPickerExpandedList = 0
-                                }
+                            if (slot != null && slot.events.isEmpty()) {
+                                openTaskPicker(slot.start)
                             }
                             true
                         }
@@ -652,7 +725,7 @@ fun CalendarScreen(
                         Key.DirectionUp, Key.DirectionRight -> {
                             if (isDateBarFocused) {
                                 if (isEditingDate) {
-                                    onSelectDate(selectedDate.plusDays(1))
+                                    onSelectDate(dateCursor.step(1))
                                 } else {
                                     isDateBarFocused = false
                                     isViewSwitcherFocused = true
@@ -666,7 +739,7 @@ fun CalendarScreen(
                         Key.DirectionDown, Key.DirectionLeft -> {
                             if (isDateBarFocused) {
                                 if (isEditingDate) {
-                                    onSelectDate(selectedDate.minusDays(1))
+                                    onSelectDate(dateCursor.step(-1))
                                 } else {
                                     isDateBarFocused = false
                                 }
@@ -785,7 +858,9 @@ fun CalendarScreen(
                 AccessRequiredCard(onRequestCalendarAccess = onRequestCalendarAccess)
             }
 
-            isLoading -> {
+            // Only before anything has loaded. Every date change reloads the range, and a
+            // spinner in place of the view then flashed on each detent and rebuilt the view.
+            isLoading && eventsForRange.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = LocalWallColors.current.accentPrimary)
                 }
@@ -802,6 +877,14 @@ fun CalendarScreen(
                             .clickable { onDismissCalendarError() }
                     )
                 }
+                if (showPastDayNotice) {
+                    Text(
+                        text = "That day has passed. Pick today or a later day.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LocalWallColors.current.textSecondary,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
                 AnimatedContent(
                     targetState = calendarViewMode,
                     transitionSpec = {
@@ -814,6 +897,7 @@ fun CalendarScreen(
                         CalendarViewMode.MONTH -> CalendarMonthView(
                             displayMonth = displayMonth,
                             selectedDate = selectedDate,
+                            showFocus = isContentFocused,
                             eventsForRange = eventsForRange,
                             weatherForecast = weatherForecast,
                             onDaySelected = { date ->
@@ -827,6 +911,7 @@ fun CalendarScreen(
                         CalendarViewMode.WEEK -> CalendarWeekView(
                             eventsForRange = eventsForRange,
                             selectedDate = selectedDate,
+                            showFocus = isContentFocused,
                             weatherForecast = weatherForecast,
                             onDaySelected = { date ->
                                 onDaySelectedFromGrid(date)
@@ -840,7 +925,9 @@ fun CalendarScreen(
                             startDate = selectedDate,
                             allEvents = threeDayAllEvents,
                             selectedDayOffset = threeDaySelectedColumn,
-                            selectedSlotIndex = threeDaySlotIndex,
+                            // No slot highlight while encoder focus is in the header.
+                            selectedSlotIndex = if (isContentFocused) threeDaySlotIndex else -1,
+                            showFocus = isContentFocused,
                             selectedEventId = selectedEventId,
                             taskListTitleByTaskId = taskListTitleByTaskId,
                             taskUrgencyByTaskId = taskUrgencyByTaskId,
@@ -850,10 +937,7 @@ fun CalendarScreen(
                                 )
                                 val slot = daySlots?.firstOrNull { it.start == time }
                                 if (slot != null && slot.events.isEmpty()) {
-                                    showTaskPicker = true
-                                    taskPickerSlotTime = time
-                                    taskPickerFocusIndex = 0
-                                    taskPickerExpandedList = 0
+                                    openTaskPicker(time)
                                 }
                             },
                             onEventActivated = { event ->
@@ -866,11 +950,7 @@ fun CalendarScreen(
                                 }
                             },
                             onSlotRangeSelected = { range ->
-                                pendingDragRange = range
-                                showTaskPicker = true
-                                taskPickerSlotTime = range.startTime
-                                taskPickerFocusIndex = 0
-                                taskPickerExpandedList = 0
+                                openTaskPicker(range.startTime, range)
                             },
                             weatherForecast = weatherForecast,
                             planBlocks = planBlocks,

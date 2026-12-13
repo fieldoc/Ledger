@@ -534,7 +534,9 @@ private fun WallModeContent(
                         onPlanDay = {
                             scope.launch {
                                 pagerState.animateScrollToPage(1)
-                                viewModel.setCalendarViewMode(CalendarViewMode.THREE_DAY)
+                                // The plan is shown in 3-day, but this is not the user choosing
+                                // a view, so the saved view is left alone.
+                                viewModel.setCalendarViewMode(CalendarViewMode.THREE_DAY, persist = false)
                                 viewModel.startDayOrganizer()
                             }
                         },
@@ -591,6 +593,7 @@ private fun WallModeContent(
                         lastSyncTime = uiState.lastSyncTime,
                         lastSyncSuccess = uiState.lastSyncSuccess,
                         currentPage = pagerState.currentPage,
+                        settledPage = pagerState.settledPage,
                         onSwitchPage = { pageIndex -> scope.launch { pagerState.animateScrollToPage(pageIndex) } },
                         onSelectDate = viewModel::selectCalendarDate,
                         onSelectCalendar = viewModel::selectCalendar,
@@ -676,16 +679,12 @@ private fun WallModeContent(
             }
         }
 
-        var calendarInitialized by remember { mutableStateOf(false) }
         LaunchedEffect(pagerState.currentPage, uiState.hasCalendarScope) {
             if (pagerState.currentPage == 1 && uiState.hasCalendarScope) {
-                // Always snap back to today every time the calendar tab is entered
+                // Always snap back to today every time the calendar tab is entered. The view is
+                // not touched here: it only changes when the user changes it. (This used to force
+                // Month whenever this composable started over, which undid a chosen Week.)
                 viewModel.selectCalendarDate(LocalDate.now())
-                if (!calendarInitialized) {
-                    // Default to MONTH view on first calendar entry only
-                    viewModel.setCalendarViewMode(CalendarViewMode.MONTH)
-                    calendarInitialized = true
-                }
             }
         }
 

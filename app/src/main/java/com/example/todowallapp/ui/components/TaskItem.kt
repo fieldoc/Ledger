@@ -3,12 +3,10 @@ package com.example.todowallapp.ui.components
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.urgencyColor
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -63,8 +60,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -274,17 +269,19 @@ private fun TaskItemContent(
         targetValue = when {
             isAmbientMode -> Color.Transparent
             // The focused card keeps a subtle coral fill under its glow.
-            isSelected -> lerp(colors.surfaceCard, colors.accentPrimary, 0.06f)
+            // Light theme needs a firmer fill to read from across the room; dark is unchanged.
+            isSelected -> lerp(colors.surfaceCard, colors.accentPrimary, if (colors.isDark) 0.06f else 0.10f)
             else -> Color.Transparent // borderline resting: transparent
         },
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "taskBackground"
     )
+    // Focus is checked before completion, so a focused completed task still shows its edge.
     val cardBorderColor by animateColorAsState(
         targetValue = when {
             isAmbientMode && isSelected -> colors.ambientText.copy(alpha = 0.55f)
+            isSelected -> if (colors.isDark) colors.borderFocused else colors.accentPrimary
             task.isCompleted -> colors.dividerColor
-            isSelected -> colors.borderFocused
             else -> colors.borderColor
         },
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
@@ -355,7 +352,12 @@ private fun TaskItemContent(
                         onLongClickLabel = if (onLongClick != null) "Show task options" else null
                     )
                     .background(cardBackground)
-                    .border(1.dp, cardBorderColor, cardShape)
+                    // A clear 2 dp coral edge marks light-theme focus; dark keeps its 1 dp edge.
+                    .border(
+                        if (isSelected && !isAmbientMode && !colors.isDark) 2.dp else 1.dp,
+                        cardBorderColor,
+                        cardShape
+                    )
                     .alpha(contentAlpha)
             ) {
                 // Rim Gloss (1dp highlight)

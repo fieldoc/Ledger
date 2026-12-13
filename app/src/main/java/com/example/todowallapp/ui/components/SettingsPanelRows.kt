@@ -213,7 +213,8 @@ internal fun SettingsStatusChip(text: String, isOn: Boolean) {
         Row(
             modifier = Modifier
                 .clip(shape)
-                .background(colors.planAccent.copy(alpha = if (colors.isDark) 0.20f else 0.16f))
+                .background(colors.planAccent.copy(alpha = 0.12f))
+                .border(1.dp, colors.planAccent, shape)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -224,7 +225,7 @@ internal fun SettingsStatusChip(text: String, isOn: Boolean) {
                     .background(colors.planAccent)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text(text = text, style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)
+            Text(text = text, style = MaterialTheme.typography.labelLarge, color = colors.planAccent)
         }
     } else {
         Text(
@@ -327,7 +328,7 @@ internal fun SettingsRemoveButton(onClick: () -> Unit, text: String = "Remove") 
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.error,
+        color = LocalWallColors.current.danger,
         modifier = Modifier
             .clip(shape)
             .border(1.dp, MaterialTheme.colorScheme.outline, shape)
@@ -429,7 +430,7 @@ internal fun SettingsApiKeyItem(
             Text(
                 text = error,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error
+                color = LocalWallColors.current.danger
             )
         }
     }

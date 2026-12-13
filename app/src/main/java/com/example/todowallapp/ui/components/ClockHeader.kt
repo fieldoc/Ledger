@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.components
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.mutableIntStateOf
 import com.example.todowallapp.ui.theme.LocalWallColors
 
 import androidx.compose.animation.animateColorAsState
@@ -91,9 +93,22 @@ fun ClockHeader(
     }
 
     val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
-    val dateFormatter = remember(compact) {
-        DateTimeFormatter.ofPattern(if (compact) "EEE, MMM d" else "EEEE, MMMM d", Locale.getDefault())
+    // The longest date that fits whole, never cut with an ellipsis: "Saturday, December 12",
+    // then "Saturday, Dec 12", "Sat, Dec 12" and "Dec 12". Each overflow steps down one format;
+    // a new day or a new screen width starts again from the longest.
+    val dateFormatters = remember(compact) {
+        val patterns = if (compact) {
+            listOf("EEE, MMM d", "MMM d")
+        } else {
+            listOf("EEEE, MMMM d", "EEEE, MMM d", "EEE, MMM d", "MMM d")
+        }
+        patterns.map { DateTimeFormatter.ofPattern(it, Locale.getDefault()) }
     }
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    var dateFormatIndex by remember(compact, screenWidthDp, currentTime.toLocalDate()) {
+        mutableIntStateOf(0)
+    }
+    val isLastDateFormat = dateFormatIndex >= dateFormatters.lastIndex
 
     val minutesSinceSync = lastSyncTime?.let {
         // Read so the "Synced Nm ago" text recomposes on each 30 s tick.
@@ -144,13 +159,18 @@ fun ClockHeader(
                 Spacer(modifier = Modifier.width(if (compact) 10.dp else 16.dp))
                 Column {
                     Text(
-                        text = currentTime.format(dateFormatter),
+                        text = currentTime.format(
+                            dateFormatters[dateFormatIndex.coerceAtMost(dateFormatters.lastIndex)]
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isAmbientMode) colors.ambientText.copy(alpha = 0.7f) else colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = if (isLastDateFormat) TextOverflow.Ellipsis else TextOverflow.Clip,
+                        onTextLayout = { result ->
+                            if (result.didOverflowWidth && !isLastDateFormat) dateFormatIndex++
+                        }
                     )
                     if (!isAmbientMode && syncText != null) {
                         Row(

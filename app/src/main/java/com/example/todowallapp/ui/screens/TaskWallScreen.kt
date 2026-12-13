@@ -22,7 +22,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.ScrollState
@@ -45,8 +44,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,7 +55,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,16 +77,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -274,7 +268,9 @@ fun TaskWallScreen(
     var contextMenuSubMenuOpen by remember(contextMenuTask) { mutableStateOf(false) }
     var voicePreviewFocus by remember { mutableIntStateOf(0) } // 0=Confirm, 1=Cancel
     var voiceErrorFocus by remember { mutableIntStateOf(0) } // 0=Retry, 1=Dismiss
-    var lastEncoderClickTimeMs by remember { mutableLongStateOf(0L) }
+    // Single versus double click on a focused task. All the timing rules live in the detector;
+    // the job only carries out a single click the detector has confirmed.
+    val clickDetector = remember { EncoderClickDetector() }
     var pendingClickJob by remember { mutableStateOf<Job?>(null) }
     // New overlay states
     var showSearchOverlay by remember { mutableStateOf(false) }
@@ -452,33 +448,44 @@ fun TaskWallScreen(
     }
 
     // Breadcrumb: derive current folder name and task title from focus state
+    // Segments, outermost first: list, then the parent task when the focused task is a subtask,
+    // then the focused task. Null when focus is not on a task (header buttons, folder headers).
     val breadcrumbInfo by remember(focusOrder, focusIndexByKey, sectionModels) {
         derivedStateOf {
             val node = selectedFocusKey
                 ?.let { key -> focusIndexByKey[key] }
                 ?.let(focusOrder::getOrNull)
-            if (node == null || node.type == FocusNodeType.SETTINGS_BUTTON || node.type == FocusNodeType.VOICE_BUTTON || node.type == FocusNodeType.SEARCH_BUTTON) {
+            val task = node?.task
+            if (node == null || task == null || task.title.isEmpty() ||
+                node.type == FocusNodeType.SETTINGS_BUTTON || node.type == FocusNodeType.VOICE_BUTTON || node.type == FocusNodeType.SEARCH_BUTTON
+            ) {
                 null
             } else {
-                val folderName = sectionModels.firstOrNull { it.taskList.id == node.folderId }?.taskList?.title ?: ""
-                val taskTitle = node.task?.title ?: ""
-                folderName to taskTitle
+                val section = sectionModels.firstOrNull { it.taskList.id == node.folderId }
+                val parentTitle = task.parentId?.let { parentId ->
+                    section?.pendingGroups?.firstOrNull { it.parent.id == parentId }?.parent?.title
+                }
+                listOfNotNull(
+                    section?.taskList?.title?.takeIf { it.isNotEmpty() },
+                    parentTitle?.takeIf { it.isNotEmpty() },
+                    task.title
+                )
             }
         }
     }
 
-    // Breadcrumb auto-hide: fade in on focus change, fade out after 3 s. Its line is always laid
-    // out, so showing or hiding it never moves the rest of the screen. The last text is kept so
-    // it can fade out instead of vanishing.
-    var lastBreadcrumb by remember { mutableStateOf<Pair<String, String>?>(null) }
-    LaunchedEffect(selectedFocusKey) {
+    // Breadcrumb: stays visible for as long as a task has focus, and fades out only when focus
+    // moves off the tasks. Its line is always laid out, so showing or hiding it never moves the
+    // rest of the screen. The last text is kept so it can fade out instead of vanishing.
+    var lastBreadcrumb by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(breadcrumbInfo) {
         val info = breadcrumbInfo
-        if (info != null && info.second.isNotEmpty()) {
+        if (info != null) {
             lastBreadcrumb = info
             breadcrumbVisible.animateTo(1f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
-            delay(3000)
+        } else {
+            breadcrumbVisible.animateTo(0f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
         }
-        breadcrumbVisible.animateTo(0f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
     }
 
     LaunchedEffect(sectionModels) {
@@ -551,9 +558,14 @@ fun TaskWallScreen(
         }
     }
 
+    // Every overlay that owns the encoder holds the wall awake, not only settings, voice and the
+    // day planner. The context menu, task detail, search, recurrence picker and reorder used to
+    // let the 30 s idle timer run out underneath them, and the next click was then eaten as a
+    // wake click (see the click handling in onKeyEvent).
     AmbientTierEffects(
         state = ambient,
-        isAnyOverlayOpen = isAnyOverlayOpen,
+        isAnyOverlayOpen = isAnyOverlayOpen || contextMenuTask != null || showDetailOverlay ||
+            showSearchOverlay || showRecurrencePicker || reorderModeTaskId != null,
         sleepStartHour = sleepStartHour,
         sleepEndHour = sleepEndHour,
         lightMonitoringEnabled = ambientLightMonitoringEnabled
@@ -790,21 +802,34 @@ fun TaskWallScreen(
         if (!isTasksPageShowing || showSettings || externalOverlayOpen) return@LaunchedEffect
         // Let the new layout settle first, so the request lands on the attached Box.
         delay(50)
-        runCatching { focusRequester.requestFocus() }
+        try {
+            focusRequester.requestFocus()
+        } catch (notAttached: IllegalStateException) {
+            // The Box is not attached yet. The next trigger above asks again.
+        }
     }
 
     LaunchedEffect(ambient.tier) {
         onAmbientChange(ambient.tier != AmbientTier.ACTIVE, ambient.tier == AmbientTier.SLEEP)
     }
 
-    // The click (or turn) that wakes the wall from either ambient tier must only wake it. The
-    // key-up that follows a waking key-down is swallowed too, so it cannot trigger undo.
-    var swallowWakeKeyUp by remember { mutableStateOf(false) }
+    // A key-down this screen swallowed (a wake, the tail of a double-click, an undo) must not
+    // have its key-up act either. Every action here runs on key-down.
+    var swallowNextKeyUp by remember { mutableStateOf(false) }
+    // Read at the moment the deferred single click fires, not when the click arrived.
+    val modalOverlayOpenNow by rememberUpdatedState(isModalOverlayOpen)
+
+    fun cancelPendingClickJob() {
+        pendingClickJob?.cancel()
+        pendingClickJob = null
+    }
 
     val screenAlpha by animateFloatAsState(
         targetValue = when (ambient.tier) {
             AmbientTier.ACTIVE -> 1f
-            AmbientTier.QUIET -> 0.42f
+            // Dark stays at 0.42. In light theme the same fade leaves text near 1.5:1 to 2.6:1 on the
+            // page, so it fades less: textSecondary reaches 3.4:1 and textPrimary 8.6:1 at 0.8.
+            AmbientTier.QUIET -> if (colors.isDark) 0.42f else 0.8f
             AmbientTier.SLEEP -> 0f
         },
         animationSpec = tween(durationMillis = 1000),
@@ -845,28 +870,55 @@ fun TaskWallScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onKeyEvent { keyEvent ->
+                // Event time on the uptime clock, so a wall-clock adjustment cannot skew the window.
+                val eventTimeMs = keyEvent.nativeKeyEvent.eventTime
+                val isClickDown = keyEvent.type == KeyEventType.KeyDown &&
+                    (keyEvent.key in CONFIRM_KEYS || keyEvent.key == Key.Spacebar || keyEvent.key == Key.DirectionCenter)
                 // Ambient wake: the first input of any kind only wakes the screen. A click must
-                // not act on the hidden focused task and a turn must not move focus. Reads the
-                // tier at event time rather than from composition.
+                // not act on the hidden focused task and a turn must not move focus. A click that
+                // follows inside the double-click window is the second half of the same gesture
+                // and is swallowed too (the detector's guard). Reads the tier at event time.
                 if (ambient.tier != AmbientTier.ACTIVE) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
-                        pendingClickJob?.cancel()
-                        pendingClickJob = null
-                        lastEncoderClickTimeMs = 0L
-                        swallowWakeKeyUp = true
+                        cancelPendingClickJob()
+                        if (isClickDown) clickDetector.onClickConsumed(eventTimeMs) else clickDetector.cancelArmed()
+                        swallowNextKeyUp = true
                         wakeUp()
                     }
                     return@onKeyEvent true
                 }
-                if (swallowWakeKeyUp && keyEvent.type == KeyEventType.KeyUp) {
-                    swallowWakeKeyUp = false
+                if (swallowNextKeyUp && keyEvent.type == KeyEventType.KeyUp) {
+                    swallowNextKeyUp = false
                     return@onKeyEvent true
                 }
-                if (keyEvent.type == KeyEventType.KeyDown) swallowWakeKeyUp = false
-                // Undo toast intercept: Enter while undo is visible triggers undo
-                if (undoVisible && !isModalOverlayOpen && keyEvent.type == KeyEventType.KeyUp && keyEvent.key in CONFIRM_KEYS) {
+                if (keyEvent.type == KeyEventType.KeyDown) {
+                    swallowNextKeyUp = false
+                    // Any input keeps the wall awake, overlays included.
+                    wakeUp()
+                }
+                // The tail of a click gesture that was already used (wake, double-click, overlay
+                // row, undo, non-task row) is ignored wherever it lands.
+                if (isClickDown && clickDetector.isGuarded(eventTimeMs)) {
+                    cancelPendingClickJob()
+                    clickDetector.onClickConsumed(eventTimeMs)
+                    swallowNextKeyUp = true
+                    return@onKeyEvent true
+                }
+                // Undo toast intercept: a click while undo is visible undoes and does nothing else.
+                // It acts on key-down and swallows the key-up; it used to undo on key-up while
+                // the key-down had already armed a completion of the focused task.
+                if (undoVisible && !isModalOverlayOpen && isClickDown) {
+                    cancelPendingClickJob()
+                    clickDetector.onClickConsumed(eventTimeMs)
+                    swallowNextKeyUp = true
                     onUndo()
                     return@onKeyEvent true
+                }
+                // A click that an overlay below will use (run a row, close it) is not the first
+                // click of a pair on the list behind it.
+                if (isClickDown && isModalOverlayOpen) {
+                    cancelPendingClickJob()
+                    clickDetector.onClickConsumed(eventTimeMs)
                 }
                 // Day organizer key handling — consume all keys when day planner is active
                 if (dayOrganizerState !is DayOrganizerState.Idle) {
@@ -1170,33 +1222,51 @@ fun TaskWallScreen(
                 when (keyEvent.type) {
                     KeyEventType.KeyDown -> {
                         when (keyEvent.key) {
-                            Key.DirectionUp, Key.DirectionRight -> { navigateUp(); true }
-                            Key.DirectionDown, Key.DirectionLeft -> { navigateDown(); true }
+                            // A turn is a new gesture: a waiting first click is dropped, so it can
+                            // never complete whichever task the turn moved focus to.
+                            Key.DirectionUp, Key.DirectionRight -> {
+                                cancelPendingClickJob(); clickDetector.cancelArmed(); navigateUp(); true
+                            }
+                            Key.DirectionDown, Key.DirectionLeft -> {
+                                cancelPendingClickJob(); clickDetector.cancelArmed(); navigateDown(); true
+                            }
                             Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
                                 val focusedNode = selectedFocusKey?.let(focusIndexByKey::get)?.let(focusOrder::getOrNull)
-                                if (focusedNode?.task != null) {
-                                    // Task focused — use double-click detection
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastEncoderClickTimeMs < DOUBLE_CLICK_WINDOW_MS) {
-                                        // Double-click: open context menu
-                                        pendingClickJob?.cancel()
-                                        pendingClickJob = null
-                                        lastEncoderClickTimeMs = 0L
-                                        contextMenuTask = focusedNode.task
-                                        contextMenuSelectedIndex = 0
-                                        performAppHaptic(view, context, AppHapticPattern.CONFIRM)
-                                    } else {
-                                        // First click: delay to allow double-click window
-                                        lastEncoderClickTimeMs = now
-                                        pendingClickJob?.cancel()
-                                        pendingClickJob = clickScope.launch {
-                                            delay(DOUBLE_CLICK_WINDOW_MS)
-                                            selectCurrent()
-                                            lastEncoderClickTimeMs = 0L
+                                if (focusedNode?.task != null && !isViewSwitcherFocused) {
+                                    when (clickDetector.onTaskClick(eventTimeMs)) {
+                                        EncoderClickDetector.Decision.DOUBLE -> {
+                                            cancelPendingClickJob()
+                                            contextMenuTask = focusedNode.task
+                                            contextMenuSelectedIndex = 0
+                                            performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+                                        }
+                                        EncoderClickDetector.Decision.ARM -> {
+                                            val armedAt = eventTimeMs
+                                            cancelPendingClickJob()
+                                            pendingClickJob = clickScope.launch {
+                                                delay(DOUBLE_CLICK_WINDOW_MS)
+                                                // Complete only if this click is still the armed
+                                                // one and nothing has taken over the encoder since.
+                                                if (clickDetector.onWindowElapsed(armedAt) &&
+                                                    ambient.tier == AmbientTier.ACTIVE &&
+                                                    !modalOverlayOpenNow
+                                                ) {
+                                                    selectCurrent()
+                                                }
+                                            }
+                                        }
+                                        EncoderClickDetector.Decision.SWALLOW -> {
+                                            cancelPendingClickJob()
+                                            swallowNextKeyUp = true
                                         }
                                     }
                                 } else {
-                                    // Non-task node (voice, search, settings, folder header) — instant click
+                                    // Non-task row (view switcher, voice, search, settings, folder
+                                    // header) acts at once. Its click is consumed, so a quick second
+                                    // click cannot land as a fresh click on whatever it focuses next
+                                    // (a folder header click moves focus onto that folder's first task).
+                                    cancelPendingClickJob()
+                                    clickDetector.onClickConsumed(eventTimeMs)
                                     selectCurrent()
                                 }
                                 true
@@ -1313,20 +1383,55 @@ fun TaskWallScreen(
             ) {
                 val crumb = lastBreadcrumb
                 Text(
-                    text = if (crumb == null) AnnotatedString("") else buildAnnotatedString {
-                        withStyle(SpanStyle(color = colors.accentPrimary)) {
-                            append(crumb.first)
-                        }
-                        append(" \u203A ")
-                        append(crumb.second)
-                    },
+                    text = if (crumb == null) "" else breadcrumbText(crumb),
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.textMuted,
+                    color = colors.textSecondary,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.graphicsLayer { alpha = breadcrumbVisible.value }
                 )
+            }
+
+            // Active search and filters, as a row in the column (not an overlay), so it can never sit
+            // on top of the header. It appears only while a search or filter is on.
+            if (isSearchActive) {
+                val filterLabel = buildString {
+                    if (searchQuery != null) append("\"$searchQuery\" ")
+                    if (activeFilters.isNotEmpty()) {
+                        append(activeFilters.joinToString(" \u00B7 ") { filter ->
+                            when (filter) {
+                                TaskFilter.OVERDUE -> "Overdue"
+                                TaskFilter.DUE_TODAY -> "Due today"
+                                TaskFilter.DUE_THIS_WEEK -> "Due this week"
+                                TaskFilter.HIGH_PRIORITY -> "High priority"
+                                TaskFilter.RECURRING -> "Recurring"
+                            }
+                        })
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .background(colors.surfaceElevated, MaterialTheme.shapes.medium)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = filterLabel.trim(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             when {
@@ -1340,6 +1445,10 @@ fun TaskWallScreen(
                         verticalArrangement = Arrangement.spacedBy(dims.folderSpacing),
                         modifier = Modifier
                             .fillMaxSize()
+                            // The page dots (drawn by MainActivity) sit 8 dp up from the bottom edge and
+                            // are 14 dp tall. Ending the list above them keeps any focused row, and the
+                            // Completed label, clear of the dots.
+                            .padding(bottom = PageDotsClearance)
                             .then(
                                 if (dims.contentMaxWidth != Dp.Unspecified)
                                     Modifier.widthIn(max = dims.contentMaxWidth)
@@ -1494,42 +1603,6 @@ fun TaskWallScreen(
             }
         )
 
-        // Active filter indicator
-        if (isSearchActive) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 56.dp)
-            ) {
-                val filterLabel = buildString {
-                    append("\uD83D\uDD0D ")
-                    if (searchQuery != null) append("\"$searchQuery\" ")
-                    if (activeFilters.isNotEmpty()) {
-                        append(activeFilters.joinToString(" \u00B7 ") { filter ->
-                            when (filter) {
-                                TaskFilter.OVERDUE -> "Overdue"
-                                TaskFilter.DUE_TODAY -> "Due today"
-                                TaskFilter.DUE_THIS_WEEK -> "Due this week"
-                                TaskFilter.HIGH_PRIORITY -> "High priority"
-                                TaskFilter.RECURRING -> "Recurring"
-                            }
-                        })
-                    }
-                }
-                Text(
-                    text = filterLabel.trim(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.textMuted,
-                    modifier = Modifier
-                        .background(
-                            colors.surfaceElevated.copy(alpha = 0.9f),
-                            MaterialTheme.shapes.medium
-                        )
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                )
-            }
-        }
-
         // Voice overlay — renders when voice state is not Idle
         TaskWallVoiceOverlay(
             voiceState = voiceState,
@@ -1632,3 +1705,30 @@ fun TaskWallScreen(
         }
     }
 }
+
+/**
+ * List, parent and task joined with a chevron, kept to about [maxChars] so it fits one line. The
+ * middle (the parent task) is shortened first with an ellipsis, then the list name, and the
+ * focused task's own title last.
+ */
+private fun breadcrumbText(parts: List<String>, maxChars: Int = 70): String {
+    val separator = " \u203A "
+    val shown = parts.toMutableList()
+    fun total() = shown.sumOf { it.length } + separator.length * (shown.size - 1)
+    val order = buildList {
+        if (shown.size == 3) add(1)
+        add(0)
+        add(shown.lastIndex)
+    }
+    for (i in order) {
+        val over = total() - maxChars
+        if (over <= 0) break
+        val minKeep = if (i == shown.lastIndex) 12 else 6
+        val keep = (shown[i].length - over - 1).coerceAtLeast(minKeep)
+        if (keep < shown[i].length) shown[i] = shown[i].take(keep).trimEnd() + "\u2026"
+    }
+    return shown.joinToString(separator)
+}
+
+/** Space kept free at the bottom of the task list for the page dots: 8 dp margin, 14 dp dots, 14 dp air. */
+private val PageDotsClearance = 36.dp

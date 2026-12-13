@@ -101,7 +101,9 @@ fun Calendar3DayView(
     onSlotRangeSelected: (SlotDragRange) -> Unit = {},
     weatherForecast: Map<LocalDate, WeatherCondition> = emptyMap(),
     planBlocks: List<PlanBlock> = emptyList(),
-    recentlyCreatedEventIds: Set<String> = emptySet()
+    recentlyCreatedEventIds: Set<String> = emptySet(),
+    /** False while encoder focus is in the header: the selected column is outlined in a neutral colour, not coral. */
+    showFocus: Boolean = true
 ) {
     val colors = LocalWallColors.current
     val dims = rememberLayoutDimensions()
@@ -173,7 +175,11 @@ fun Calendar3DayView(
         if (currentTime.hour < START_HOUR) return@LaunchedEffect
         val currentSlotIdx = ((currentTime.hour - START_HOUR) * 2 + currentTime.minute / 30)
             .coerceIn(0, slotCount - 1)
-        listState.scrollToItem(maxOf(0, currentSlotIdx - 2))
+        // Land on a half-hour row. The top row's own top line sits on the list edge, so an hour
+        // label centred on it would be cut in half; a half-hour row has no label there.
+        var target = maxOf(0, currentSlotIdx - 2)
+        if (target > 0 && target % 2 == 0) target -= 1
+        listState.scrollToItem(target)
     }
 
     val dragRange: SlotDragRange? = if (isDragging && dragDayColumn in daySlots.indices) {
@@ -204,8 +210,8 @@ fun Calendar3DayView(
 
     // Halo alphas are tuned per theme. Dark backgrounds need slightly more accent
     // to read; light backgrounds make even small alphas feel saturated.
-    val haloAlphaEdge = if (colors.isDark) 0.10f else 0.05f
-    val haloAlphaMid = if (colors.isDark) 0.06f else 0.025f
+    val haloAlphaEdge = if (!showFocus) 0f else if (colors.isDark) 0.10f else 0.05f
+    val haloAlphaMid = if (!showFocus) 0f else if (colors.isDark) 0.06f else 0.025f
     val haloBorderAlpha = if (colors.isDark) 0.15f else 0.20f
     val focusedHeaderBorderAlpha = if (colors.isDark) 0.40f else 0.45f
 
@@ -225,7 +231,7 @@ fun Calendar3DayView(
                 val headerShape = MaterialTheme.shapes.extraSmall
                 // Focused header: surfaceCard base + a subtle accent overlay so the swatch
                 // reads in both themes without hardcoded hex.
-                val focusedHeaderTintAlpha = if (colors.isDark) 0.10f else 0.07f
+                val focusedHeaderTintAlpha = if (!showFocus) 0f else if (colors.isDark) 0.10f else 0.07f
                 val headerModifier = if (isSelectedDay) {
                     Modifier
                         .weight(1f)
@@ -237,7 +243,7 @@ fun Calendar3DayView(
                         )
                         .border(
                             1.dp,
-                            colors.accentPrimary.copy(alpha = focusedHeaderBorderAlpha),
+                            if (showFocus) colors.accentPrimary.copy(alpha = focusedHeaderBorderAlpha) else colors.borderColor,
                             headerShape
                         )
                         .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -279,7 +285,7 @@ fun Calendar3DayView(
                         WeatherIcon(
                             condition = weatherCondition,
                             tint = colors.calendarTextSecondary,
-                            size = 14.dp,
+                            size = 18.dp,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
@@ -308,7 +314,7 @@ fun Calendar3DayView(
                         )
                         .border(
                             1.dp,
-                            colors.accentPrimary.copy(alpha = haloBorderAlpha),
+                            if (showFocus) colors.accentPrimary.copy(alpha = haloBorderAlpha) else colors.borderColor,
                             MaterialTheme.shapes.extraSmall
                         )
                 )
@@ -389,7 +395,7 @@ fun Calendar3DayView(
                 userScrollEnabled = !isDragging,
                 // Room above the first row so its hour label, centred on the row's top line,
                 // is not clipped.
-                contentPadding = PaddingValues(top = 8.dp),
+                contentPadding = PaddingValues(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 items(

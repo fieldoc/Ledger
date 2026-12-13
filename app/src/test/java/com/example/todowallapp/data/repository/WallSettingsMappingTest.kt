@@ -3,6 +3,7 @@ package com.example.todowallapp.data.repository
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.ThemeMode
 import org.junit.Assert.assertEquals
@@ -90,5 +91,29 @@ class WallSettingsMappingTest {
         assertEquals("has_seen_plan_day_hint", WallSettingsKeys.hasSeenPlanDayHint.name)
         assertEquals("gemini_grounding_enabled", WallSettingsKeys.groundingEnabled.name)
         assertEquals("energy_profile", WallSettingsKeys.energyProfile.name)
+    }
+
+    @Test
+    fun `calendar view starts as month when nothing is stored`() {
+        assertEquals(CalendarViewMode.MONTH, emptyPreferences().toWallSettings().calendarViewMode)
+    }
+
+    @Test
+    fun `stored calendar view is read back`() {
+        val prefs: Preferences = mutablePreferencesOf(WallSettingsKeys.calendarViewMode to "WEEK")
+
+        assertEquals(CalendarViewMode.WEEK, prefs.toWallSettings().calendarViewMode)
+    }
+
+    @Test
+    fun `unknown stored calendar view falls back to month`() {
+        val prefs: Preferences = mutablePreferencesOf(WallSettingsKeys.calendarViewMode to "AGENDA")
+
+        assertEquals(CalendarViewMode.MONTH, prefs.toWallSettings().calendarViewMode)
+    }
+
+    @Test
+    fun `calendar view key name is fixed`() {
+        assertEquals("calendar_view_mode", WallSettingsKeys.calendarViewMode.name)
     }
 }

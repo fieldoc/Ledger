@@ -69,6 +69,88 @@ internal const val SettingsButtonKey = "settings-button"
 
 /** Double-click detection window in ms. Tune this after testing on physical encoder hardware. */
 internal const val DOUBLE_CLICK_WINDOW_MS = 350L
+
+/**
+ * Reads encoder clicks on a focused task as a single click (complete the task, once the window
+ * has passed) or a double click (open the context menu). A wrong reading changes the owner's real
+ * data, so this is a small explicit state machine with no Compose or clock dependency: callers
+ * pass event times, and tests drive it with fake ones.
+ *
+ * Two pieces of state:
+ * - armed: a first click is waiting for the window to pass. A second task click inside the
+ *   window turns it into a double click; [onWindowElapsed] turns it into a single click.
+ * - guard: the tail of a click that was already used for something else (it woke the wall, ran
+ *   an overlay row, closed an overlay, undid, acted on a non-task row, or opened the menu). Any
+ *   click inside the window after that is the same gesture and is swallowed, and each swallowed
+ *   click extends the guard. This is what stops the second half of a double-click from landing
+ *   on the list as a fresh single click.
+ */
+internal class EncoderClickDetector(private val windowMs: Long = DOUBLE_CLICK_WINDOW_MS) {
+
+    enum class Decision {
+        /** First click of a possible pair. Wait for [onWindowElapsed] before acting. */
+        ARM,
+        /** Second click inside the window: open the context menu. Never complete. */
+        DOUBLE,
+        /** Tail of an earlier gesture: do nothing. */
+        SWALLOW
+    }
+
+    private var armedAtMs: Long? = null
+    private var guardUntilMs: Long = Long.MIN_VALUE
+
+    /** The time of the waiting first click, or null when nothing is armed. */
+    val armedClickAtMs: Long? get() = armedAtMs
+
+    fun isGuarded(nowMs: Long): Boolean = nowMs < guardUntilMs
+
+    /** A click while a task has focus and no overlay owns the encoder. */
+    fun onTaskClick(nowMs: Long): Decision {
+        if (isGuarded(nowMs)) {
+            armedAtMs = null
+            guardUntilMs = nowMs + windowMs
+            return Decision.SWALLOW
+        }
+        val first = armedAtMs
+        return if (first != null && nowMs - first < windowMs) {
+            armedAtMs = null
+            guardUntilMs = nowMs + windowMs
+            Decision.DOUBLE
+        } else {
+            armedAtMs = nowMs
+            Decision.ARM
+        }
+    }
+
+    /**
+     * A click that something other than the task list used. Cancels any armed click and starts
+     * the guard. Returns true when the click was itself the tail of an earlier gesture, so the
+     * caller should ignore it rather than act.
+     */
+    fun onClickConsumed(nowMs: Long): Boolean {
+        val wasGuarded = isGuarded(nowMs)
+        armedAtMs = null
+        guardUntilMs = nowMs + windowMs
+        return wasGuarded
+    }
+
+    /**
+     * The deferred single click for the click armed at [clickAtMs] is due. True exactly once, and
+     * only if that click is still the armed one (a second click, a turn, a wake or an overlay
+     * click since then cancels it).
+     */
+    fun onWindowElapsed(clickAtMs: Long): Boolean {
+        if (armedAtMs != clickAtMs) return false
+        armedAtMs = null
+        return true
+    }
+
+    /** A turn of the encoder: a new gesture, so a waiting first click is dropped, not completed. */
+    fun cancelArmed() {
+        armedAtMs = null
+    }
+}
+
 /** [currentHour] is a parameter so tests can pin the clock; production callers use the default. */
 internal fun isInSleepSchedule(startHour: Int, endHour: Int, currentHour: Int = LocalTime.now().hour): Boolean {
     return if (startHour > endHour) {

@@ -608,7 +608,7 @@ fun SettingsPanel(
                 SettingsRow(
                     modifier = rowModifier(SettingsItemType.SIGN_OUT),
                     label = "Sign out",
-                    labelColor = MaterialTheme.colorScheme.error,
+                    labelColor = colors.danger,
                     isFocused = focusedItem == SettingsItemType.SIGN_OUT,
                     onClick = {
                         select(SettingsItemType.SIGN_OUT)
@@ -619,7 +619,7 @@ fun SettingsPanel(
                         Text(
                             text = "Click again to sign out",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
+                            color = colors.danger
                         )
                     }
                 }
