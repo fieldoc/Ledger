@@ -4,9 +4,7 @@ import com.example.todowallapp.ui.theme.LocalWallColors
 
 import android.annotation.SuppressLint
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +76,8 @@ fun TaskPickerOverlay(
                     tasks.forEach { add(PickerItem.TaskRow(it)) }
                 }
             }
+            // Always the last focusable row, so the encoder can leave without scheduling.
+            add(PickerItem.Close)
         }
     }
 
@@ -91,7 +92,7 @@ fun TaskPickerOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.36f))
+            .background(LocalWallColors.current.scrim)
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -106,23 +107,11 @@ fun TaskPickerOverlay(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Pick a task to schedule",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = LocalWallColors.current.textPrimary
-                )
-                Text(
-                    text = "Close",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LocalWallColors.current.textSecondary,
-                    modifier = Modifier.clickable(onClick = onDismiss)
-                )
-            }
+            Text(
+                text = "Pick a task to schedule",
+                style = MaterialTheme.typography.titleLarge,
+                color = LocalWallColors.current.textPrimary
+            )
 
             LazyColumn(
                 state = listState,
@@ -154,12 +143,18 @@ fun TaskPickerOverlay(
                                 }
                             )
                         }
+                        is PickerItem.Close -> {
+                            PickerCloseRow(
+                                isFocused = index == focusedIndex,
+                                onClick = onDismiss
+                            )
+                        }
                     }
                 }
             }
 
             Text(
-                text = "Twist to browse \u2022 Click to schedule",
+                text = "Turn to browse, click to schedule or close",
                 style = MaterialTheme.typography.labelSmall,
                 color = LocalWallColors.current.textMuted,
                 modifier = Modifier.padding(top = 8.dp)
@@ -169,15 +164,19 @@ fun TaskPickerOverlay(
 }
 
 /**
- * Returns the total number of focusable items in the accordion picker.
- * Includes list headers + tasks in the currently expanded list only.
+ * Returns the total number of focusable items in the accordion picker: list headers, the tasks
+ * in the currently expanded list, and the Close row, which is always last.
  */
 fun taskPickerFocusableCount(tasksByList: List<Pair<String, List<Task>>>, expandedListIndex: Int): Int {
     val nonEmptyLists = tasksByList.filter { it.second.isNotEmpty() }
     val headerCount = nonEmptyLists.size
     val expandedTaskCount = nonEmptyLists.getOrNull(expandedListIndex)?.second?.size ?: 0
-    return headerCount + expandedTaskCount
+    return headerCount + expandedTaskCount + 1
 }
+
+/** Focus index of the Close row, the last focusable row in the picker. */
+fun taskPickerCloseIndex(tasksByList: List<Pair<String, List<Task>>>, expandedListIndex: Int): Int =
+    taskPickerFocusableCount(tasksByList, expandedListIndex) - 1
 
 /**
  * Resolves whether the focused index points to a task row.
@@ -260,10 +259,7 @@ private fun PickerListHeader(
     )
     val chevronRotation by animateFloatAsState(
         targetValue = if (isExpanded) 0f else -90f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        animationSpec = tween(WallAnimations.SHORT),
         label = "chevron"
     )
     val headerShape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
@@ -353,7 +349,44 @@ private fun TaskPickerRow(
     }
 }
 
+/** The Close row: reachable by rotation like any other row, activated by click. */
+@Composable
+private fun PickerCloseRow(
+    isFocused: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalWallColors.current
+    val shape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
+    val bg by animateColorAsState(
+        targetValue = if (isFocused) colors.accentPrimary.copy(alpha = 0.12f) else Color.Transparent,
+        animationSpec = tween(WallAnimations.SHORT),
+        label = "closeRowBg"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .background(bg, shape)
+            .border(
+                if (isFocused) 1.5.dp else 1.dp,
+                if (isFocused) colors.accentPrimary else colors.borderColor,
+                shape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "Close",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (isFocused) colors.textPrimary else colors.textSecondary
+        )
+    }
+}
+
 private sealed class PickerItem {
     data class ListHeader(val listName: String, val listIndex: Int, val taskCount: Int) : PickerItem()
     data class TaskRow(val task: Task) : PickerItem()
+    object Close : PickerItem()
 }

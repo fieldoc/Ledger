@@ -23,7 +23,7 @@
 | Task title | Displayed | Up to 2 lines, ellipsis overflow |
 | Task notes | Displayed | Single line below title, secondary color, hidden when completed |
 | Due date badge | Displayed | Relative labels ("Today", "Tomorrow", "Mon 3/15"), color-coded by urgency |
-| Urgency color bar | Left edge (8dp) | Gradient bar changes color: normal / due-soon (yellow) / due-today (orange) / overdue (red) |
+| Urgency color bar | Left edge (8dp) | Gradient bar changes color: normal / due-soon / due-today / overdue, three strengths of amber, brightest for overdue |
 | Completed tasks section | Automatic | Completed tasks drift to bottom of list into a "Completed" folder |
 | Completed visual state | Automatic | Strikethrough text, 35% opacity fade |
 
@@ -191,7 +191,7 @@
 
 | Feature | Trigger | Details |
 |---------|---------|---------|
-| Initiate promotion | Context menu → "Schedule Task" on any pending task | Opens promotion draft UI |
+| Initiate promotion | Context menu → "Schedule task" on any pending task | Opens promotion draft UI |
 | Duration cycling | Encoder rotate in promotion draft | Cycles through 15min, 30min, 1hr, 2hr options |
 | Time adjustment | Encoder rotate on time field | Shifts start time forward/backward |
 | Calendar selection | Encoder navigate to calendar picker | Choose target Google Calendar |
@@ -283,8 +283,8 @@
 
 | Feature | Trigger | Details |
 |---------|---------|---------|
-| Dark theme | Default | Scandinavian muted dark palette |
-| Light theme | Settings toggle | Full light palette variant |
+| Dark theme | Default | Warm near-black surfaces with a coral accent and amber urgency ("Coral grouped") |
+| Light theme | Settings toggle | Warm grey screen with white cards and a deep coral accent |
 | Auto theme | Settings → Auto mode | Switches based on configurable light hours (e.g., 8am–6pm) |
 | Light hours config | Settings panel | Set start/end hour for daily light theme window |
 
@@ -415,10 +415,13 @@
 
 | Feature | Details |
 |---------|---------|
-| Touch gestures | Tap, long-press, swipe all recognized |
-| Touch-friendly spacing | Larger hit targets for finger input |
-| Pager navigation | Swipe between Tasks and Calendar pages |
-| One-tap voice | Single tap on mic area starts voice capture |
+| Three bottom tabs | Today, Lists and Settings. Picking a tab, or Back, closes an open list page |
+| Today tab | Date and sync line, an "Add something" card (Speak, Scan), then Overdue, Due today and Coming up across all lists. When nothing is due, a "Next up" row names one task. No calendar and no day planning on the phone |
+| Lists tab | Every Google Tasks list as a grouped row with its open count; opening one shows its full subtask hierarchy |
+| Settings tab | Page of grouped rows; the Claude key, weather and sleep schedule are in sections that start closed |
+| Task actions | Tap to complete, long-press to delete (with confirmation) |
+| Undo | Snackbar with Undo after completing a task |
+| One-tap voice | The filled Speak button on the Today tab starts voice capture |
 
 </details>
 

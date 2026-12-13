@@ -8,7 +8,7 @@ The test for any new feature: *does it remove a specific kind of mental overhead
 
 Two modes are chosen at first launch (`ModeSelectorScreen`, saved by `ModePreferenceRepository`):
 - **WALL**: immersive kiosk driven by a rotary encoder (`TaskWallScreen`).
-- **PHONE**: touch-first UI with a capture bar and bottom sheets (`PhoneHomeScreen`).
+- **PHONE**: touch-first UI with three bottom tabs, Today, Lists and Settings (`PhoneRoot`). It has no calendar and no day planner.
 
 ## Hard constraint: the encoder has three inputs
 
@@ -35,14 +35,18 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - Voice commands (add, complete, delete, amend) run through `VoiceCommandExecutor`, shared by both ViewModels. Pure list logic is in `viewmodel/TaskListOps.kt`, wall settings in `WallSettingsRepository`.
 
 - `TaskWallUiState` is the single source of truth, with separate flows for voice input, the day organizer, undo, settings and online status.
-- Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion and 8 s for an accepted day plan.
+- Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion and 8 s for an accepted day plan. On the phone, undo is a snackbar.
+- Phone mode's screens are `PhoneTodayScreen`, `PhoneListsScreen` and `PhoneSettingsScreen` under `PhoneRoot`. They are built from the shared components in `ui/components/Shared.kt` (`AppCard`, `GroupedRow`, `SectionHeader` and so on).
 - Sync runs every 5 min. `getTasks` pages through every result, so there is no 100-task cap.
 - Calendar has three views: `MONTH` (default), `WEEK` and `THREE_DAY`. `CalendarScreen` is called from `MainActivity.kt`, not from `TaskWallScreen.kt`.
 - Kiosk mode in `MainActivity` re-applies immersive mode and keep-screen-on in `onResume` and `onWindowFocusChanged`.
 
 ## Gotchas
 
-- The warm accent colour is `WallColors.accentWarm`. There is no `urgencyWarm`. Urgency tokens are `urgencyOverdue`, `urgencyDueToday`, `urgencyDueSoon` and `urgencyOverdueSubtle`.
+- The accent is coral (`WallColors.accentPrimary`), used only for the focus glow and the one main action. Urgency is three strengths of amber, never coral: `urgencyOverdue`, `urgencyDueToday`, `urgencyDueSoon` and `urgencyOverdueSubtle`. `accentWarm` is a light coral for completed states and structure. There is no `urgencyWarm`. Text on the voice and planning scrims uses `scrim`, `onScrim` and `onScrimMuted`; text on an accent fill uses `onAccent`.
+- The wall reads colours from `WallColors`. Phone screens take colours from `MaterialTheme.colorScheme`, text styles from `MaterialTheme.typography` and sizes from `Spacing`, with no raw hex or literal sp. Urgency colours on the phone still come from `WallColors`.
+- The font is Inter, bundled in `res/font`. `LedgerTheme(phone = ...)` picks `PhoneTypography` (compact) or `WallTypography` (larger, for reading across a room).
+- Every wall overlay must be closable and fully usable with rotate and click. Check this for any new overlay.
 - Times are parsed in `ZoneId.systemDefault()`. Due dates are `LocalDate`; completed and updated times are `LocalDateTime`. Core library desugaring is on for `java.time` below API 26.
 - Google sign-in needs the SHA-1 of both debug and release keystores registered in Google Cloud Console.
 - `play-services-auth` is pinned at 21.6.0 because 22.0.0 removed `GoogleSignIn`.

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,8 +40,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
-import com.example.todowallapp.ui.theme.WallShapes
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -73,7 +73,7 @@ fun PromotionSheet(
     if (!visible) return
 
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
+    val shape = MaterialTheme.shapes.extraLarge
     val focusRequester = remember { FocusRequester() }
 
     // Takes focus when the sheet opens so the encoder keys reach onKeyEvent below.
@@ -84,7 +84,7 @@ fun PromotionSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.36f))
+            .background(colors.scrim)
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -92,8 +92,8 @@ fun PromotionSheet(
             modifier = modifier
                 .fillMaxWidth(0.92f)
                 .heightIn(min = 280.dp)
-                .padding(bottom = 36.dp)
-                .background(colors.surfaceCard, shape)
+                .padding(bottom = Spacing.xxl)
+                .background(colors.surfaceElevated, shape)
                 .border(1.dp, colors.borderColor, shape)
                 .clickable(enabled = false, onClick = {})
                 .focusRequester(focusRequester)
@@ -137,8 +137,8 @@ fun PromotionSheet(
                         else -> false
                     }
                 }
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(Spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(Spacing.m)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -153,12 +153,14 @@ fun PromotionSheet(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 12.dp)
+                        .padding(end = Spacing.m)
                 )
                 Text(
                     text = "Close",
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable(onClick = onDismiss)
                 )
             }
@@ -197,33 +199,33 @@ fun PromotionSheet(
                 }
             )
 
+            // The one filled button. Focus shows as a ring so it stays visible on the coral fill.
             val confirmFocused = state.focusedRow == 3
-            val confirmBg by animateColorAsState(
-                targetValue = if (confirmFocused) colors.accentPrimary.copy(alpha = 0.2f) else colors.surfaceElevated,
+            val confirmRing by animateColorAsState(
+                targetValue = if (confirmFocused) colors.textPrimary else Color.Transparent,
                 animationSpec = tween(WallAnimations.SHORT),
-                label = "promotionConfirm"
+                label = "promotionConfirmRing"
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(confirmBg, RoundedCornerShape(WallShapes.MediumCornerRadius.dp))
-                    .border(
-                        width = if (confirmFocused) 1.5.dp else 1.dp,
-                        color = if (confirmFocused) colors.accentPrimary else colors.borderColor,
-                        shape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
-                    )
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(colors.accentPrimary)
+                    .border(2.dp, confirmRing, MaterialTheme.shapes.medium)
                     .clickable {
                         onFocusRow(3)
                         onConfirm()
                     }
-                    .padding(vertical = 12.dp),
+                    .padding(vertical = Spacing.m),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Confirm",
                     style = MaterialTheme.typography.labelLarge,
-                    color = colors.textPrimary,
-                    textAlign = TextAlign.Center
+                    color = colors.onAccent,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -231,7 +233,9 @@ fun PromotionSheet(
                 text = if (state.isAdjusting) "Twist to change value \u2022 Click to confirm"
                        else "Twist to move \u2022 Click to adjust",
                 style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -246,13 +250,13 @@ private fun PromotionFieldRow(
     onClick: () -> Unit
 ) {
     val colors = LocalWallColors.current
-    val bgAlpha = when {
-        isAdjusting -> 0.28f
-        isFocused -> 0.18f
-        else -> 0f
-    }
+    val rowShape = MaterialTheme.shapes.medium
     val bg by animateColorAsState(
-        targetValue = if (isFocused || isAdjusting) colors.accentPrimary.copy(alpha = bgAlpha) else colors.surfaceElevated,
+        targetValue = when {
+            isAdjusting -> colors.accentPrimary.copy(alpha = 0.26f)
+            isFocused -> colors.accentPrimary.copy(alpha = 0.14f)
+            else -> Color.Transparent
+        },
         animationSpec = tween(WallAnimations.SHORT),
         label = "promotionFieldBg"
     )
@@ -276,33 +280,36 @@ private fun PromotionFieldRow(
     val borderColor = when {
         isAdjusting -> colors.accentPrimary.copy(alpha = borderPulseAlpha)
         isFocused -> colors.accentPrimary
-        else -> colors.borderColor
+        else -> Color.Transparent
     }
-    val borderWidth = if (isFocused || isAdjusting) 1.5.dp else 1.dp
+    val borderWidth = if (isAdjusting) 1.5.dp else 1.dp
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(bg, RoundedCornerShape(WallShapes.MediumCornerRadius.dp))
-            .border(
-                width = borderWidth,
-                color = borderColor,
-                shape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
-            )
+            .clip(rowShape)
+            .background(bg)
+            .border(borderWidth, borderColor, rowShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = Spacing.m, vertical = Spacing.m),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.m),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodyLarge,
-            color = colors.textPrimary
+            color = colors.textPrimary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }

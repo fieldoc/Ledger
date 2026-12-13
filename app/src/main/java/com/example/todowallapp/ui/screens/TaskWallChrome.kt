@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -43,16 +44,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.todowallapp.data.model.Task
-import com.example.todowallapp.ui.components.NextActionSpotlight
+import com.example.todowallapp.ui.components.FocusGlowEasing
+import com.example.todowallapp.ui.components.MonthDayFormatter
+import com.example.todowallapp.ui.components.wallFocusGlow
 import com.example.todowallapp.ui.components.SpotlightTask
 import com.example.todowallapp.ui.theme.WallAnimations
+import com.example.todowallapp.ui.theme.WallShapes
 import kotlinx.coroutines.delay
-import java.time.LocalTime
-import java.time.format.DateTimeFormatter
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 @Composable
 internal fun SyncIndicator() {
@@ -102,7 +110,7 @@ internal fun ErrorBadge(error: String, onDismiss: () -> Unit) {
     val colors = LocalWallColors.current
     Surface(
         modifier = Modifier.clickable(onClick = onDismiss),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = colors.urgencyOverdueSubtle.copy(alpha = 0.2f),
         border = BorderStroke(1.dp, colors.urgencyOverdue.copy(alpha = 0.3f))
     ) {
@@ -122,59 +130,78 @@ internal fun ErrorBadge(error: String, onDismiss: () -> Unit) {
 
 @Composable
 internal fun VoiceShortcutButton(isFocused: Boolean, onClick: () -> Unit) {
-    val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(16.dp)
-    val interactionSource = remember { MutableInteractionSource() }
-
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isFocused) colors.surfaceCard.copy(alpha = 0.6f) else colors.surfaceCard.copy(alpha = 0.2f),
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "voiceBg"
+    HeaderIconButton(
+        icon = Icons.Outlined.Mic,
+        contentDescription = "Voice input",
+        isFocused = isFocused,
+        onClick = onClick
     )
+}
 
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, if (isFocused) colors.accentPrimary.copy(alpha = 0.5f) else colors.rimGloss, shape)
-            .clickable(onClick = onClick, interactionSource = interactionSource, indication = null),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Mic,
-            contentDescription = "Voice input",
-            tint = if (isFocused) colors.accentPrimary else colors.textSecondary,
-            modifier = Modifier.size(24.dp)
-        )
-    }
+@Composable
+internal fun SearchShortcutButton(isFocused: Boolean, onClick: () -> Unit) {
+    HeaderIconButton(
+        icon = Icons.Outlined.Search,
+        contentDescription = "Search and filter",
+        isFocused = isFocused,
+        onClick = onClick
+    )
 }
 
 @Composable
 internal fun SettingsShortcutButton(isFocused: Boolean, onClick: () -> Unit) {
-    val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(16.dp)
-    val interactionSource = remember { MutableInteractionSource() }
-    
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isFocused) colors.surfaceCard.copy(alpha = 0.6f) else colors.surfaceCard.copy(alpha = 0.2f),
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "settingsBg"
+    HeaderIconButton(
+        icon = Icons.Outlined.Settings,
+        contentDescription = "Settings",
+        isFocused = isFocused,
+        onClick = onClick
     )
-    
+}
+
+/**
+ * A square header button the encoder can land on. Focus uses the same coral glow as a task
+ * card, plus a subtle coral fill and a coral icon, so every encoder stop shows a clear target.
+ */
+@Composable
+private fun HeaderIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    isFocused: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalWallColors.current
+    val shape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val backgroundColor by animateColorAsState(
+        targetValue = if (isFocused) {
+            lerp(colors.surfaceCard, colors.accentPrimary, 0.10f)
+        } else {
+            colors.surfaceCard.copy(alpha = 0.2f)
+        },
+        animationSpec = tween(WallAnimations.MEDIUM, easing = FocusGlowEasing),
+        label = "headerButtonBg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isFocused) colors.accentPrimary else colors.textSecondary,
+        animationSpec = tween(WallAnimations.MEDIUM, easing = FocusGlowEasing),
+        label = "headerButtonTint"
+    )
+
     Box(
         modifier = Modifier
+            .wallFocusGlow(focused = isFocused, cornerRadius = WallShapes.LargeCornerRadius.dp)
             .size(48.dp)
             .clip(shape)
             .background(backgroundColor)
-            .border(1.dp, if (isFocused) colors.accentPrimary.copy(alpha = 0.5f) else colors.rimGloss, shape)
+            .border(1.dp, if (isFocused) colors.borderFocused else colors.rimGloss, shape)
             .clickable(onClick = onClick, interactionSource = interactionSource, indication = null),
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = Icons.Outlined.Settings,
-            contentDescription = "Settings",
-            tint = if (isFocused) colors.accentPrimary else colors.textSecondary,
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
             modifier = Modifier.size(24.dp)
         )
     }
@@ -203,18 +230,14 @@ internal fun LoadingState(onRefresh: () -> Unit, onStartVoice: () -> Unit) {
     }
 }
 
+/**
+ * Quiet tier (design decision 9): the next two or three upcoming or urgent tasks as faint text,
+ * and nothing else. The header clock stays, so the time is not repeated here.
+ */
 @Composable
-internal fun QuietModeContent(spotlight: SpotlightTask?) {
+internal fun QuietModeContent(tasks: List<SpotlightTask>) {
     val colors = LocalWallColors.current
-
-    // Live clock for quiet mode
-    var currentTime by remember { mutableStateOf(LocalTime.now()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            currentTime = LocalTime.now()
-            delay(1000)
-        }
-    }
+    val today = LocalDate.now()
 
     Column(
         modifier = Modifier
@@ -223,31 +246,50 @@ internal fun QuietModeContent(spotlight: SpotlightTask?) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Large faint clock — barely visible ambient utility
-        Text(
-            text = currentTime.format(DateTimeFormatter.ofPattern("HH:mm")),
-            style = MaterialTheme.typography.displaySmall.copy(
-                fontWeight = FontWeight.Light,
-                letterSpacing = 2.sp,
-                fontSize = 32.sp
-            ),
-            color = colors.textFaint,
-            modifier = Modifier.padding(bottom = 20.dp)
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        if (spotlight != null) {
-            NextActionSpotlight(spotlight = spotlight)
-        } else {
+        if (tasks.isEmpty()) {
             Text(
                 text = "All clear.",
-                style = MaterialTheme.typography.displaySmall,
+                style = MaterialTheme.typography.headlineSmall,
                 color = colors.textMuted,
                 fontWeight = FontWeight.Light
             )
+        } else {
+            tasks.forEachIndexed { index, item ->
+                if (index > 0) Spacer(modifier = Modifier.height(28.dp))
+                Text(
+                    text = item.task.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.textSecondary,
+                    fontWeight = FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = quietContextLine(item, today),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.textMuted,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
+}
+
+private fun quietContextLine(item: SpotlightTask, today: LocalDate): String {
+    val due = item.task.dueDate ?: return item.listName
+    val days = ChronoUnit.DAYS.between(today, due)
+    val dueText = when {
+        days < 0 -> "${-days}d overdue"
+        days == 0L -> "due today"
+        days == 1L -> "due tomorrow"
+        days <= 7 -> "due in ${days}d"
+        else -> "due ${due.format(MonthDayFormatter)}"
+    }
+    return "${item.listName}  \u00B7  $dueText"
 }
 
 @Composable
@@ -289,8 +331,8 @@ internal fun EmptyState(isAmbientMode: Boolean, onRefresh: () -> Unit, onStartVo
         if (!isAmbientMode) {
             Spacer(modifier = Modifier.height(48.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                ActionPill(text = "Sync Now", onClick = onRefresh)
-                ActionPill(text = "Add Task", onClick = onStartVoice, primary = true)
+                ActionPill(text = "Sync now", onClick = onRefresh)
+                ActionPill(text = "Add task", onClick = onStartVoice, primary = true)
             }
         }
     }
@@ -308,7 +350,7 @@ internal fun ActionPill(text: String, onClick: () -> Unit, primary: Boolean = fa
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (primary) colors.surfaceBlack else colors.textPrimary,
+            color = if (primary) colors.onAccent else colors.textPrimary,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
         )

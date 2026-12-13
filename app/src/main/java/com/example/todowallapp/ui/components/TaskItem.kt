@@ -6,7 +6,6 @@ import com.example.todowallapp.ui.theme.urgencyColor
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -51,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
@@ -275,7 +273,8 @@ private fun TaskItemContent(
     val cardBackground by animateColorAsState(
         targetValue = when {
             isAmbientMode -> Color.Transparent
-            isSelected -> colors.surfaceCard
+            // The focused card keeps a subtle coral fill under its glow.
+            isSelected -> lerp(colors.surfaceCard, colors.accentPrimary, 0.06f)
             else -> Color.Transparent // borderline resting: transparent
         },
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
@@ -370,7 +369,7 @@ private fun TaskItemContent(
                                 Brush.horizontalGradient(
                                     listOf(
                                         Color.Transparent,
-                                        if (showUrgencyAccent) animatedUrgencyColor.copy(alpha = 0.4f) else Color(0x33FFFFFF),
+                                        if (showUrgencyAccent) animatedUrgencyColor.copy(alpha = 0.4f) else colors.rimGlossStrong,
                                         Color.Transparent
                                     )
                                 )
@@ -477,7 +476,7 @@ private fun TaskItemContent(
                                     tint = LocalWallColors.current.textMuted,
                                     modifier = Modifier
                                         .size(32.dp)
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(RoundedCornerShape(WallShapes.SmallCornerRadius.dp))
                                         .clickable(
                                             role = Role.Button,
                                             onClickLabel = "Schedule task",
@@ -560,44 +559,23 @@ private fun TaskItemContent(
     }
     }
 
-    if (isSelected) {
-        SelectedTaskDecorations(
-            isAmbientMode = isAmbientMode,
-            showUrgencyAccent = showUrgencyAccent,
-            urgencyColor = animatedUrgencyColor,
-            holdProgressFraction = holdProgressFraction,
-            cardShape = cardShape,
-            content = innerContent
-        )
-    } else {
-        Box(modifier = Modifier.fillMaxWidth()) { innerContent() }
-    }
+    // Always composed, so the glow can fade out as well as in when focus moves on.
+    FocusedTaskDecorations(
+        isSelected = isSelected,
+        isAmbientMode = isAmbientMode,
+        holdProgressFraction = holdProgressFraction,
+        content = innerContent
+    )
 }
 
 @Composable
-private fun SelectedTaskDecorations(
+private fun FocusedTaskDecorations(
+    isSelected: Boolean,
     isAmbientMode: Boolean,
-    showUrgencyAccent: Boolean,
-    urgencyColor: Color,
     holdProgressFraction: Float,
-    cardShape: RoundedCornerShape,
     content: @Composable () -> Unit
 ) {
     val colors = LocalWallColors.current
-    val glowElevation by animateDpAsState(
-        targetValue = if (!isAmbientMode) 24.dp else 0.dp,
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "taskGlowElevation"
-    )
-    val focusBorderColor by animateColorAsState(
-        targetValue = when {
-            isAmbientMode -> Color.Transparent
-            showUrgencyAccent -> urgencyColor.copy(alpha = 0.45f)
-            else -> colors.accentPrimary.copy(alpha = 0.35f)
-        },
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "focusBorderGlow"
-    )
     val holdProgressArcColor by animateColorAsState(
         targetValue = if (holdProgressFraction < PROMOTE_THRESHOLD) {
             colors.accentPrimary
@@ -608,26 +586,17 @@ private fun SelectedTaskDecorations(
         label = "holdProgressArcColor"
     )
 
-    val shouldShowGlow = glowElevation > 0.dp && !isAmbientMode
+    // Coral glow behind the focused card (design decision 2), never in ambient mode.
     Box(
-        modifier = if (shouldShowGlow) {
-            Modifier
-                .fillMaxWidth()
-                .graphicsLayer { translationY = -1f }
-                .shadow(
-                    elevation = glowElevation,
-                    shape = cardShape,
-                    spotColor = if (showUrgencyAccent) urgencyColor.copy(alpha = 0.6f) else colors.accentPrimary.copy(alpha = 0.4f),
-                    ambientColor = Color.Black.copy(alpha = 0.3f),
-                    clip = false
-                )
-                .border(1.5.dp, focusBorderColor, cardShape)
-        } else {
-            Modifier.fillMaxWidth()
-        }
+        modifier = Modifier
+            .fillMaxWidth()
+            .wallFocusGlow(
+                focused = isSelected && !isAmbientMode,
+                cornerRadius = WallShapes.CardCornerRadius.dp
+            )
     ) {
         content()
-        if (holdProgressFraction > 0f) {
+        if (isSelected && holdProgressFraction > 0f) {
             HoldProgressArc(
                 progress = holdProgressFraction,
                 color = holdProgressArcColor,
@@ -647,7 +616,7 @@ private fun ScheduledCalendarBadge(
     onClick: (() -> Unit)? = null
 ) {
     if (!visible) return
-    val shape = RoundedCornerShape(4.dp)
+    val shape = MaterialTheme.shapes.extraSmall
     val borderColor = if (isAmbientMode) {
         LocalWallColors.current.ambientText.copy(alpha = 0.45f)
     } else {

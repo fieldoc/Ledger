@@ -78,10 +78,21 @@ fun EventActionMenu(
                 onRemoveEvent()
             }
         )
+        // Cancel: the encoder has no Escape, so it needs a row that closes without acting.
+        EventActionRow(
+            label = "Cancel",
+            isFocused = focusedAction == EVENT_ACTION_CANCEL_INDEX,
+            onClick = {
+                onFocusAction(EVENT_ACTION_CANCEL_INDEX)
+                onDismiss()
+            }
+        )
     }
 }
 
-const val EVENT_ACTION_COUNT = 3
+/** Rows: Complete, Reschedule, Remove, Cancel. CalendarScreen's encoder handler uses this. */
+const val EVENT_ACTION_COUNT = 4
+const val EVENT_ACTION_CANCEL_INDEX = 3
 
 @Composable
 private fun EventActionRow(

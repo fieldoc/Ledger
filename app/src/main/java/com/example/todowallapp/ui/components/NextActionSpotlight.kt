@@ -44,8 +44,18 @@ data class SpotlightTask(
 fun computeNextAction(
     allTasks: List<Pair<String, Task>>,
     subtaskCounts: Map<String, Pair<Int, Int>>
-): SpotlightTask? {
-    if (allTasks.isEmpty()) return null
+): SpotlightTask? = computeNextActions(allTasks, subtaskCounts, limit = 1).firstOrNull()
+
+/**
+ * The first [limit] tasks in the same priority cascade as [computeNextAction]. The quiet ambient
+ * tier shows two or three of these as faint text (design decision 9).
+ */
+fun computeNextActions(
+    allTasks: List<Pair<String, Task>>,
+    subtaskCounts: Map<String, Pair<Int, Int>>,
+    limit: Int
+): List<SpotlightTask> {
+    if (allTasks.isEmpty() || limit <= 0) return emptyList()
 
     val today = LocalDate.now()
     val scored = allTasks
@@ -64,9 +74,10 @@ fun computeNextAction(
             }
         )
 
-    val (listName, bestTask) = scored.firstOrNull() ?: return null
-    val (total, completed) = subtaskCounts[bestTask.id] ?: (0 to 0)
-    return SpotlightTask(bestTask, listName, total, completed)
+    return scored.take(limit).map { (listName, task) ->
+        val (total, completed) = subtaskCounts[task.id] ?: (0 to 0)
+        SpotlightTask(task, listName, total, completed)
+    }
 }
 
 @Composable
@@ -94,12 +105,12 @@ fun NextActionSpotlight(
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.75f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(MaterialTheme.shapes.extraLarge)
                 .background(colors.surfaceCard.copy(alpha = 0.12f))
                 .border(
                     1.dp,
                     colors.accentPrimary.copy(alpha = 0.08f),
-                    RoundedCornerShape(24.dp)
+                    MaterialTheme.shapes.extraLarge
                 )
                 .padding(horizontal = 28.dp, vertical = 24.dp)
         ) {

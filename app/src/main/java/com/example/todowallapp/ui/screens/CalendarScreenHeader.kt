@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
@@ -44,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.todowallapp.data.model.CalendarViewMode
@@ -114,7 +116,11 @@ internal fun DateAndCalendarBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             HeaderIconButton(icon = Icons.Outlined.ChevronLeft, contentDescription = "Previous", onClick = {
                 if (calendarViewMode == CalendarViewMode.MONTH) {
                     onSelectDate(selectedDate.minusMonths(1))
@@ -125,7 +131,10 @@ internal fun DateAndCalendarBar(
             Text(
                 text = dateLabel,
                 style = MaterialTheme.typography.titleMedium,
-                color = dateTextColor
+                color = dateTextColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
             HeaderIconButton(icon = Icons.Outlined.ChevronRight, contentDescription = "Next", onClick = {
                 if (calendarViewMode == CalendarViewMode.MONTH) {
@@ -154,9 +163,10 @@ private fun HeaderButton(
     onClick: () -> Unit
 ) {
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(999.dp)
+    val shape = CircleShape
     Box(
         modifier = Modifier
+            .padding(start = 8.dp)
             .background(colors.surfaceCard.copy(alpha = 0.5f), shape)
             .border(1.dp, colors.rimGloss, shape)
             .clickable(onClick = onClick)
@@ -165,7 +175,9 @@ private fun HeaderButton(
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = colors.textPrimary
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -177,7 +189,7 @@ private fun HeaderIconButton(
     onClick: () -> Unit
 ) {
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(999.dp)
+    val shape = CircleShape
     Box(
         modifier = Modifier
             .size(36.dp)
@@ -232,7 +244,7 @@ internal fun AccessRequiredCard(
 @Composable
 internal fun CalendarSettingsButton(isFocused: Boolean, onClick: () -> Unit) {
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = MaterialTheme.shapes.large
     val interactionSource = remember { MutableInteractionSource() }
 
     val backgroundColor by animateColorAsState(
@@ -262,7 +274,7 @@ internal fun CalendarSettingsButton(isFocused: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun VoiceButton(isFocused: Boolean, onClick: () -> Unit) {
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(16.dp)
+    val shape = MaterialTheme.shapes.large
     val interactionSource = remember { MutableInteractionSource() }
 
     val backgroundColor by animateColorAsState(

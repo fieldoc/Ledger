@@ -12,8 +12,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,8 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -50,19 +53,21 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.todowallapp.R
 import com.example.todowallapp.data.model.AppMode
-import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
 
 private val FocusHaloEasing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 
 /**
  * First-launch choice between WALL and PHONE mode. It is driven by the encoder: rotate moves the
- * focus over Wall, Phone and Sign out, and click confirms. Touch works as well.
+ * focus over Wall, Phone and Sign out, and click confirms. Touch works as well. The page scrolls
+ * when the window is too short to show everything (a phone held sideways, for example).
  */
 @Composable
 fun ModeSelectorScreen(
@@ -72,21 +77,20 @@ fun ModeSelectorScreen(
 ) {
     var selectedIndex by remember { mutableIntStateOf(0) }
     val focusRequester = remember { FocusRequester() }
-    val wall = LocalWallColors.current
+    val scheme = MaterialTheme.colorScheme
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
     }
 
-    val horizontalPad: Dp = if (isLandscape) 80.dp else 40.dp
-    val verticalPad: Dp = if (isLandscape) 36.dp else 48.dp
-    val titleGap: Dp = if (isLandscape) 56.dp else 88.dp
+    val horizontalPad: Dp = if (isLandscape) Spacing.xxl else Spacing.xl
+    val verticalPad: Dp = if (isLandscape) Spacing.xl else Spacing.xxl
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(wall.surfaceBackground)
+            .background(scheme.background)
             .focusRequester(focusRequester)
             .focusable()
             .onKeyEvent { keyEvent ->
@@ -111,61 +115,68 @@ fun ModeSelectorScreen(
                     else -> false
                 }
             }
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = horizontalPad, vertical = verticalPad)
     ) {
         WordmarkRow()
 
-        Spacer(modifier = Modifier.height(titleGap))
+        Spacer(modifier = Modifier.height(if (isLandscape) Spacing.xl else Spacing.xxl))
 
         Text(
             text = "Choose your mode",
+            // 28 sp bold in either type scale (the phone scale's headlineLarge is bigger).
             style = MaterialTheme.typography.headlineLarge.copy(
-                letterSpacing = (-0.28).sp
+                fontSize = 28.sp,
+                lineHeight = 34.sp,
+                fontWeight = FontWeight.Bold
             ),
-            color = wall.textPrimary
+            color = scheme.onBackground
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(Spacing.s))
         Text(
             text = "You can switch anytime from settings.",
             style = MaterialTheme.typography.bodyLarge,
-            color = wall.textSecondary
+            color = scheme.onSurfaceVariant
         )
 
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(Spacing.xl))
 
         if (isLandscape) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.l)
             ) {
                 ModeCard(
                     title = "Wall",
                     blurb = "Always-on board. Read from across the room.",
-                    meta = "ENCODER NAVIGATION",
                     glyphRes = R.drawable.ic_mode_wall,
                     isFocused = selectedIndex == 0,
                     onClick = { onSelectMode(AppMode.WALL) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 )
                 ModeCard(
                     title = "Phone",
                     blurb = "Capture-first with voice. Speak it once and forget.",
-                    meta = "TOUCH · VOICE",
                     glyphRes = R.drawable.ic_mode_phone,
                     isFocused = selectedIndex == 1,
                     onClick = { onSelectMode(AppMode.PHONE) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 )
             }
         } else {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(Spacing.l)
             ) {
                 ModeCard(
                     title = "Wall",
                     blurb = "Always-on board. Read from across the room.",
-                    meta = "ENCODER NAVIGATION",
                     glyphRes = R.drawable.ic_mode_wall,
                     isFocused = selectedIndex == 0,
                     onClick = { onSelectMode(AppMode.WALL) },
@@ -174,7 +185,6 @@ fun ModeSelectorScreen(
                 ModeCard(
                     title = "Phone",
                     blurb = "Capture-first with voice. Speak it once and forget.",
-                    meta = "TOUCH · VOICE",
                     glyphRes = R.drawable.ic_mode_phone,
                     isFocused = selectedIndex == 1,
                     onClick = { onSelectMode(AppMode.PHONE) },
@@ -183,13 +193,15 @@ fun ModeSelectorScreen(
             }
         }
 
+        // Pushes Sign out to the bottom on a tall window; collapses to nothing on a short one.
         Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.height(Spacing.xl))
 
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center
         ) {
-            SignOutPill(
+            SignOutButton(
                 isFocused = selectedIndex == 2,
                 onClick = onSignOut
             )
@@ -199,149 +211,142 @@ fun ModeSelectorScreen(
 
 @Composable
 private fun WordmarkRow() {
-    val wall = LocalWallColors.current
+    val scheme = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             painter = painterResource(R.drawable.ic_ledger_mark),
             contentDescription = null,
-            tint = wall.accentPrimary,
+            tint = scheme.primary,
             modifier = Modifier.size(22.dp)
         )
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(Spacing.s))
         Text(
             text = "Ledger",
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.36.sp
-            ),
-            color = wall.textPrimary
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = scheme.onBackground,
+            maxLines = 1
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(Spacing.m))
         Box(
             modifier = Modifier
                 .width(1.dp)
                 .height(16.dp)
-                .background(wall.dividerColor)
+                .background(scheme.outlineVariant)
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(Spacing.m))
         Text(
             text = "A quieter place to keep what's on your mind",
-            style = MaterialTheme.typography.bodySmall.copy(
-                letterSpacing = 0.56.sp
-            ),
-            color = wall.textMuted
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }
 
+/** A mode choice: icon, title and one line of explanation on a white (light) or raised (dark) card. */
 @Composable
 private fun ModeCard(
     title: String,
     blurb: String,
-    meta: String,
     glyphRes: Int,
     isFocused: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val wall = LocalWallColors.current
-    val cardShape = RoundedCornerShape(20.dp)
-    val borderTone = if (isFocused) wall.borderFocused else wall.borderColor
+    val scheme = MaterialTheme.colorScheme
+    val cardShape = MaterialTheme.shapes.large
 
-    Box(
+    Column(
         modifier = modifier
-            .heightIn(min = 168.dp)
+            .heightIn(min = 144.dp)
+            // The halo is drawn behind the card, so its corners are given in dp rather than as a shape (16 dp = shapes.large).
             .focusHalo(
-                color = wall.accentPrimary,
-                cornerRadius = 20.dp,
+                color = scheme.primary,
+                cornerRadius = 16.dp,
                 radius = 24.dp,
                 spread = 2.dp,
-                alpha = 0.55f,
+                alpha = 0.45f,
                 visible = isFocused
             )
-            .background(color = wall.surfaceCard, shape = cardShape)
-            .border(width = 1.dp, color = borderTone, shape = cardShape)
+            .clip(cardShape)
+            .background(scheme.surface)
+            // A faint coral wash on the focused card, over its own surface colour.
+            .background(if (isFocused) scheme.primary.copy(alpha = 0.10f) else Color.Transparent)
+            .border(
+                width = 1.dp,
+                color = if (isFocused) scheme.primary else scheme.outlineVariant,
+                shape = cardShape
+            )
             .clickable(onClick = onClick)
-            .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 22.dp)
+            .padding(Spacing.xl)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(
-                        color = wall.accentPrimary.copy(alpha = if (wall.isDark) 0.15f else 0.12f),
-                        shape = RoundedCornerShape(12.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(glyphRes),
-                    contentDescription = null,
-                    tint = wall.accentPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = wall.textPrimary
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = blurb,
-                style = MaterialTheme.typography.bodyMedium,
-                color = wall.textSecondary
-            )
-            Spacer(modifier = Modifier.height(20.dp))
-            Text(
-                text = meta,
-                style = MaterialTheme.typography.labelSmall,
-                color = wall.textMuted
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(MaterialTheme.shapes.medium)
+                .background(scheme.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painter = painterResource(glyphRes),
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(28.dp)
             )
         }
+        Spacer(modifier = Modifier.height(Spacing.m))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(Spacing.xs))
+        Text(
+            text = blurb,
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
 @Composable
-private fun SignOutPill(
+private fun SignOutButton(
     isFocused: Boolean,
     onClick: () -> Unit
 ) {
-    val wall = LocalWallColors.current
-    val pillShape = CircleShape
-    val contentColor = if (isFocused) wall.urgencyOverdue else wall.textMuted
-    val bgColor = if (isFocused) wall.surfaceCard else Color.Transparent
-    val borderTone = if (isFocused) wall.borderColor else Color.Transparent
+    val scheme = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.medium
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .focusHalo(
-                color = wall.urgencyOverdue,
-                cornerRadius = 999.dp,
-                radius = 20.dp,
-                spread = 1.dp,
-                alpha = 0.45f,
-                visible = isFocused
-            )
-            .background(color = bgColor, shape = pillShape)
-            .border(width = 1.dp, color = borderTone, shape = pillShape)
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (isFocused) scheme.primary.copy(alpha = 0.14f) else Color.Transparent)
+            .border(1.dp, if (isFocused) scheme.primary else scheme.outlineVariant, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 10.dp)
+            .padding(horizontal = Spacing.l, vertical = Spacing.s)
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_signout),
             contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(14.dp)
+            tint = if (isFocused) scheme.onBackground else scheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
         )
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(Spacing.s))
         Text(
             text = "Sign out",
-            style = MaterialTheme.typography.labelMedium,
-            color = contentColor,
-            textAlign = TextAlign.Center
+            style = MaterialTheme.typography.labelLarge,
+            color = if (isFocused) scheme.onBackground else scheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

@@ -27,12 +27,34 @@ Load when touching anything under `ui/`, theming, animation, typography/spacing,
 - Generous whitespace. Let content breathe.
 - Typographic hierarchy does the heavy lifting — not color or iconography.
 - Favor weight and size contrast over color contrast.
+- One typeface, Inter, bundled in `res/font` (nothing is fetched at run time, which matters on the Android 6 wall tablet). There is no Light weight.
+- Two type scales on that one family: `WallTypography` is larger, for reading across a room, and `PhoneTypography` is compact. `LedgerTheme(phone = ...)` picks one.
+- Spacing comes from the `Spacing` steps (4, 8, 12, 16, 24, 32 dp) and corners from the Material `Shapes` (4, 8, 12, 16, 28 dp).
 
 ## Color & Surface
 
-- Muted, sophisticated palette. No saturated primaries competing for attention.
-- Urgency indicators are understated — quiet warmth for overdue, not an alarm.
+- Warm, muted surfaces: a near-black warm brown in dark theme, a warm grey screen with white cards in light theme. No blue-grey or neutral graphite.
+- **Coral is the one accent.** It is used only for the encoder focus glow and the one main action on a screen. In dark theme it is the softened `#FF8A6F`; in light theme it is the deep `#B83E25`. It is louder than the mint teal it replaced, so it never fills large areas and never decorates. If a screen has coral in two unrelated places, one of them is wrong.
+- **Amber is reserved for urgency.** Overdue, due today and due soon are three strengths of amber (see decision 8), so an overdue task can never be mistaken for the focused one.
+- Sage green marks day-plan blocks and the online dot. A coral online dot would read as an alert.
 - Dark and light themes both feel intentional and complete, not one derived from the other.
+- Text drawn straight on a dimming overlay (voice, day planner) uses `WallColors.onScrim` and `onScrimMuted`, because the scrim is the same in both themes. Text on an accent fill uses `onAccent`. Neither follows the theme's text colours.
+
+## Two modes, one system
+
+Both modes share the palette, the font, the spacing steps and the corner shapes.
+
+- **Wall: look only.** It keeps its layout, its larger type and all nine design decisions. It reads colours from `WallColors`.
+- **Phone: look and structure.** Three bottom tabs (Today, Lists, Settings) built from the shared components in `ui/components/Shared.kt`.
+
+## Phone screens
+
+- One filled button per card. Other actions on the card are tonal or quiet text buttons.
+- Labels and headings are in sentence case ("Due today", not "DUE TODAY").
+- Rows sit in grouped, rounded blocks with thin dividers, not as loose bordered boxes.
+- A 16 dp gutter on each side of the screen (`Spacing.gutter`), 8 dp between cards.
+- Colours come from `MaterialTheme.colorScheme`, text styles from `MaterialTheme.typography`, sizes from `Spacing`. No raw hex values and no literal sp in a phone screen. The two exceptions: urgency colours and the light-or-dark choice for the six list dot colours still read `WallColors`, because the Material scheme has no urgency role.
+- Undo is a snackbar, not a toast.
 
 ## Interaction Design
 
@@ -55,6 +77,8 @@ ESP32 BLE HID emulating a keyboard. **Only 3 inputs exist:** rotate CW, rotate C
 - Focus moves smoothly with the physical rotation. One detent = one item. No drift.
 - All core actions must be reachable via sequential focus + click. Touch is secondary.
 - Focus order (wall mode): ViewSwitcher → Voice button → Settings button → folder headers → tasks.
+- **Every overlay must be closable, and fully usable, with rotate and click alone.** That covers the context menu, task detail, search, pickers, the recurrence picker, the day planner, the voice preview and settings. Each needs a visible Close or Cancel row that rotation can reach, and its lists must scroll to follow focus. An overlay the encoder cannot leave is a bug.
+- Where an overlay has a value to adjust (the recurrence picker), rotate moves focus between rows, and click on a field row enters an adjust mode where rotate changes the value; click again to leave it.
 
 ## Task Completion Feel
 

@@ -1,36 +1,28 @@
 package com.example.todowallapp.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,45 +30,35 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusEvent
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.todowallapp.ui.theme.LocalWallColors
-import com.example.todowallapp.ui.theme.LedgerTheme
-import com.example.todowallapp.ui.theme.WallAnimations
-import com.example.todowallapp.ui.theme.WallShapes
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.ThemeMode
+import com.example.todowallapp.ui.theme.LedgerTheme
+import com.example.todowallapp.ui.theme.LocalWallColors
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private val SYNC_INTERVAL_OPTIONS = listOf(1, 2, 5, 10, 15, 30)
 
+/** Rows in the order they appear on screen, which is also the encoder's focus order. */
 private enum class SettingsItemType {
     PLAN_DAY,
     THEME_MODE,
@@ -85,13 +67,23 @@ private enum class SettingsItemType {
     SYNC_INTERVAL,
     ENERGY_PROFILE,
     CLAUDE_KEY,
-    WEATHER,
     SEARCH_GROUNDING,
+    WEATHER,
     SWITCH_MODE,
     SIGN_OUT,
     CLOSE
 }
 
+/**
+ * Wall-mode settings, driven by the encoder (rotate, rotate, click) or by touch.
+ *
+ * Encoder model: rotation always moves focus one row and never changes a value. Click acts on
+ * the focused row: it cycles a choice, toggles a switch, runs an action (Switch mode and Sign out
+ * ask for a second click), or, on the two hour rows, enters an adjust mode. Only in that adjust
+ * mode does rotation change an hour; click moves from start to end and then leaves it, as the
+ * design philosophy describes for value rows. The key and weather rows are typed by touch, so
+ * click does nothing there. Any encoder input takes focus back from a text field.
+ */
 @Composable
 fun SettingsPanel(
     themeMode: ThemeMode,
@@ -128,62 +120,60 @@ fun SettingsPanel(
     val colors = LocalWallColors.current
     val items = remember(themeMode, claudeKeyPresent, hasCalendarScope) {
         buildList {
-            if (claudeKeyPresent && hasCalendarScope) {
-                add(SettingsItemType.PLAN_DAY)
-            }
+            if (claudeKeyPresent && hasCalendarScope) add(SettingsItemType.PLAN_DAY)
             add(SettingsItemType.THEME_MODE)
-            if (themeMode == ThemeMode.AUTO) {
-                add(SettingsItemType.LIGHT_HOURS)
-            }
+            if (themeMode == ThemeMode.AUTO) add(SettingsItemType.LIGHT_HOURS)
             add(SettingsItemType.SLEEP_SCHEDULE)
             add(SettingsItemType.SYNC_INTERVAL)
             add(SettingsItemType.ENERGY_PROFILE)
             add(SettingsItemType.CLAUDE_KEY)
+            if (claudeKeyPresent) add(SettingsItemType.SEARCH_GROUNDING)
             add(SettingsItemType.WEATHER)
-            if (claudeKeyPresent) {
-                add(SettingsItemType.SEARCH_GROUNDING)
-            }
             add(SettingsItemType.SWITCH_MODE)
             add(SettingsItemType.SIGN_OUT)
             add(SettingsItemType.CLOSE)
         }
     }
 
-    var focusedIndex by remember { mutableIntStateOf(0) }
+    // Focus is held by row, not by index, so a row appearing or disappearing above it
+    // (Plan my day, Light hours, Web lookup) does not shift the highlight to a neighbour.
+    var focusedItem by remember { mutableStateOf(items.first()) }
+    val focusedIndex = items.indexOf(focusedItem).coerceAtLeast(0)
     var sleepFieldFocus by remember { mutableIntStateOf(0) }
     var lightHourFieldFocus by remember { mutableIntStateOf(0) }
     var isEditingValue by remember { mutableStateOf(false) }
     var switchModeConfirmPending by remember { mutableStateOf(false) }
     var signOutConfirmPending by remember { mutableStateOf(false) }
+    var panelHasKeyFocus by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     val scrollState = rememberScrollState()
     // One requester per row so encoder focus can pull the focused row into view.
     val rowRequesters = remember { SettingsItemType.entries.associateWith { BringIntoViewRequester() } }
     fun rowModifier(type: SettingsItemType): Modifier =
         Modifier.bringIntoViewRequester(rowRequesters.getValue(type))
 
-    LaunchedEffect(items.size) {
-        focusedIndex = focusedIndex.coerceIn(0, items.lastIndex)
-    }
-
-    LaunchedEffect(focusedIndex, items) {
-        val currentItem = items.getOrElse(focusedIndex) { SettingsItemType.THEME_MODE }
-        if (currentItem != SettingsItemType.SWITCH_MODE) {
-            switchModeConfirmPending = false
-        }
-        if (currentItem != SettingsItemType.SIGN_OUT) {
-            signOutConfirmPending = false
+    LaunchedEffect(items) {
+        if (focusedItem !in items) {
+            // The focused row went away: move to the next row below it, or the last row.
+            focusedItem = items.firstOrNull { it.ordinal > focusedItem.ordinal } ?: items.last()
+            isEditingValue = false
         }
     }
 
-    // The encoder only moves focusedIndex, so scroll the panel to keep the focused row visible.
-    LaunchedEffect(focusedIndex, items) {
+    LaunchedEffect(focusedItem) {
+        if (focusedItem != SettingsItemType.SWITCH_MODE) switchModeConfirmPending = false
+        if (focusedItem != SettingsItemType.SIGN_OUT) signOutConfirmPending = false
+    }
+
+    // The encoder only moves focus, so scroll the panel to keep the focused row visible.
+    LaunchedEffect(focusedItem, items) {
         when {
-            // Include the title and section header above the first row.
+            // Include the title above the first row.
             focusedIndex <= 0 -> scrollState.animateScrollTo(0)
             // Include the encoder hint below the last row.
             focusedIndex >= items.lastIndex -> scrollState.animateScrollTo(scrollState.maxValue)
-            else -> items.getOrNull(focusedIndex)?.let { rowRequesters.getValue(it).bringIntoView() }
+            else -> rowRequesters.getValue(focusedItem).bringIntoView()
         }
     }
 
@@ -201,23 +191,22 @@ fun SettingsPanel(
         }
     }
 
-    val focusedItem = items.getOrElse(focusedIndex) { SettingsItemType.THEME_MODE }
     val focusedItemDescription = when (focusedItem) {
         SettingsItemType.PLAN_DAY -> "Plan my day selected"
-        SettingsItemType.THEME_MODE -> "Theme mode selected"
+        SettingsItemType.THEME_MODE -> "Theme selected"
         SettingsItemType.LIGHT_HOURS -> {
             val activeField = if (lightHourFieldFocus == 0) "start time" else "end time"
             if (isEditingValue) "Light hours selected, editing $activeField" else "Light hours selected"
         }
         SettingsItemType.SLEEP_SCHEDULE -> {
             val activeField = if (sleepFieldFocus == 0) "start time" else "end time"
-            if (isEditingValue) "Sleep schedule selected, editing $activeField" else "Sleep schedule selected"
+            if (isEditingValue) "Sleep hours selected, editing $activeField" else "Sleep hours selected"
         }
         SettingsItemType.SYNC_INTERVAL -> "Sync interval selected"
         SettingsItemType.ENERGY_PROFILE -> "Energy profile selected"
         SettingsItemType.CLAUDE_KEY -> "Claude API key selected"
-        SettingsItemType.WEATHER -> "Weather settings selected"
         SettingsItemType.SEARCH_GROUNDING -> "Web lookup selected"
+        SettingsItemType.WEATHER -> "Weather settings selected"
         SettingsItemType.SWITCH_MODE -> "Switch mode selected"
         SettingsItemType.SIGN_OUT -> "Sign out selected"
         SettingsItemType.CLOSE -> "Close settings selected"
@@ -227,48 +216,34 @@ fun SettingsPanel(
         focusRequester.requestFocus()
     }
 
-    fun cycleThemeMode(forward: Boolean): ThemeMode {
+    fun nextThemeMode(): ThemeMode {
         val modes = ThemeMode.entries
         val currentIndex = modes.indexOf(themeMode).coerceAtLeast(0)
-        val nextIndex = if (forward) {
-            (currentIndex + 1) % modes.size
-        } else {
-            (currentIndex - 1 + modes.size) % modes.size
-        }
-        return modes[nextIndex]
+        return modes[(currentIndex + 1) % modes.size]
     }
 
     fun adjustLightHours(forward: Boolean) {
+        val delta = if (forward) 1 else -1
         if (lightHourFieldFocus == 0) {
-            val delta = if (forward) 1 else -1
             onThemeSettingsChange(themeMode, (lightStartHour + delta + 24) % 24, lightEndHour)
         } else {
-            val delta = if (forward) 1 else -1
             onThemeSettingsChange(themeMode, lightStartHour, (lightEndHour + delta + 24) % 24)
         }
     }
 
     fun adjustSleepSchedule(forward: Boolean) {
+        val delta = if (forward) 1 else -1
         if (sleepFieldFocus == 0) {
-            val delta = if (forward) 1 else -1
-            val newHour = (sleepStartHour + delta + 24) % 24
-            onSleepScheduleChange(newHour, sleepEndHour)
+            onSleepScheduleChange((sleepStartHour + delta + 24) % 24, sleepEndHour)
         } else {
-            val delta = if (forward) 1 else -1
-            val newHour = (sleepEndHour + delta + 24) % 24
-            onSleepScheduleChange(sleepStartHour, newHour)
+            onSleepScheduleChange(sleepStartHour, (sleepEndHour + delta + 24) % 24)
         }
     }
 
-    fun adjustSyncInterval(forward: Boolean) {
-        val currentIdx = SYNC_INTERVAL_OPTIONS.indexOf(syncIntervalMinutes).coerceAtLeast(0)
-        if (forward) {
-            if (currentIdx < SYNC_INTERVAL_OPTIONS.size - 1) {
-                onSyncIntervalChange(SYNC_INTERVAL_OPTIONS[currentIdx + 1])
-            }
-        } else if (currentIdx > 0) {
-            onSyncIntervalChange(SYNC_INTERVAL_OPTIONS[currentIdx - 1])
-        }
+    // Click cycles forward and wraps from 30 min back to 1 min.
+    fun nextSyncInterval() {
+        val next = SYNC_INTERVAL_OPTIONS.firstOrNull { it > syncIntervalMinutes } ?: SYNC_INTERVAL_OPTIONS.first()
+        onSyncIntervalChange(next)
     }
 
     fun triggerSwitchMode() {
@@ -291,90 +266,98 @@ fun SettingsPanel(
         }
     }
 
+    /** Touch or encoder: put the highlight on [type] and leave any adjust mode. */
+    fun select(type: SettingsItemType) {
+        if (focusedItem != type) {
+            isEditingValue = false
+            sleepFieldFocus = 0
+            lightHourFieldFocus = 0
+        }
+        focusedItem = type
+    }
+
+    fun moveFocus(delta: Int) {
+        select(items[(focusedIndex + delta).coerceIn(0, items.lastIndex)])
+    }
+
+    /** Click on the focused row. Never called by rotation. */
+    fun activate(type: SettingsItemType) {
+        when (type) {
+            SettingsItemType.PLAN_DAY -> {
+                onPlanDay()
+                onDismiss()
+            }
+            SettingsItemType.THEME_MODE -> onThemeSettingsChange(nextThemeMode(), lightStartHour, lightEndHour)
+            SettingsItemType.LIGHT_HOURS -> when {
+                !isEditingValue -> { lightHourFieldFocus = 0; isEditingValue = true }
+                lightHourFieldFocus == 0 -> lightHourFieldFocus = 1
+                else -> { lightHourFieldFocus = 0; isEditingValue = false }
+            }
+            SettingsItemType.SLEEP_SCHEDULE -> when {
+                !isEditingValue -> { sleepFieldFocus = 0; isEditingValue = true }
+                sleepFieldFocus == 0 -> sleepFieldFocus = 1
+                else -> { sleepFieldFocus = 0; isEditingValue = false }
+            }
+            SettingsItemType.SYNC_INTERVAL -> nextSyncInterval()
+            SettingsItemType.ENERGY_PROFILE -> onEnergyProfileChange(energyProfile.next())
+            SettingsItemType.CLAUDE_KEY -> { /* typed by touch: field and buttons */ }
+            SettingsItemType.SEARCH_GROUNDING -> onGroundingToggle(!groundingEnabled)
+            SettingsItemType.WEATHER -> { /* typed by touch: fields and buttons */ }
+            SettingsItemType.SWITCH_MODE -> triggerSwitchMode()
+            SettingsItemType.SIGN_OUT -> triggerSignOut()
+            SettingsItemType.CLOSE -> onDismiss()
+        }
+    }
+
+    /** Rotation. Moves focus, except inside an hour row's adjust mode. */
+    fun rotate(forward: Boolean) {
+        val adjusting = isEditingValue &&
+            (focusedItem == SettingsItemType.LIGHT_HOURS || focusedItem == SettingsItemType.SLEEP_SCHEDULE)
+        when {
+            adjusting && focusedItem == SettingsItemType.LIGHT_HOURS -> adjustLightHours(forward)
+            adjusting -> adjustSleepSchedule(forward)
+            else -> moveFocus(if (forward) 1 else -1)
+        }
+    }
+
+    // If a text field holds focus (after a touch), the encoder takes it back and the keyboard closes.
+    fun reclaimKeyFocus() {
+        if (!panelHasKeyFocus) {
+            focusRequester.requestFocus()
+            keyboard?.hide()
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colors.surfaceBlack.copy(alpha = 0.9f))
             .focusRequester(focusRequester)
+            .onFocusChanged { panelHasKeyFocus = it.isFocused }
             .focusable()
-            .onKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+            // Preview, so the encoder still works while a text field (a child) has focus.
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.DirectionUp, Key.DirectionLeft -> {
-                        if (isEditingValue && (focusedItem == SettingsItemType.LIGHT_HOURS || focusedItem == SettingsItemType.SLEEP_SCHEDULE)) {
-                            when (focusedItem) {
-                                SettingsItemType.LIGHT_HOURS -> adjustLightHours(forward = false)
-                                SettingsItemType.SLEEP_SCHEDULE -> adjustSleepSchedule(forward = false)
-                            }
-                        } else if (!isEditingValue && focusedItem == SettingsItemType.SEARCH_GROUNDING) {
-                            onGroundingToggle(!groundingEnabled)
-                        } else if (focusedIndex > 0) {
-                            focusedIndex--
-                            isEditingValue = false
-                        }
+                        reclaimKeyFocus()
+                        rotate(forward = false)
                         true
                     }
-
                     Key.DirectionDown, Key.DirectionRight -> {
-                        if (isEditingValue && (focusedItem == SettingsItemType.LIGHT_HOURS || focusedItem == SettingsItemType.SLEEP_SCHEDULE)) {
-                            when (focusedItem) {
-                                SettingsItemType.LIGHT_HOURS -> adjustLightHours(forward = true)
-                                SettingsItemType.SLEEP_SCHEDULE -> adjustSleepSchedule(forward = true)
-                            }
-                        } else if (!isEditingValue && focusedItem == SettingsItemType.SEARCH_GROUNDING) {
-                            onGroundingToggle(!groundingEnabled)
-                        } else if (focusedIndex < items.lastIndex) {
-                            focusedIndex++
-                            isEditingValue = false
-                        }
+                        reclaimKeyFocus()
+                        rotate(forward = true)
                         true
                     }
-
                     Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                        when (focusedItem) {
-                            SettingsItemType.PLAN_DAY -> {
-                                onPlanDay()
-                                onDismiss()
-                            }
-
-                            SettingsItemType.THEME_MODE -> {
-                                onThemeSettingsChange(cycleThemeMode(forward = true), lightStartHour, lightEndHour)
-                            }
-
-                            SettingsItemType.LIGHT_HOURS -> {
-                                if (!isEditingValue) {
-                                    isEditingValue = true
-                                } else if (lightHourFieldFocus == 0) {
-                                    lightHourFieldFocus = 1
-                                } else {
-                                    lightHourFieldFocus = 0
-                                    isEditingValue = false
-                                }
-                            }
-
-                            SettingsItemType.SLEEP_SCHEDULE -> {
-                                if (!isEditingValue) {
-                                    isEditingValue = true
-                                } else if (sleepFieldFocus == 0) {
-                                    sleepFieldFocus = 1
-                                } else {
-                                    sleepFieldFocus = 0
-                                    isEditingValue = false
-                                }
-                            }
-
-                            SettingsItemType.SYNC_INTERVAL -> adjustSyncInterval(forward = true)
-                            SettingsItemType.ENERGY_PROFILE -> onEnergyProfileChange(energyProfile.next())
-                            SettingsItemType.CLAUDE_KEY -> { /* touch-only: text field + buttons */ }
-                            SettingsItemType.WEATHER -> { /* touch-only: text fields + buttons */ }
-                            SettingsItemType.SEARCH_GROUNDING -> onGroundingToggle(!groundingEnabled)
-                            SettingsItemType.SWITCH_MODE -> triggerSwitchMode()
-                            SettingsItemType.SIGN_OUT -> triggerSignOut()
-                            SettingsItemType.CLOSE -> onDismiss()
+                        if (!panelHasKeyFocus) {
+                            // Enter from the soft keyboard while typing: just close the keyboard.
+                            reclaimKeyFocus()
+                        } else {
+                            activate(focusedItem)
                         }
                         true
                     }
-
                     else -> false
                 }
             }
@@ -382,108 +365,110 @@ fun SettingsPanel(
             .padding(vertical = 24.dp),
         contentAlignment = Alignment.Center
     ) {
-        val cardShape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
+        val panelShape = MaterialTheme.shapes.extraLarge
 
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.7f)
-                .clip(cardShape)
+                .widthIn(max = 720.dp)
+                .fillMaxWidth(0.94f)
+                .clip(panelShape)
                 .background(colors.surfaceElevated)
-                .border(1.dp, colors.borderColor, cardShape)
+                .border(1.dp, colors.borderColor, panelShape)
                 .semantics(mergeDescendants = true) {
                     dialog()
                     contentDescription = "Settings"
                     stateDescription = focusedItemDescription
                 }
-                .clickable(enabled = false, onClick = {})
-                .padding(horizontal = 28.dp, vertical = 24.dp)
+                // Swallow taps on the panel itself so only the dimmed area outside closes it.
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
                 .verticalScroll(scrollState)
+                .padding(horizontal = 24.dp, vertical = 24.dp)
         ) {
             Text(
                 text = "Settings",
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.textPrimary
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.textPrimary,
+                modifier = Modifier.padding(start = 4.dp)
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            if (SettingsItemType.PLAN_DAY in items) {
+                Spacer(modifier = Modifier.height(16.dp))
+                SettingsGroup {
+                    val focused = focusedItem == SettingsItemType.PLAN_DAY
+                    SettingsRow(
+                        modifier = rowModifier(SettingsItemType.PLAN_DAY),
+                        label = "Plan my day",
+                        isFocused = focused,
+                        onClick = {
+                            select(SettingsItemType.PLAN_DAY)
+                            activate(SettingsItemType.PLAN_DAY)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = null,
+                            tint = if (focused) colors.accentPrimary else colors.textSecondary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
 
-            if (claudeKeyPresent && hasCalendarScope) {
-                val planDayFocused = focusedItem == SettingsItemType.PLAN_DAY
-                val planDayColor = if (planDayFocused) colors.accentPrimary else colors.textPrimary
-
-                SettingsItem(
-                    modifier = rowModifier(SettingsItemType.PLAN_DAY),
-                    label = "Plan My Day",
-                    isSelected = planDayFocused,
-                    labelColor = planDayColor,
+            SettingsSectionHeader("Appearance")
+            SettingsGroup {
+                SettingsRow(
+                    modifier = rowModifier(SettingsItemType.THEME_MODE),
+                    label = "Theme",
+                    description = when (themeMode) {
+                        ThemeMode.AUTO -> "Light during the hours below, dark the rest of the day"
+                        ThemeMode.DARK -> "Always dark"
+                        ThemeMode.LIGHT -> "Always light"
+                    },
+                    isFocused = focusedItem == SettingsItemType.THEME_MODE,
                     onClick = {
-                        focusedIndex = items.indexOf(SettingsItemType.PLAN_DAY).coerceAtLeast(0)
-                        onPlanDay()
-                        onDismiss()
+                        select(SettingsItemType.THEME_MODE)
+                        activate(SettingsItemType.THEME_MODE)
                     }
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = null,
-                        tint = planDayColor,
-                        modifier = Modifier.size(18.dp)
+                    SettingsValueChip(
+                        text = when (themeMode) {
+                            ThemeMode.DARK -> "Dark"
+                            ThemeMode.AUTO -> "Auto"
+                            ThemeMode.LIGHT -> "Light"
+                        }
                     )
                 }
 
-                SettingsDivider()
-
-                Spacer(modifier = Modifier.height(4.dp))
-            }
-
-            SettingsSectionHeader("APPEARANCE")
-
-            SettingsItem(
-                modifier = rowModifier(SettingsItemType.THEME_MODE),
-                label = "Theme",
-                description = "Auto follows ambient light",
-                isSelected = focusedItem == SettingsItemType.THEME_MODE,
-                onClick = {
-                    onThemeSettingsChange(cycleThemeMode(forward = true), lightStartHour, lightEndHour)
-                }
-            ) {
-                SettingsValuePill(
-                    text = when (themeMode) {
-                        ThemeMode.DARK -> "Dark"
-                        ThemeMode.AUTO -> "Auto"
-                        ThemeMode.LIGHT -> "Light"
-                    }
-                )
-            }
-
-            if (themeMode == ThemeMode.AUTO) {
-                SettingsDivider()
-
-                SettingsItem(
-                    modifier = rowModifier(SettingsItemType.LIGHT_HOURS),
-                    label = "Light Hours",
-                    isSelected = focusedItem == SettingsItemType.LIGHT_HOURS
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TimeDisplay(
-                            hour = lightStartHour,
-                            isActive = focusedItem == SettingsItemType.LIGHT_HOURS && lightHourFieldFocus == 0,
-                            onClick = {
-                                focusedIndex = items.indexOf(SettingsItemType.LIGHT_HOURS).coerceAtLeast(0)
+                if (SettingsItemType.LIGHT_HOURS in items) {
+                    SettingsGroupDivider()
+                    val focused = focusedItem == SettingsItemType.LIGHT_HOURS
+                    val editing = focused && isEditingValue
+                    SettingsRow(
+                        modifier = rowModifier(SettingsItemType.LIGHT_HOURS),
+                        label = "Light hours",
+                        description = hourRowHint(editing, lightHourFieldFocus, "When the light theme is on"),
+                        isFocused = focused,
+                        onClick = {
+                            select(SettingsItemType.LIGHT_HOURS)
+                            activate(SettingsItemType.LIGHT_HOURS)
+                        }
+                    ) {
+                        SettingsTimeRange(
+                            startHour = lightStartHour,
+                            endHour = lightEndHour,
+                            editingField = if (editing) lightHourFieldFocus else null,
+                            onStartClick = {
+                                select(SettingsItemType.LIGHT_HOURS)
                                 lightHourFieldFocus = 0
                                 isEditingValue = true
                                 adjustLightHours(forward = true)
-                            }
-                        )
-                        Text(
-                            text = " \u2192 ",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textMuted
-                        )
-                        TimeDisplay(
-                            hour = lightEndHour,
-                            isActive = focusedItem == SettingsItemType.LIGHT_HOURS && lightHourFieldFocus == 1,
-                            onClick = {
-                                focusedIndex = items.indexOf(SettingsItemType.LIGHT_HOURS).coerceAtLeast(0)
+                            },
+                            onEndClick = {
+                                select(SettingsItemType.LIGHT_HOURS)
                                 lightHourFieldFocus = 1
                                 isEditingValue = true
                                 adjustLightHours(forward = true)
@@ -493,37 +478,32 @@ fun SettingsPanel(
                 }
             }
 
-            SettingsDivider()
-
-            SettingsSectionHeader("SCHEDULE")
-
-            SettingsItem(
-                modifier = rowModifier(SettingsItemType.SLEEP_SCHEDULE),
-                label = "Sleep",
-                description = "Screen goes dark",
-                isSelected = focusedItem == SettingsItemType.SLEEP_SCHEDULE
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TimeDisplay(
-                        hour = sleepStartHour,
-                        isActive = focusedItem == SettingsItemType.SLEEP_SCHEDULE && sleepFieldFocus == 0,
-                        onClick = {
-                            focusedIndex = items.indexOf(SettingsItemType.SLEEP_SCHEDULE).coerceAtLeast(0)
+            SettingsSectionHeader("Schedule")
+            SettingsGroup {
+                val focused = focusedItem == SettingsItemType.SLEEP_SCHEDULE
+                val editing = focused && isEditingValue
+                SettingsRow(
+                    modifier = rowModifier(SettingsItemType.SLEEP_SCHEDULE),
+                    label = "Sleep",
+                    description = hourRowHint(editing, sleepFieldFocus, "The screen goes dark between these hours"),
+                    isFocused = focused,
+                    onClick = {
+                        select(SettingsItemType.SLEEP_SCHEDULE)
+                        activate(SettingsItemType.SLEEP_SCHEDULE)
+                    }
+                ) {
+                    SettingsTimeRange(
+                        startHour = sleepStartHour,
+                        endHour = sleepEndHour,
+                        editingField = if (editing) sleepFieldFocus else null,
+                        onStartClick = {
+                            select(SettingsItemType.SLEEP_SCHEDULE)
                             sleepFieldFocus = 0
                             isEditingValue = true
                             adjustSleepSchedule(forward = true)
-                        }
-                    )
-                    Text(
-                        text = " \u2192 ",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textMuted
-                    )
-                    TimeDisplay(
-                        hour = sleepEndHour,
-                        isActive = focusedItem == SettingsItemType.SLEEP_SCHEDULE && sleepFieldFocus == 1,
-                        onClick = {
-                            focusedIndex = items.indexOf(SettingsItemType.SLEEP_SCHEDULE).coerceAtLeast(0)
+                        },
+                        onEndClick = {
+                            select(SettingsItemType.SLEEP_SCHEDULE)
                             sleepFieldFocus = 1
                             isEditingValue = true
                             adjustSleepSchedule(forward = true)
@@ -532,622 +512,153 @@ fun SettingsPanel(
                 }
             }
 
-            SettingsDivider()
-
-            SettingsSectionHeader("SYNC")
-
-            SettingsItem(
-                modifier = rowModifier(SettingsItemType.SYNC_INTERVAL),
-                label = "Sync Interval",
-                description = "Pull from Google Tasks",
-                isSelected = focusedItem == SettingsItemType.SYNC_INTERVAL,
-                onClick = { adjustSyncInterval(forward = true) }
-            ) {
-                SettingsValuePill(text = "$syncIntervalMinutes min")
-            }
-
-            SettingsItem(
-                modifier = rowModifier(SettingsItemType.ENERGY_PROFILE),
-                label = "Energy Profile",
-                description = "Day planner scheduling bias",
-                isSelected = focusedItem == SettingsItemType.ENERGY_PROFILE,
-                onClick = { onEnergyProfileChange(energyProfile.next()) }
-            ) {
-                SettingsValuePill(text = energyProfile.displayName())
-            }
-
-            SettingsDivider()
-
-            SettingsSectionHeader("INTELLIGENCE")
-
-            // Claude API Key
-            SettingsApiKeyItem(
-                modifier = rowModifier(SettingsItemType.CLAUDE_KEY),
-                label = "Claude API key",
-                description = "Powers voice input parsing",
-                isSelected = focusedItem == SettingsItemType.CLAUDE_KEY,
-                keyPresent = claudeKeyPresent,
-                isValidating = isValidatingClaudeKey,
-                error = claudeKeyError,
-                placeholder = if (claudeKeyPresent) "Key is active" else "Paste Claude API key",
-                onSave = onSaveClaudeKey,
-                onClear = onClearClaudeKey
-            )
-
-            SettingsDivider()
-
-            SettingsSectionHeader("WEATHER")
-
-            // Weather settings
-            SettingsWeatherItem(
-                modifier = rowModifier(SettingsItemType.WEATHER),
-                isSelected = focusedItem == SettingsItemType.WEATHER,
-                weatherLocation = weatherLocation,
-                weatherApiKeyPresent = weatherApiKeyPresent,
-                onSaveLocation = onSaveWeatherLocation,
-                onSaveApiKey = onSaveWeatherApiKey,
-                onClearApiKey = onClearWeatherApiKey,
-                onSearchCities = onSearchCities,
-                scrollState = scrollState
-            )
-
-            if (claudeKeyPresent) {
-                SettingsDivider()
-
-                SettingsItem(
-                    modifier = rowModifier(SettingsItemType.SEARCH_GROUNDING),
-                    label = "Web lookup",
-                    description = "Claude looks up weather and local events on the web (experimental)",
-                    isSelected = focusedItem == SettingsItemType.SEARCH_GROUNDING,
-                    onClick = { onGroundingToggle(!groundingEnabled) }
-                ) {
-                    SettingsValuePill(text = if (groundingEnabled) "On" else "Off")
-                }
-            }
-
-            SettingsDivider()
-
-            SettingsSectionHeader("ACCOUNT")
-
-            SettingsItem(
-                modifier = rowModifier(SettingsItemType.SWITCH_MODE),
-                label = "Switch Mode",
-                isSelected = focusedItem == SettingsItemType.SWITCH_MODE,
-                onClick = {
-                    focusedIndex = items.indexOf(SettingsItemType.SWITCH_MODE).coerceAtLeast(0)
-                    isEditingValue = false
-                    triggerSwitchMode()
-                }
-            ) {
-                AnimatedVisibility(visible = switchModeConfirmPending) {
-                    Text(
-                        text = "Click again to confirm",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.urgencyDueToday
-                    )
-                }
-            }
-
-            SettingsDivider()
-
-            SettingsItem(
-                modifier = rowModifier(SettingsItemType.SIGN_OUT),
-                label = "Sign Out",
-                isSelected = focusedItem == SettingsItemType.SIGN_OUT,
-                labelColor = colors.urgencyOverdue,
-                onClick = {
-                    focusedIndex = items.indexOf(SettingsItemType.SIGN_OUT).coerceAtLeast(0)
-                    isEditingValue = false
-                    triggerSignOut()
-                }
-            ) {
-                AnimatedVisibility(visible = signOutConfirmPending) {
-                    Text(
-                        text = "Click again to confirm",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.urgencyDueToday
-                    )
-                }
-            }
-
-            SettingsDivider()
-
-            SettingsItem(
-                modifier = rowModifier(SettingsItemType.CLOSE),
-                label = "Close Settings",
-                isSelected = focusedItem == SettingsItemType.CLOSE,
-                onClick = {
-                    focusedIndex = items.indexOf(SettingsItemType.CLOSE).coerceAtLeast(0)
-                    onDismiss()
-                }
-            ) {}
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Encoder: Up/Down navigate. Click to select. Double-click tasks for actions.",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsItem(
-    modifier: Modifier = Modifier,
-    label: String,
-    isSelected: Boolean,
-    description: String? = null,
-    labelColor: Color? = null,
-    onClick: (() -> Unit)? = null,
-    value: @Composable () -> Unit
-) {
-    val colors = LocalWallColors.current
-    val alpha by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0.7f,
-        animationSpec = tween(durationMillis = WallAnimations.SHORT),
-        label = "settingsItemAlpha"
-    )
-
-    val baseLabelColor = labelColor ?: colors.textSecondary
-    val activeLabelColor = if (isSelected && labelColor == null) colors.textPrimary else baseLabelColor
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(onClick = onClick)
-                } else {
-                    Modifier
-                }
-            )
-            .padding(vertical = 11.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = activeLabelColor.copy(alpha = alpha)
-            )
-            if (description != null) {
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = colors.textDisabled,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-        }
-        value()
-    }
-}
-
-@Composable
-private fun TimeDisplay(
-    hour: Int,
-    isActive: Boolean,
-    onClick: (() -> Unit)? = null
-) {
-    val colors = LocalWallColors.current
-    val formatted = String.format(LocalLocale.current.platformLocale, "%d:00", hour)
-    Text(
-        text = formatted,
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (isActive) colors.accentPrimary else colors.textSecondary,
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
-    )
-}
-
-@Composable
-private fun SettingsDivider() {
-    val colors = LocalWallColors.current
-    HorizontalDivider(
-        color = colors.dividerColor,
-        thickness = 1.dp
-    )
-}
-
-@Composable
-private fun SettingsSectionHeader(title: String) {
-    val colors = LocalWallColors.current
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.5.sp,
-            fontSize = 9.sp
-        ),
-        color = colors.textMuted,
-        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
-    )
-}
-
-@Composable
-private fun SettingsValuePill(text: String) {
-    val colors = LocalWallColors.current
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = colors.accentPrimary,
-        modifier = Modifier
-            .background(colors.accentPrimary.copy(alpha = 0.06f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    )
-}
-
-@Composable
-private fun SettingsApiKeyItem(
-    modifier: Modifier = Modifier,
-    label: String,
-    description: String,
-    isSelected: Boolean,
-    keyPresent: Boolean,
-    isValidating: Boolean,
-    error: String?,
-    placeholder: String,
-    onSave: (String) -> Unit,
-    onClear: () -> Unit
-) {
-    val colors = LocalWallColors.current
-    val alpha by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0.7f,
-        animationSpec = tween(durationMillis = WallAnimations.SHORT),
-        label = "apiKeyItemAlpha"
-    )
-    var keyInput by remember { mutableStateOf("") }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = (if (isSelected) colors.textPrimary else colors.textSecondary).copy(alpha = alpha)
-                )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = colors.textDisabled,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-            SettingsValuePill(text = if (keyPresent) "Active" else "Not set")
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = keyInput,
-            onValueChange = { keyInput = it },
-            placeholder = {
-                Text(placeholder, color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
-            textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
-            shape = RoundedCornerShape(8.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                focusedBorderColor = colors.accentPrimary,
-                unfocusedBorderColor = colors.borderColor,
-                cursorColor = colors.accentPrimary
-            )
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsActionButton(
-                text = if (isValidating) "Checking..." else "Save",
-                enabled = !isValidating && keyInput.isNotBlank(),
-                onClick = { onSave(keyInput) }
-            )
-            if (keyPresent) {
-                SettingsActionButton(
-                    text = "Remove",
-                    enabled = true,
-                    onClick = onClear,
-                    isDestructive = true
-                )
-            }
-        }
-
-        if (!error.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = error,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.urgencyOverdue
-            )
-        }
-    }
-}
-
-@Composable
-private fun SettingsWeatherItem(
-    modifier: Modifier = Modifier,
-    isSelected: Boolean,
-    weatherLocation: String,
-    weatherApiKeyPresent: Boolean,
-    onSaveLocation: (String) -> Unit,
-    onSaveApiKey: (String) -> Unit,
-    onClearApiKey: () -> Unit,
-    onSearchCities: (suspend (String) -> List<String>),
-    scrollState: ScrollState
-) {
-    val colors = LocalWallColors.current
-    val alpha by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0.7f,
-        animationSpec = tween(durationMillis = WallAnimations.SHORT),
-        label = "weatherItemAlpha"
-    )
-    var locationInput by remember(weatherLocation) { mutableStateOf(weatherLocation) }
-    var weatherKeyInput by remember { mutableStateOf("") }
-    var locationSaved by remember { mutableStateOf(false) }
-    var keySaved by remember { mutableStateOf(false) }
-    var citySuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-    var showSuggestions by remember { mutableStateOf(false) }
-    val searchScope = rememberCoroutineScope()
-    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-    LaunchedEffect(locationSaved) {
-        if (locationSaved) { delay(2000); locationSaved = false }
-    }
-    LaunchedEffect(keySaved) {
-        if (keySaved) { delay(2000); keySaved = false }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Weather Tints",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = (if (isSelected) colors.textPrimary else colors.textSecondary).copy(alpha = alpha)
-                )
-                Text(
-                    text = "Subtle weather-based tints on calendar",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = colors.textDisabled,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-            SettingsValuePill(
-                text = if (weatherApiKeyPresent && weatherLocation.isNotBlank()) "Active" else "Not set"
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Location field
-        OutlinedTextField(
-            value = locationInput,
-            onValueChange = { input ->
-                locationInput = input
-                locationSaved = false
-                if (weatherApiKeyPresent && input.length >= 2) {
-                    searchJob?.cancel()
-                    searchJob = searchScope.launch {
-                        delay(300)
-                        val results = onSearchCities(input)
-                        citySuggestions = results
-                        showSuggestions = results.isNotEmpty()
+            SettingsSectionHeader("Sync and planning")
+            SettingsGroup {
+                SettingsRow(
+                    modifier = rowModifier(SettingsItemType.SYNC_INTERVAL),
+                    label = "Sync interval",
+                    description = "How often to check Google Tasks",
+                    isFocused = focusedItem == SettingsItemType.SYNC_INTERVAL,
+                    onClick = {
+                        select(SettingsItemType.SYNC_INTERVAL)
+                        activate(SettingsItemType.SYNC_INTERVAL)
                     }
-                } else {
-                    citySuggestions = emptyList()
-                    showSuggestions = false
+                ) {
+                    SettingsValueChip(text = "$syncIntervalMinutes min")
                 }
-            },
-            placeholder = {
-                Text("City, Country (e.g. London, UK)", color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
-            textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
-            shape = RoundedCornerShape(8.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                focusedBorderColor = colors.accentPrimary,
-                unfocusedBorderColor = colors.borderColor,
-                cursorColor = colors.accentPrimary
-            )
-        )
+                SettingsGroupDivider()
+                SettingsRow(
+                    modifier = rowModifier(SettingsItemType.ENERGY_PROFILE),
+                    label = "Energy profile",
+                    description = "When the day planner puts your hardest work",
+                    isFocused = focusedItem == SettingsItemType.ENERGY_PROFILE,
+                    onClick = {
+                        select(SettingsItemType.ENERGY_PROFILE)
+                        activate(SettingsItemType.ENERGY_PROFILE)
+                    }
+                ) {
+                    SettingsValueChip(text = energyProfile.displayName())
+                }
+            }
 
-        // Inline city suggestions (no popup — avoids keyboard dismissal on API 23)
-        AnimatedVisibility(visible = showSuggestions && citySuggestions.isNotEmpty()) {
-            Column(
+            SettingsSectionHeader("Claude")
+            SettingsGroup {
+                SettingsApiKeyItem(
+                    modifier = rowModifier(SettingsItemType.CLAUDE_KEY),
+                    isFocused = focusedItem == SettingsItemType.CLAUDE_KEY,
+                    keyPresent = claudeKeyPresent,
+                    isValidating = isValidatingClaudeKey,
+                    error = claudeKeyError,
+                    onSave = onSaveClaudeKey,
+                    onClear = onClearClaudeKey
+                )
+                if (SettingsItemType.SEARCH_GROUNDING in items) {
+                    SettingsGroupDivider()
+                    SettingsRow(
+                        modifier = rowModifier(SettingsItemType.SEARCH_GROUNDING),
+                        label = "Web lookup",
+                        description = "Lets Claude check the web for weather and local events. Experimental.",
+                        isFocused = focusedItem == SettingsItemType.SEARCH_GROUNDING,
+                        onClick = {
+                            select(SettingsItemType.SEARCH_GROUNDING)
+                            activate(SettingsItemType.SEARCH_GROUNDING)
+                        }
+                    ) {
+                        SettingsStatusChip(text = if (groundingEnabled) "On" else "Off", isOn = groundingEnabled)
+                    }
+                }
+            }
+
+            SettingsSectionHeader("Weather")
+            SettingsGroup {
+                SettingsWeatherItem(
+                    modifier = rowModifier(SettingsItemType.WEATHER),
+                    isFocused = focusedItem == SettingsItemType.WEATHER,
+                    weatherLocation = weatherLocation,
+                    weatherApiKeyPresent = weatherApiKeyPresent,
+                    onSaveLocation = onSaveWeatherLocation,
+                    onSaveApiKey = onSaveWeatherApiKey,
+                    onClearApiKey = onClearWeatherApiKey,
+                    onSearchCities = onSearchCities,
+                    scrollState = scrollState
+                )
+            }
+
+            SettingsSectionHeader("Account")
+            SettingsGroup {
+                SettingsRow(
+                    modifier = rowModifier(SettingsItemType.SWITCH_MODE),
+                    label = "Switch mode",
+                    description = "Change between the wall and phone layouts",
+                    isFocused = focusedItem == SettingsItemType.SWITCH_MODE,
+                    onClick = {
+                        select(SettingsItemType.SWITCH_MODE)
+                        activate(SettingsItemType.SWITCH_MODE)
+                    }
+                ) {
+                    AnimatedVisibility(visible = switchModeConfirmPending) {
+                        Text(
+                            text = "Click again to switch",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+                SettingsGroupDivider()
+                SettingsRow(
+                    modifier = rowModifier(SettingsItemType.SIGN_OUT),
+                    label = "Sign out",
+                    labelColor = MaterialTheme.colorScheme.error,
+                    isFocused = focusedItem == SettingsItemType.SIGN_OUT,
+                    onClick = {
+                        select(SettingsItemType.SIGN_OUT)
+                        activate(SettingsItemType.SIGN_OUT)
+                    }
+                ) {
+                    AnimatedVisibility(visible = signOutConfirmPending) {
+                        Text(
+                            text = "Click again to sign out",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            SettingsGroup {
+                SettingsRow(
+                    modifier = rowModifier(SettingsItemType.CLOSE),
+                    label = "Close settings",
+                    isFocused = focusedItem == SettingsItemType.CLOSE,
+                    onClick = {
+                        select(SettingsItemType.CLOSE)
+                        activate(SettingsItemType.CLOSE)
+                    }
+                )
+            }
+
+            Text(
+                text = "Turn the dial to move, click to change the highlighted setting. Keys and the city are typed by touch.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textSecondary,
+                textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surfaceCard)
-                    .border(1.dp, colors.borderColor, RoundedCornerShape(8.dp))
-            ) {
-                citySuggestions.forEachIndexed { index, suggestion ->
-                    Text(
-                        text = suggestion,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textPrimary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                locationInput = suggestion
-                                showSuggestions = false
-                                locationSaved = false
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                    )
-                    if (index < citySuggestions.lastIndex) {
-                        HorizontalDivider(color = colors.borderColor.copy(alpha = 0.5f))
-                    }
-                }
-            }
-        }
-
-        // Extra space so suggestions can be scrolled above the keyboard
-        AnimatedVisibility(visible = showSuggestions && citySuggestions.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(280.dp))
-        }
-
-        // Auto-scroll after spacer expands the scrollable area
-        LaunchedEffect(showSuggestions, citySuggestions.size) {
-            if (showSuggestions && citySuggestions.isNotEmpty()) {
-                delay(100) // let AnimatedVisibility expand first
-                scrollState.animateScrollTo(scrollState.maxValue)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        SettingsActionButton(
-            text = if (locationSaved) "Saved!" else "Save Location",
-            enabled = locationInput.isNotBlank() && !locationSaved,
-            isConfirmation = locationSaved,
-            onClick = {
-                onSaveLocation(locationInput)
-                locationSaved = true
-            }
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Weather API key field
-        OutlinedTextField(
-            value = weatherKeyInput,
-            onValueChange = { weatherKeyInput = it; keySaved = false },
-            placeholder = {
-                Text(
-                    if (weatherApiKeyPresent) "Key is active" else "OpenWeatherMap API Key",
-                    color = colors.textMuted,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
-            textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
-            shape = RoundedCornerShape(8.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = colors.textPrimary,
-                unfocusedTextColor = colors.textPrimary,
-                focusedBorderColor = colors.accentPrimary,
-                unfocusedBorderColor = colors.borderColor,
-                cursorColor = colors.accentPrimary
+                    .padding(top = 16.dp)
             )
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SettingsActionButton(
-                text = if (keySaved) "Saved!" else "Save Key",
-                enabled = weatherKeyInput.isNotBlank() && !keySaved,
-                isConfirmation = keySaved,
-                onClick = {
-                    onSaveApiKey(weatherKeyInput)
-                    keySaved = true
-                }
-            )
-            if (weatherApiKeyPresent) {
-                SettingsActionButton(
-                    text = "Remove",
-                    enabled = true,
-                    onClick = onClearApiKey,
-                    isDestructive = true
-                )
-            }
         }
-
-        Text(
-            text = "Free key at openweathermap.org/api",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-            color = colors.textDisabled,
-            modifier = Modifier.padding(top = 4.dp)
-        )
     }
 }
 
-/**
- * Scrolls the settings column so a focused text field sits above the on-screen keyboard.
- * Wall mode has no imePadding and the window does not resize on Android 6, so the request
- * covers the field plus [extraBelow] of room underneath, which matches the keyboard spacer.
- */
-@Composable
-private fun Modifier.bringIntoViewOnFocus(extraBelow: Dp = 280.dp): Modifier {
-    val requester = remember { BringIntoViewRequester() }
-    val scope = rememberCoroutineScope()
-    val extraBelowPx = with(LocalDensity.current) { extraBelow.toPx() }
-    var fieldSize by remember { mutableStateOf(IntSize.Zero) }
-    return this
-        .onSizeChanged { fieldSize = it }
-        .bringIntoViewRequester(requester)
-        .onFocusEvent { focusState ->
-            if (focusState.isFocused) {
-                scope.launch {
-                    requester.bringIntoView(
-                        Rect(0f, 0f, fieldSize.width.toFloat(), fieldSize.height + extraBelowPx)
-                    )
-                }
-            }
-        }
+/** Supporting line of an hour row: the normal description, or what the encoder does while adjusting. */
+private fun hourRowHint(editing: Boolean, field: Int, idle: String): String = when {
+    !editing -> idle
+    field == 0 -> "Turn to set the start. Click for the end."
+    else -> "Turn to set the end. Click when done."
 }
 
-@Composable
-private fun SettingsActionButton(
-    text: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    isDestructive: Boolean = false,
-    // Confirmation state ("Saved!"): not clickable, but drawn in the enabled style so it stays readable.
-    isConfirmation: Boolean = false
-) {
-    val colors = LocalWallColors.current
-    val looksEnabled = enabled || isConfirmation
-    val bgColor = when {
-        !looksEnabled -> colors.surfaceCard
-        isDestructive -> colors.urgencyOverdue.copy(alpha = 0.15f)
-        else -> colors.accentPrimary.copy(alpha = 0.12f)
-    }
-    val textColor = when {
-        !looksEnabled -> colors.textMuted
-        isDestructive -> colors.urgencyOverdue
-        else -> colors.accentPrimary
-    }
-    val buttonShape = RoundedCornerShape(6.dp)
-
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = textColor,
-        modifier = Modifier
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .background(bgColor, buttonShape)
-            .then(if (!looksEnabled) Modifier.border(1.dp, colors.borderColor, buttonShape) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    )
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFF0A0A0A, widthDp = 800, heightDp = 480)
+@Preview(showBackground = true, backgroundColor = 0xFF0A0A0A, widthDp = 960, heightDp = 600)
 @Composable
 private fun SettingsPanelPreview() {
     LedgerTheme {
@@ -1161,6 +672,8 @@ private fun SettingsPanelPreview() {
             onThemeSettingsChange = { _, _, _ -> },
             onSleepScheduleChange = { _, _ -> },
             onSyncIntervalChange = {},
+            claudeKeyPresent = true,
+            hasCalendarScope = true,
             onSwitchMode = {},
             onSignOut = {},
             onDismiss = {}
@@ -1168,12 +681,12 @@ private fun SettingsPanelPreview() {
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFF0A0A0A, widthDp = 800, heightDp = 480)
+@Preview(showBackground = true, backgroundColor = 0xFFE6DFDB, widthDp = 600, heightDp = 960)
 @Composable
-private fun SettingsPanelFocusedSyncPreview() {
-    LedgerTheme {
+private fun SettingsPanelLightPortraitPreview() {
+    LedgerTheme(darkTheme = false) {
         SettingsPanel(
-            themeMode = ThemeMode.DARK,
+            themeMode = ThemeMode.LIGHT,
             lightStartHour = 8,
             lightEndHour = 19,
             sleepStartHour = 22,

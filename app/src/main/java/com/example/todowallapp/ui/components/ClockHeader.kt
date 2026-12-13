@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.ui.theme.LedgerTheme
@@ -56,7 +57,10 @@ fun ClockHeader(
     isOnline: Boolean = true,
     lastSyncTime: LocalDateTime? = null,
     lastSyncSuccess: Boolean? = null,
-    onSyncClick: (() -> Unit)? = null
+    onSyncClick: (() -> Unit)? = null,
+    // Narrow screens (the wall in portrait): short date, and the sync line drops to its dot,
+    // so the clock gives way before anything beside it wraps or overlaps.
+    compact: Boolean = false
 ) {
     var currentTime by remember {
         mutableStateOf(LocalDateTime.now().withSecond(0).withNano(0))
@@ -87,7 +91,9 @@ fun ClockHeader(
     }
 
     val timeFormatter = remember { DateTimeFormatter.ofPattern("HH:mm") }
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault()) }
+    val dateFormatter = remember(compact) {
+        DateTimeFormatter.ofPattern(if (compact) "EEE, MMM d" else "EEEE, MMMM d", Locale.getDefault())
+    }
 
     val minutesSinceSync = lastSyncTime?.let {
         // Read so the "Synced Nm ago" text recomposes on each 30 s tick.
@@ -127,7 +133,7 @@ fun ClockHeader(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Time & Date Tile
-        HeaderBentoTile(isAmbientMode = isAmbientMode) {
+        HeaderBentoTile(isAmbientMode = isAmbientMode, compact = compact) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = currentTime.format(timeFormatter),
@@ -135,24 +141,29 @@ fun ClockHeader(
                     color = if (isAmbientMode) colors.ambientText else colors.textPrimary,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(modifier = Modifier.width(16.dp))
+                Spacer(modifier = Modifier.width(if (compact) 10.dp else 16.dp))
                 Column {
                     Text(
                         text = currentTime.format(dateFormatter),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isAmbientMode) colors.ambientText.copy(alpha = 0.7f) else colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (!isAmbientMode && syncText != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = if (onSyncClick != null) {
+                            modifier = Modifier
+                                .semantics { contentDescription = syncText }
+                                .then(if (onSyncClick != null) {
                                 Modifier.clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     onClick = onSyncClick
                                 )
-                            } else Modifier
+                            } else Modifier)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -160,12 +171,17 @@ fun ClockHeader(
                                     .clip(CircleShape)
                                     .background(if (isOnline) colors.connectivityOnline else colors.urgencyOverdue)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = syncText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = syncTextColor
-                            )
+                            if (!compact) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = syncText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = syncTextColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -192,10 +208,11 @@ fun ClockHeader(
 private fun HeaderBentoTile(
     isAmbientMode: Boolean,
     containerColor: Color? = null,
+    compact: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(20.dp)
+    val shape = MaterialTheme.shapes.large
 
     Box(
         modifier = Modifier
@@ -205,7 +222,7 @@ private fun HeaderBentoTile(
                     .background(containerColor ?: colors.surfaceCard.copy(alpha = 0.4f))
                     .border(1.dp, colors.rimGloss, shape)
             )
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = 12.dp)
     ) {
         content()
     }

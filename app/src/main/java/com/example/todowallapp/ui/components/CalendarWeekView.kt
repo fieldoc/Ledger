@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,7 +34,6 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.WeatherCondition
 import com.example.todowallapp.ui.theme.LocalWallColors
@@ -47,8 +45,6 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 private val EventTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
-private val CardShape = RoundedCornerShape(12.dp)
-private val EventChipShape = RoundedCornerShape(8.dp)
 
 @Composable
 fun CalendarWeekView(
@@ -132,9 +128,11 @@ private fun WeekDayCard(
 ) {
     val glowColor = colors.accentPrimary
     val weatherTint = weatherCondition?.tintColor(colors.isDark) ?: Color.Transparent
+    val cardShape = MaterialTheme.shapes.medium
 
+    // Today is marked by its label and TodayDateBadge, not a different card fill, so a weather
+    // tint, today and the encoder glow stay three distinct things.
     val cardBackground = when {
-        isToday -> colors.surfaceCard
         weatherTint != Color.Transparent -> weatherTint
         isNearFuture -> colors.surfaceCard.copy(alpha = 0.7f)
         else -> colors.surfaceExpanded.copy(alpha = 0.5f)
@@ -169,36 +167,27 @@ private fun WeekDayCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .clip(CardShape)
-                .background(cardBackground, CardShape)
+                .clip(cardShape)
+                .background(cardBackground, cardShape)
                 .border(
-                    width = if (isSelected) 1.dp else 0.5.dp,
-                    color = if (isSelected) glowColor.copy(alpha = 0.5f)
+                    width = if (isSelected) 1.5.dp else 0.5.dp,
+                    color = if (isSelected) glowColor
                     else colors.borderColor.copy(alpha = 0.5f),
-                    shape = CardShape
+                    shape = cardShape
                 )
                 .clickable(onClick = onDaySelected)
         ) {
-            // Left accent bar — today gets a teal bar, others get a subtle divider
-            if (isToday) {
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .fillMaxHeight()
-                        .background(colors.accentPrimary)
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(
-                            colors.borderColor.copy(
-                                alpha = if (isNearFuture) 0.6f else 0.3f
-                            )
-                        )
-                )
-            }
+            // Left edge: a thin neutral divider. Today is marked by its label and date badge;
+            // coral is reserved for the encoder glow.
+            Box(
+                modifier = Modifier
+                    .width(if (isToday) 3.dp else 2.dp)
+                    .fillMaxHeight()
+                    .background(
+                        if (isToday) colors.textPrimary.copy(alpha = 0.35f)
+                        else colors.borderColor.copy(alpha = if (isNearFuture) 0.6f else 0.3f)
+                    )
+            )
 
             Column(
                 modifier = Modifier
@@ -281,7 +270,7 @@ private fun ColumnScope.RowDayContent(
                 Text(
                     text = "+$overflow more",
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.textMuted,
+                    color = colors.calendarTextMuted,
                     modifier = Modifier.padding(start = 4.dp)
                 )
             }
@@ -292,7 +281,7 @@ private fun ColumnScope.RowDayContent(
         Text(
             text = "No events",
             style = MaterialTheme.typography.labelSmall,
-            color = colors.textDisabled
+            color = colors.calendarTextMuted
         )
     }
 }
@@ -332,7 +321,7 @@ private fun ColumnScope.ColumnDayContent(
                 Text(
                     text = "+$hidden more",
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.textMuted,
+                    color = colors.calendarTextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 4.dp)
@@ -343,7 +332,7 @@ private fun ColumnScope.ColumnDayContent(
         Text(
             text = "No events",
             style = MaterialTheme.typography.labelSmall,
-            color = colors.textDisabled,
+            color = colors.calendarTextMuted,
             maxLines = 1
         )
     }
@@ -373,11 +362,7 @@ private fun ColumnDayHeader(
             style = MaterialTheme.typography.titleSmall,
             fontWeight = if (isToday || isTomorrow) FontWeight.SemiBold
             else FontWeight.Normal,
-            color = when {
-                isToday -> colors.accentPrimary
-                isTomorrow -> colors.textPrimary
-                else -> colors.textSecondary
-            },
+            color = if (isToday || isTomorrow) colors.textPrimary else colors.calendarTextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -385,24 +370,28 @@ private fun ColumnDayHeader(
         if (weatherCondition != null &&
             weatherCondition != WeatherCondition.PARTLY_CLOUDY
         ) {
-            Text(
-                text = weatherCondition.icon,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.textMuted,
-                maxLines = 1
+            WeatherIcon(
+                condition = weatherCondition,
+                tint = colors.calendarTextSecondary
             )
         }
     }
 
-    // Line 2: date number
-    Text(
-        text = date.dayOfMonth.toString(),
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Light,
-        color = if (isToday) colors.accentPrimary.copy(alpha = 0.7f)
-        else colors.textMuted,
-        maxLines = 1
-    )
+    // Line 2: date number (today in the quiet date badge)
+    if (isToday) {
+        TodayDateBadge(
+            text = date.dayOfMonth.toString(),
+            style = MaterialTheme.typography.titleSmall
+        )
+    } else {
+        Text(
+            text = date.dayOfMonth.toString(),
+            style = MaterialTheme.typography.titleSmall,
+            color = colors.calendarTextMuted,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp)
+        )
+    }
 }
 
 /** Event chip for a narrow day column: time on one line, title on up to two beneath. */
@@ -418,10 +407,11 @@ private fun WeekColumnEventChip(
         else -> null
     }
 
+    // Coral is kept for encoder focus, so event bars use the structural warm colour.
     val barColor = when {
         event.isPromotedTask -> colors.accentWarm
-        event.isAllDay -> colors.accentPrimary.copy(alpha = 0.6f)
-        else -> colors.accentPrimary.copy(alpha = 0.3f)
+        event.isAllDay -> colors.accentWarm.copy(alpha = 0.6f)
+        else -> colors.calendarTextMuted.copy(alpha = 0.5f)
     }
 
     val chipBackground = when {
@@ -433,8 +423,8 @@ private fun WeekColumnEventChip(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .clip(EventChipShape)
-            .background(chipBackground, EventChipShape)
+            .clip(MaterialTheme.shapes.small)
+            .background(chipBackground, MaterialTheme.shapes.small)
     ) {
         // Left colour bar, as tall as the chip's text
         Box(
@@ -452,13 +442,13 @@ private fun WeekColumnEventChip(
                 Text(
                     text = timeLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.textMuted,
+                    color = colors.calendarTextMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Text(
-                text = event.title,
+                text = event.displayTitle(),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textPrimary,
                 maxLines = 2,
@@ -500,30 +490,30 @@ private fun DayHeader(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = if (isToday || isTomorrow) FontWeight.SemiBold
                 else FontWeight.Normal,
-                color = when {
-                    isToday -> colors.accentPrimary
-                    isTomorrow -> colors.textPrimary
-                    else -> colors.textSecondary
-                }
+                color = if (isToday || isTomorrow) colors.textPrimary else colors.calendarTextSecondary
             )
 
-            // Date number
-            Text(
-                text = date.dayOfMonth.toString(),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Light,
-                color = if (isToday) colors.accentPrimary.copy(alpha = 0.7f)
-                else colors.textMuted
-            )
+            // Date number (today in the quiet date badge)
+            if (isToday) {
+                TodayDateBadge(
+                    text = date.dayOfMonth.toString(),
+                    style = MaterialTheme.typography.titleSmall
+                )
+            } else {
+                Text(
+                    text = date.dayOfMonth.toString(),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colors.calendarTextMuted
+                )
+            }
 
             // Weather icon
             if (weatherCondition != null &&
                 weatherCondition != WeatherCondition.PARTLY_CLOUDY
             ) {
-                Text(
-                    text = weatherCondition.icon,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.textMuted
+                WeatherIcon(
+                    condition = weatherCondition,
+                    tint = colors.calendarTextSecondary
                 )
             }
         }
@@ -533,8 +523,7 @@ private fun DayHeader(
             Text(
                 text = "$eventCount ${if (eventCount == 1) "event" else "events"}",
                 style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted,
-                letterSpacing = 0.3.sp
+                color = colors.calendarTextMuted
             )
         }
     }
@@ -553,10 +542,11 @@ private fun WeekEventChip(
         else -> null
     }
 
+    // Coral is kept for encoder focus, so event bars use the structural warm colour.
     val barColor = when {
         event.isPromotedTask -> colors.accentWarm
-        event.isAllDay -> colors.accentPrimary.copy(alpha = 0.6f)
-        else -> colors.accentPrimary.copy(alpha = 0.3f)
+        event.isAllDay -> colors.accentWarm.copy(alpha = 0.6f)
+        else -> colors.calendarTextMuted.copy(alpha = 0.5f)
     }
 
     val chipBackground = when {
@@ -567,8 +557,8 @@ private fun WeekEventChip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(EventChipShape)
-            .background(chipBackground, EventChipShape),
+            .clip(MaterialTheme.shapes.small)
+            .background(chipBackground, MaterialTheme.shapes.small),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Left color bar
@@ -592,11 +582,11 @@ private fun WeekEventChip(
                     Text(
                         text = timeLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.textMuted
+                        color = colors.calendarTextMuted
                     )
                 }
                 Text(
-                    text = event.title,
+                    text = event.displayTitle(),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textPrimary,
                     maxLines = 1,
@@ -614,12 +604,11 @@ private fun WeekEventChip(
                     Text(
                         text = timeLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary,
-                        letterSpacing = 0.2.sp
+                        color = colors.calendarTextSecondary
                     )
                 }
                 Text(
-                    text = event.title,
+                    text = event.displayTitle(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textPrimary,
                     maxLines = 2,

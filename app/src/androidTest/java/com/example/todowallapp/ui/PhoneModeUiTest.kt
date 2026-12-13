@@ -14,15 +14,19 @@ import com.example.todowallapp.capture.repository.PendingCaptureRecord
 import com.example.todowallapp.data.model.AppMode
 import com.example.todowallapp.ui.screens.ModeSelectorScreen
 import com.example.todowallapp.ui.screens.ParsedCapturePreviewScreen
-import com.example.todowallapp.ui.screens.PhoneHomeScreen
+import com.example.todowallapp.ui.screens.PhoneListsScreen
+import com.example.todowallapp.ui.screens.PhoneTodayScreen
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.viewmodel.PhoneCaptureUiState
+import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.Before
 import org.junit.Assume.assumeTrue
+import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class PhoneModeUiTest {
@@ -41,7 +45,7 @@ class PhoneModeUiTest {
     @Test
     fun modeSelectorShowsBothModes() {
         composeRule.setContent {
-            LedgerTheme {
+            LedgerTheme(phone = true) {
                 ModeSelectorScreen(
                     onSelectMode = { _: AppMode -> },
                     onSignOut = {}
@@ -55,48 +59,124 @@ class PhoneModeUiTest {
     }
 
     @Test
-    fun phoneHomeShowsPendingRetrySection() {
-        composeRule.setContent {
-            LedgerTheme {
-                PhoneHomeScreen(
-                    uiState = PhoneCaptureUiState(
-                        taskLists = listOf(
-                            TaskListWithTasks(
-                                taskList = com.example.todowallapp.data.model.TaskList("inbox", "Inbox"),
-                                tasks = emptyList()
-                            )
-                        ),
-                        pendingCaptures = listOf(
-                            PendingCaptureRecord(
-                                id = "pending-1",
-                                filePath = "/tmp/pending-1.jpg",
-                                createdAtEpochMs = 0L,
-                                lastError = "Offline"
-                            )
+    fun phoneTodayShowsPendingRetrySection() {
+        setTodayContent(
+            PhoneCaptureUiState(
+                taskLists = listOf(
+                    TaskListWithTasks(
+                        taskList = TaskList("inbox", "Inbox"),
+                        tasks = emptyList()
+                    )
+                ),
+                pendingCaptures = listOf(
+                    PendingCaptureRecord(
+                        id = "pending-1",
+                        filePath = "/tmp/pending-1.jpg",
+                        createdAtEpochMs = 0L,
+                        lastError = "Offline"
+                    )
+                )
+            )
+        )
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Waiting to retry", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneTodayShowsOverdueAndDueTodaySections() {
+        val today = LocalDate.now()
+        setTodayContent(
+            PhoneCaptureUiState(
+                taskLists = listOf(
+                    TaskListWithTasks(
+                        taskList = TaskList("inbox", "Inbox"),
+                        tasks = listOf(
+                            Task(id = "late", title = "Pay invoice", dueDate = today.minusDays(1)),
+                            Task(id = "now", title = "Call dentist", dueDate = today)
                         )
-                    ),
+                    )
+                )
+            )
+        )
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Overdue", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Due today", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Pay invoice").assertIsDisplayed()
+        composeRule.onNodeWithText("Call dentist").assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneTodayShowsNothingDueWhenNoTaskIsDue() {
+        setTodayContent(
+            PhoneCaptureUiState(
+                taskLists = listOf(
+                    TaskListWithTasks(
+                        taskList = TaskList("inbox", "Inbox"),
+                        tasks = listOf(Task(id = "someday", title = "Sort the garage"))
+                    )
+                )
+            )
+        )
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Nothing due today").assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneListsShowsListTitleAndOpenCount() {
+        val groceries = TaskListWithTasks(
+            taskList = TaskList("groceries", "Groceries"),
+            tasks = listOf(
+                Task(id = "milk", title = "Milk"),
+                Task(id = "eggs", title = "Eggs"),
+                Task(id = "bread", title = "Bread", isCompleted = true)
+            )
+        )
+        composeRule.setContent {
+            LedgerTheme(phone = true) {
+                PhoneListsScreen(
+                    taskLists = listOf(groceries),
+                    openList = null,
+                    onOpenList = {},
+                    onCloseList = {},
                     onTaskToggle = {},
-                    onRetryPendingCapture = {},
-                    onRemovePendingCapture = {},
-                    onCameraClick = {},
-                    onVoiceClick = {},
-                    onRefreshClick = {},
-                    onSettingsClick = {},
-                    onSaveCaptureForRetry = {},
-                    onDismissMessage = {}
+                    onDeleteTask = {}
                 )
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Pending Retries").assertIsDisplayed()
-        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        composeRule.onNodeWithText("Groceries").assertIsDisplayed()
+        composeRule.onNodeWithText("2 open tasks").assertIsDisplayed()
+    }
+
+    private fun setTodayContent(uiState: PhoneCaptureUiState) {
+        composeRule.setContent {
+            LedgerTheme(phone = true) {
+                PhoneTodayScreen(
+                    uiState = uiState,
+                    isOnline = true,
+                    onTaskToggle = {},
+                    onDeleteTask = {},
+                    onRetryPendingCapture = {},
+                    onRemovePendingCapture = {},
+                    onCameraClick = {},
+                    onVoiceClick = {},
+                    onRefreshClick = {},
+                    onSaveCaptureForRetry = {},
+                    onDismissMessage = {}
+                )
+            }
+        }
     }
 
     @Test
     fun parsedCapturePreviewShowsAddTasksAction() {
         composeRule.setContent {
-            LedgerTheme {
+            LedgerTheme(phone = true) {
                 ParsedCapturePreviewScreen(
                     parsedCapture = ParsedCapture(
                         lists = listOf(

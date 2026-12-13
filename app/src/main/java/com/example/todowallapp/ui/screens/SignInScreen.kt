@@ -1,28 +1,26 @@
 package com.example.todowallapp.ui.screens
 
-import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.LedgerTheme
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
-import com.example.todowallapp.ui.theme.WallShapes
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,11 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 /** Shown while signed out. [isLoading] swaps the button for a spinner; [error] appears below it. */
@@ -51,7 +49,7 @@ fun SignInScreen(
     onSignInClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val wall = LocalWallColors.current
+    val scheme = MaterialTheme.colorScheme
     var showContent by remember { mutableStateOf(false) }
 
     // Animate content appearance
@@ -66,107 +64,95 @@ fun SignInScreen(
         label = "contentAlpha"
     )
 
-    Box(
+    // Centred when the window is tall, scrolls when it is short (a phone held sideways).
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(wall.surfaceBlack),
-        contentAlignment = Alignment.Center
+            .background(scheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = Spacing.gutter, vertical = Spacing.xxl)
+            .alpha(contentAlpha),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
+        // App title: 28 sp bold in either type scale.
+        Text(
+            text = "Ledger",
+            style = MaterialTheme.typography.headlineLarge.copy(
+                fontSize = 28.sp,
+                lineHeight = 34.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = scheme.onBackground,
+            maxLines = 1
+        )
+
+        Spacer(modifier = Modifier.height(Spacing.s))
+
+        Text(
+            text = "Your tasks, held in place",
+            style = MaterialTheme.typography.bodyLarge,
+            color = scheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(Spacing.xl))
+
+        // One white (light) or raised (dark) card holds the explanation and the main action.
+        val cardShape = MaterialTheme.shapes.large
         Column(
             modifier = Modifier
-                .alpha(contentAlpha)
-                .padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .widthIn(max = 480.dp)
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(scheme.surface)
+                .border(1.dp, scheme.outlineVariant, cardShape)
+                .padding(Spacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // App title
             Text(
-                text = "Ledger",
-                style = MaterialTheme.typography.displayMedium,
-                color = wall.textPrimary,
-                fontWeight = FontWeight.Light
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Your tasks, held in place",
-                style = MaterialTheme.typography.bodyLarge,
-                color = wall.textSecondary,
+                text = "Connect to Google Tasks to sync your tasks automatically.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(48.dp))
+            Spacer(modifier = Modifier.height(Spacing.xl))
 
-            // Sign in button
+            // Sign in button: the one filled button on this screen.
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(48.dp),
-                    color = wall.accentPrimary,
+                    color = scheme.primary,
                     strokeWidth = 3.dp
                 )
             } else {
-                SignInButton(onClick = onSignInClick)
+                Button(
+                    onClick = onSignInClick,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                ) {
+                    Text(
+                        text = "Sign in with Google",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
+                }
             }
 
             // Error message
             if (error != null) {
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(Spacing.l))
                 Text(
                     text = error,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = wall.urgencyOverdue,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp)
+                    color = scheme.error,
+                    textAlign = TextAlign.Center
                 )
             }
-
-            Spacer(modifier = Modifier.height(48.dp))
-
-            // Info text
-            Text(
-                text = "Connect to Google Tasks to sync\nyour tasks automatically",
-                style = MaterialTheme.typography.bodySmall,
-                color = wall.textMuted,
-                textAlign = TextAlign.Center
-            )
         }
-    }
-}
-
-@Composable
-private fun SignInButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val wall = LocalWallColors.current
-    val buttonShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp)
-    // Animated so a light/dark switch while this screen is up fades the button instead of jumping.
-    val buttonBackground by animateColorAsState(
-        targetValue = wall.accentPrimary.copy(alpha = 0.9f),
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "signInButtonBackground"
-    )
-    val buttonBorder by animateColorAsState(
-        targetValue = wall.accentPrimary,
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "signInButtonBorder"
-    )
-
-    Box(
-        modifier = modifier
-            .clip(buttonShape)
-            .background(buttonBackground)
-            .border(width = 1.dp, color = buttonBorder, shape = buttonShape)
-            .clickable(role = Role.Button) { onClick() }
-            .padding(horizontal = 32.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = "Sign in with Google",
-            style = MaterialTheme.typography.titleMedium,
-            color = wall.surfaceBlack
-        )
     }
 }
 

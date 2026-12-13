@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +59,7 @@ import com.example.todowallapp.ui.components.SettingsPanel
 import com.example.todowallapp.ui.components.SlotDragRange
 import com.example.todowallapp.ui.components.ViewSwitcherOption
 import com.example.todowallapp.ui.components.ViewSwitcherPill
+import com.example.todowallapp.ui.components.taskPickerCloseIndex
 import com.example.todowallapp.ui.components.taskPickerFocusableCount
 import com.example.todowallapp.ui.components.taskPickerHeaderFocusIndex
 import com.example.todowallapp.ui.components.taskPickerResolveHeaderListIndex
@@ -343,19 +344,157 @@ fun CalendarScreen(
                     return@onKeyEvent true
                 }
 
-                // Header focus: settings button
-                if (isSettingsFocused) {
+                // Task picker and event action menu come before the header and view-mode
+                // handlers: THREE_DAY returns for every key, so placed after it these
+                // overlays never saw the encoder and could not be used or closed.
+                // Task picker overlay intercepts keys when visible
+                if (showTaskPicker) {
+                    val focusCount = taskPickerFocusableCount(pendingTasksByList, taskPickerExpandedList)
+                    when (keyEvent.key) {
+                        Key.DirectionUp, Key.DirectionRight -> {
+                            if (taskPickerFocusIndex > 0) {
+                                taskPickerFocusIndex -= 1
+                                // Auto-expand if focus lands on a different list header
+                                val headerIdx = taskPickerResolveHeaderListIndex(
+                                    pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
+                                )
+                                if (headerIdx >= 0 && headerIdx != taskPickerExpandedList) {
+                                    val oldExpanded = taskPickerExpandedList
+                                    taskPickerExpandedList = headerIdx
+                                    // Recalc focus: we moved up onto a header that just expanded.
+                                    // The header's position shifts because the old list collapsed.
+                                    taskPickerFocusIndex = taskPickerHeaderFocusIndex(
+                                        pendingTasksByList, headerIdx, headerIdx
+                                    )
+                                }
+                            }
+                            return@onKeyEvent true
+                        }
+                        Key.DirectionDown, Key.DirectionLeft -> {
+                            if (taskPickerFocusIndex < focusCount - 1) {
+                                taskPickerFocusIndex += 1
+                                val headerIdx = taskPickerResolveHeaderListIndex(
+                                    pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
+                                )
+                                if (headerIdx >= 0 && headerIdx != taskPickerExpandedList) {
+                                    taskPickerExpandedList = headerIdx
+                                    taskPickerFocusIndex = taskPickerHeaderFocusIndex(
+                                        pendingTasksByList, headerIdx, headerIdx
+                                    )
+                                }
+                            }
+                            return@onKeyEvent true
+                        }
+                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
+                            // Close row (always last): click closes without scheduling.
+                            if (taskPickerFocusIndex ==
+                                taskPickerCloseIndex(pendingTasksByList, taskPickerExpandedList)
+                            ) {
+                                showTaskPicker = false
+                                taskPickerSlotTime = null
+                                taskPickerFocusIndex = 0
+                                taskPickerExpandedList = 0
+                                pendingDragRange = null
+                                return@onKeyEvent true
+                            }
+                            val selectedTask = taskPickerResolveTask(
+                                pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
+                            )
+                            if (selectedTask != null) {
+                                // Task row confirmed — schedule it
+                                val time = taskPickerSlotTime
+                                if (time != null) {
+                                    val dragDuration = pendingDragRange?.durationMinutes
+                                    if (dragDuration != null && dragDuration > 0) {
+                                        onScheduleTaskForRange(selectedTask, time, dragDuration)
+                                    } else {
+                                        onScheduleTaskAtTime(selectedTask, time)
+                                    }
+                                }
+                                showTaskPicker = false
+                                taskPickerSlotTime = null
+                                taskPickerFocusIndex = 0
+                                taskPickerExpandedList = 0
+                                pendingDragRange = null
+                            } else {
+                                // Header confirmed — move focus to first task in this list
+                                val headerIdx = taskPickerResolveHeaderListIndex(
+                                    pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
+                                )
+                                if (headerIdx >= 0) {
+                                    taskPickerExpandedList = headerIdx
+                                    taskPickerFocusIndex = taskPickerHeaderFocusIndex(
+                                        pendingTasksByList, headerIdx, headerIdx
+                                    ) + 1 // move past header to first task
+                                }
+                            }
+                            return@onKeyEvent true
+                        }
+                        Key.Escape, Key.Back -> {
+                            showTaskPicker = false
+                            taskPickerSlotTime = null
+                            taskPickerFocusIndex = 0
+                            taskPickerExpandedList = 0
+                            pendingDragRange = null
+                            return@onKeyEvent true
+                        }
+                        else -> {
+                            showTaskPicker = false
+                            taskPickerSlotTime = null
+                            taskPickerFocusIndex = 0
+                            taskPickerExpandedList = 0
+                            return@onKeyEvent true
+                        }
+                    }
+                }
+
+                // Event action menu intercepts keys when visible
+                val actionTarget = eventActionTarget
+                if (showEventAction && actionTarget != null) {
+                    when (keyEvent.key) {
+                        Key.DirectionUp, Key.DirectionRight -> {
+                            if (eventActionFocus > 0) eventActionFocus -= 1
+                            return@onKeyEvent true
+                        }
+                        Key.DirectionDown, Key.DirectionLeft -> {
+                            if (eventActionFocus < EVENT_ACTION_COUNT - 1) eventActionFocus += 1
+                            return@onKeyEvent true
+                        }
+                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
+                            val target = actionTarget
+                            when (eventActionFocus) {
+                                0 -> target.sourceTaskId?.let { onCompletePromotedTask(it) }
+                                1 -> onRescheduleEvent(target)
+                                2 -> onDeleteCalendarEvent(target)
+                            }
+                            showEventAction = false
+                            eventActionTarget = null
+                            eventActionFocus = 0
+                            return@onKeyEvent true
+                        }
+                        else -> {
+                            showEventAction = false
+                            eventActionTarget = null
+                            eventActionFocus = 0
+                            return@onKeyEvent true
+                        }
+                    }
+                }
+
+                // Header focus follows the visual order, the same as the tasks page:
+                // Voice -> Settings -> view switcher -> calendar content.
+
+                // Header focus: Voice button (first in the header)
+                if (isPlanDayFocused) {
                     return@onKeyEvent when (keyEvent.key) {
                         Key.DirectionRight, Key.DirectionDown -> {
-                            isSettingsFocused = false
-                            // The voice and day-organizer guards above return first, so the Voice button is
-                            // always visible here.
-                            isPlanDayFocused = true
+                            isPlanDayFocused = false
+                            isSettingsFocused = true
                             true
                         }
                         Key.DirectionLeft, Key.DirectionUp -> {
                             // At very top — drill back to parent mode
-                            isSettingsFocused = false
+                            isPlanDayFocused = false
                             when (calendarViewMode) {
                                 CalendarViewMode.WEEK -> onViewModeChange(CalendarViewMode.MONTH)
                                 CalendarViewMode.THREE_DAY -> onViewModeChange(CalendarViewMode.MONTH)
@@ -364,28 +503,30 @@ fun CalendarScreen(
                             true
                         }
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            showSettings = true
+                            startUnifiedVoiceWithPermission()
                             true
                         }
                         else -> true
                     }
                 }
 
-                // Header focus: Plan Day button
-                if (isPlanDayFocused) {
+                // Header focus: settings button
+                if (isSettingsFocused) {
                     return@onKeyEvent when (keyEvent.key) {
                         Key.DirectionLeft, Key.DirectionUp -> {
-                            isPlanDayFocused = false
-                            isSettingsFocused = true
+                            isSettingsFocused = false
+                            // The voice and day-organizer guards above return first, so the Voice button is
+                            // always visible here.
+                            isPlanDayFocused = true
                             true
                         }
                         Key.DirectionRight, Key.DirectionDown -> {
-                            isPlanDayFocused = false
+                            isSettingsFocused = false
                             isViewSwitcherFocused = true
                             true
                         }
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            startUnifiedVoiceWithPermission()
+                            showSettings = true
                             true
                         }
                         else -> true
@@ -397,9 +538,7 @@ fun CalendarScreen(
                     return@onKeyEvent when (keyEvent.key) {
                         Key.DirectionLeft, Key.DirectionUp -> {
                             isViewSwitcherFocused = false
-                            // The voice and day-organizer guards above return first, so the Voice button is
-                            // always visible here.
-                            isPlanDayFocused = true
+                            isSettingsFocused = true
                             true
                         }
                         Key.DirectionRight, Key.DirectionDown -> {
@@ -508,129 +647,6 @@ fun CalendarScreen(
                     }
                 }
 
-                // Task picker overlay intercepts keys when visible
-                if (showTaskPicker) {
-                    val focusCount = taskPickerFocusableCount(pendingTasksByList, taskPickerExpandedList)
-                    when (keyEvent.key) {
-                        Key.DirectionUp, Key.DirectionRight -> {
-                            if (taskPickerFocusIndex > 0) {
-                                taskPickerFocusIndex -= 1
-                                // Auto-expand if focus lands on a different list header
-                                val headerIdx = taskPickerResolveHeaderListIndex(
-                                    pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
-                                )
-                                if (headerIdx >= 0 && headerIdx != taskPickerExpandedList) {
-                                    val oldExpanded = taskPickerExpandedList
-                                    taskPickerExpandedList = headerIdx
-                                    // Recalc focus: we moved up onto a header that just expanded.
-                                    // The header's position shifts because the old list collapsed.
-                                    taskPickerFocusIndex = taskPickerHeaderFocusIndex(
-                                        pendingTasksByList, headerIdx, headerIdx
-                                    )
-                                }
-                            }
-                            return@onKeyEvent true
-                        }
-                        Key.DirectionDown, Key.DirectionLeft -> {
-                            if (taskPickerFocusIndex < focusCount - 1) {
-                                taskPickerFocusIndex += 1
-                                val headerIdx = taskPickerResolveHeaderListIndex(
-                                    pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
-                                )
-                                if (headerIdx >= 0 && headerIdx != taskPickerExpandedList) {
-                                    taskPickerExpandedList = headerIdx
-                                    taskPickerFocusIndex = taskPickerHeaderFocusIndex(
-                                        pendingTasksByList, headerIdx, headerIdx
-                                    )
-                                }
-                            }
-                            return@onKeyEvent true
-                        }
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            val selectedTask = taskPickerResolveTask(
-                                pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
-                            )
-                            if (selectedTask != null) {
-                                // Task row confirmed — schedule it
-                                val time = taskPickerSlotTime
-                                if (time != null) {
-                                    val dragDuration = pendingDragRange?.durationMinutes
-                                    if (dragDuration != null && dragDuration > 0) {
-                                        onScheduleTaskForRange(selectedTask, time, dragDuration)
-                                    } else {
-                                        onScheduleTaskAtTime(selectedTask, time)
-                                    }
-                                }
-                                showTaskPicker = false
-                                taskPickerSlotTime = null
-                                taskPickerFocusIndex = 0
-                                taskPickerExpandedList = 0
-                                pendingDragRange = null
-                            } else {
-                                // Header confirmed — move focus to first task in this list
-                                val headerIdx = taskPickerResolveHeaderListIndex(
-                                    pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
-                                )
-                                if (headerIdx >= 0) {
-                                    taskPickerExpandedList = headerIdx
-                                    taskPickerFocusIndex = taskPickerHeaderFocusIndex(
-                                        pendingTasksByList, headerIdx, headerIdx
-                                    ) + 1 // move past header to first task
-                                }
-                            }
-                            return@onKeyEvent true
-                        }
-                        Key.Escape, Key.Back -> {
-                            showTaskPicker = false
-                            taskPickerSlotTime = null
-                            taskPickerFocusIndex = 0
-                            taskPickerExpandedList = 0
-                            pendingDragRange = null
-                            return@onKeyEvent true
-                        }
-                        else -> {
-                            showTaskPicker = false
-                            taskPickerSlotTime = null
-                            taskPickerFocusIndex = 0
-                            taskPickerExpandedList = 0
-                            return@onKeyEvent true
-                        }
-                    }
-                }
-
-                // Event action menu intercepts keys when visible
-                val actionTarget = eventActionTarget
-                if (showEventAction && actionTarget != null) {
-                    when (keyEvent.key) {
-                        Key.DirectionUp, Key.DirectionRight -> {
-                            if (eventActionFocus > 0) eventActionFocus -= 1
-                            return@onKeyEvent true
-                        }
-                        Key.DirectionDown, Key.DirectionLeft -> {
-                            if (eventActionFocus < EVENT_ACTION_COUNT - 1) eventActionFocus += 1
-                            return@onKeyEvent true
-                        }
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            val target = actionTarget
-                            when (eventActionFocus) {
-                                0 -> target.sourceTaskId?.let { onCompletePromotedTask(it) }
-                                1 -> onRescheduleEvent(target)
-                                2 -> onDeleteCalendarEvent(target)
-                            }
-                            showEventAction = false
-                            eventActionTarget = null
-                            eventActionFocus = 0
-                            return@onKeyEvent true
-                        }
-                        else -> {
-                            showEventAction = false
-                            eventActionTarget = null
-                            eventActionFocus = 0
-                            return@onKeyEvent true
-                        }
-                    }
-                }
-
                 if (!hasCalendarScope) {
                     when (keyEvent.key) {
                         Key.DirectionUp, Key.DirectionRight -> {
@@ -680,31 +696,37 @@ fun CalendarScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(dims.calendarElementSpacing)
     ) {
+        // One row, laid out like the tasks page: Voice, clock, then Settings and the view
+        // switcher. The fixed-size controls are measured first and the clock gets only the width
+        // that is left, so at 600 dp nothing can sit on top of anything else.
         Box(modifier = Modifier.fillMaxWidth()) {
-            ClockHeader(
-                isAmbientMode = false,
-                isOnline = isOnline,
-                lastSyncTime = lastSyncTime,
-                lastSyncSuccess = lastSyncSuccess,
-                onSyncClick = onRefresh
-            )
             Row(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                CalendarSettingsButton(
-                    isFocused = isSettingsFocused,
-                    onClick = { showSettings = true }
-                )
                 if (voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
                     VoiceButton(
                         isFocused = isPlanDayFocused,
                         onClick = startUnifiedVoiceWithPermission
                     )
                 }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    ClockHeader(
+                        isAmbientMode = false,
+                        isOnline = isOnline,
+                        lastSyncTime = lastSyncTime,
+                        lastSyncSuccess = lastSyncSuccess,
+                        onSyncClick = onRefresh
+                    )
+                }
+                CalendarSettingsButton(
+                    isFocused = isSettingsFocused,
+                    onClick = { showSettings = true }
+                )
                 ViewSwitcherPill(
                     options = listOf(
                         ViewSwitcherOption(key = "tasks", label = "Tasks"),
@@ -717,11 +739,12 @@ fun CalendarScreen(
                     },
                     modifier = if (isViewSwitcherFocused) {
                         Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .border(2.dp, LocalWallColors.current.accentPrimary.copy(alpha = 0.8f), RoundedCornerShape(999.dp))
+                            .clip(CircleShape)
+                            .border(2.dp, LocalWallColors.current.accentPrimary.copy(alpha = 0.8f), CircleShape)
                             .padding(2.dp)
                     } else {
-                        Modifier
+                        // Same footprint focused or not, so the clock never shifts.
+                        Modifier.padding(2.dp)
                     }
                 )
             }

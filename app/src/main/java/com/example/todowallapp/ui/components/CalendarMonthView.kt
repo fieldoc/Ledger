@@ -11,13 +11,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.FilterDrama
+import androidx.compose.material.icons.outlined.Thunderstorm
+import androidx.compose.material.icons.outlined.Umbrella
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,8 +35,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -47,6 +57,78 @@ import java.time.temporal.TemporalAdjusters
 
 /** Most event lines a month cell shows, even when a tall cell has room for more. */
 private const val MONTH_MAX_EVENT_LINES = 3
+
+// ---- Calendar text tokens, shared by the month, week and 3-day views ----
+// The calendar page sits on surfaceBlack. In light theme that is #E6DFDB, where the theme's
+// textMuted (#8F837E) is only 2.8:1 and textSecondary (#6E625D) 4.47:1, so the calendar uses two
+// darker warm greys there. Dark theme keeps the theme tokens (textSecondary 9.9:1, textMuted
+// 6.1:1 on #0A0A0A, and 4.8:1 even on surfaceCard).
+private val CalendarLightTextSecondary = Color(0xFF574C47) // 6.3:1 on #E6DFDB, 5.8:1 on the storm tint
+private val CalendarLightTextMuted = Color(0xFF645853)     // 5.2:1 on #E6DFDB, 4.8:1 on the storm tint
+
+/** Secondary calendar text: at least 4.5:1 on the page and on every weather tint. */
+internal val WallColors.calendarTextSecondary: Color
+    get() = if (isDark) textSecondary else CalendarLightTextSecondary
+
+/** Muted calendar text ("No events", "+N", other-month days): at least 4.5:1 everywhere. */
+internal val WallColors.calendarTextMuted: Color
+    get() = if (isDark) textMuted else CalendarLightTextMuted
+
+/** An event with a blank title still needs something to read. */
+internal fun CalendarEvent.displayTitle(): String = title.ifBlank { "(No title)" }
+
+/** One monochrome icon style for every weather condition; tint it with a text colour. */
+internal fun WeatherCondition.iconVector(): ImageVector = when (this) {
+    WeatherCondition.CLEAR -> Icons.Outlined.WbSunny
+    WeatherCondition.PARTLY_CLOUDY -> Icons.Outlined.FilterDrama
+    WeatherCondition.CLOUDY -> Icons.Outlined.Cloud
+    WeatherCondition.RAIN -> Icons.Outlined.Umbrella
+    WeatherCondition.SNOW -> Icons.Outlined.AcUnit
+    WeatherCondition.STORM -> Icons.Outlined.Thunderstorm
+}
+
+@Composable
+internal fun WeatherIcon(
+    condition: WeatherCondition,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp
+) {
+    Icon(
+        imageVector = condition.iconVector(),
+        contentDescription = condition.name.lowercase().replace('_', ' '),
+        tint = tint,
+        modifier = modifier.size(size)
+    )
+}
+
+/**
+ * The quiet "today" marker: the date number, bold, in a small blush pill (accentSubtle). Encoder
+ * focus keeps the full coral border and glow, so today and focus can never be confused.
+ * textPrimary on accentSubtle is 11.6:1 dark and 14.5:1 light.
+ */
+@Composable
+internal fun TodayDateBadge(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalWallColors.current
+    Box(
+        modifier = modifier
+            .background(colors.accentSubtle, CircleShape)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = style,
+            fontWeight = FontWeight.Bold,
+            color = colors.textPrimary,
+            maxLines = 1
+        )
+    }
+}
 
 @Composable
 fun CalendarMonthView(
@@ -94,7 +176,7 @@ fun CalendarMonthView(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.textSecondary
+                        color = colors.calendarTextSecondary
                     )
                 }
             }
@@ -147,32 +229,22 @@ private fun CalendarDayCell(
     weatherTint: Color = Color.Transparent
 ) {
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(8.dp)
+    val shape = MaterialTheme.shapes.small
 
+    // Today no longer fills or outlines the cell; it is marked by TodayDateBadge on the number.
+    // The coral border is kept for the encoder-selected day only.
     val backgroundColor by animateColorAsState(
-        targetValue = when {
-            isToday -> colors.accentPrimary.copy(alpha = 0.04f)
-            weatherTint != Color.Transparent -> weatherTint
-            else -> colors.surfaceCard.copy(alpha = 0f)
-        },
+        targetValue = if (weatherTint != Color.Transparent) weatherTint else colors.surfaceCard.copy(alpha = 0f),
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "calendarDayBackground"
     )
     val borderColor by animateColorAsState(
-        targetValue = when {
-            isToday -> colors.borderFocused
-            isSelected -> colors.accentPrimary.copy(alpha = 0.6f)
-            else -> colors.surfaceCard.copy(alpha = 0f)
-        },
+        targetValue = if (isSelected) colors.accentPrimary else colors.surfaceCard.copy(alpha = 0f),
         animationSpec = tween(durationMillis = WallAnimations.SHORT),
         label = "calendarDayBorder"
     )
     val dayNumberColor by animateColorAsState(
-        targetValue = when {
-            isToday -> colors.accentPrimary
-            !isCurrentMonth -> colors.textDisabled
-            else -> colors.textPrimary
-        },
+        targetValue = if (isCurrentMonth) colors.textPrimary else colors.calendarTextMuted,
         animationSpec = tween(durationMillis = WallAnimations.SHORT),
         label = "calendarDayNumberColor"
     )
@@ -181,23 +253,29 @@ private fun CalendarDayCell(
         modifier = modifier
             .padding(2.dp)
             .background(backgroundColor, shape)
-            .border(1.dp, borderColor, shape)
+            .border(if (isSelected) 1.5.dp else 1.dp, borderColor, shape)
             .clickable { onDaySelected(date) }
             .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxHeight(),
-            verticalArrangement = Arrangement.Top
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Top,
+            horizontalAlignment = Alignment.Start
         ) {
-            // Day number
-            Text(
-                text = date.dayOfMonth.toString(),
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (isToday) FontWeight.Bold else MaterialTheme.typography.labelMedium.fontWeight
-                ),
-                color = dayNumberColor,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
+            // Day number, always top-left whether or not the day has events
+            if (isToday) {
+                TodayDateBadge(
+                    text = date.dayOfMonth.toString(),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            } else {
+                Text(
+                    text = date.dayOfMonth.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = dayNumberColor,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+            }
 
             if (events.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(3.dp))
@@ -218,12 +296,12 @@ private fun CalendarDayCell(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 1.dp),
-                            contentAlignment = Alignment.Center
+                            contentAlignment = Alignment.CenterStart
                         ) {
                             Text(
                                 text = "+$hidden",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = colors.textMuted,
+                                color = colors.calendarTextMuted,
                                 maxLines = 1
                             )
                         }
@@ -241,7 +319,7 @@ private fun MonthEventLine(
     colors: WallColors
 ) {
     val barColor = eventDotColor(event = event, colors = colors)
-    val lineShape = RoundedCornerShape(3.dp)
+    val lineShape = MaterialTheme.shapes.extraSmall
 
     Row(
         modifier = Modifier
@@ -258,9 +336,9 @@ private fun MonthEventLine(
                 .background(barColor)
         )
         Text(
-            text = event.title,
+            text = event.displayTitle(),
             style = MaterialTheme.typography.labelSmall,
-            color = if (event.isPromotedTask) colors.accentWarm else colors.textSecondary,
+            color = if (event.isPromotedTask) colors.accentWarm else colors.calendarTextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
@@ -276,19 +354,19 @@ private fun MonthEventCount(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(4.dp)
-                .background(colors.accentPrimary.copy(alpha = 0.6f), CircleShape)
+                .background(colors.calendarTextMuted, CircleShape)
         )
         Spacer(modifier = Modifier.width(3.dp))
         Text(
             text = "$count",
             style = MaterialTheme.typography.labelSmall,
-            color = colors.textMuted,
+            color = colors.calendarTextMuted,
             maxLines = 1
         )
     }
@@ -392,9 +470,10 @@ private fun eventDotColor(event: CalendarEvent, colors: WallColors): Color {
         event.allDayStartDate?.isBefore(LocalDate.now()) == true
     )
     return when {
-        isOverdue -> colors.urgencyOverdue.copy(alpha = 0.6f)
-        event.isPromotedTask -> colors.accentPrimary.copy(alpha = 0.6f)
-        event.isAllDay -> colors.accentPrimary.copy(alpha = 0.6f)
-        else -> colors.textSecondary.copy(alpha = 0.5f)
+        // Coral is kept for encoder focus, so event bars use the structural warm colour.
+        isOverdue -> colors.urgencyOverdue
+        event.isPromotedTask -> colors.accentWarm
+        event.isAllDay -> colors.accentWarm.copy(alpha = 0.6f)
+        else -> colors.calendarTextMuted.copy(alpha = 0.6f)
     }
 }

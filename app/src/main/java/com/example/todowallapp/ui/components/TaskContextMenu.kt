@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -37,9 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
-import com.example.todowallapp.ui.theme.WallShapes
 
 data class TaskContextMenuAction(
     val id: String,
@@ -64,7 +65,8 @@ fun TaskContextMenu(
     if (!visible) return
 
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
+    val menuShape = MaterialTheme.shapes.large
+    val rowShape = MaterialTheme.shapes.medium
     var subMenu by remember { mutableStateOf<TaskContextMenuAction?>(null) }
     var subMenuSelectedIndex by remember { mutableIntStateOf(0) }
 
@@ -84,7 +86,7 @@ fun TaskContextMenu(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
+            .background(colors.scrim)
             .clickable(onClick = {
                 if (subMenu != null) {
                     subMenu = null
@@ -100,33 +102,43 @@ fun TaskContextMenu(
                 .widthIn(min = 280.dp, max = 420.dp)
                 // A recurring task with a Claude key has ten rows, which is taller than the 600 dp wall window.
                 .heightIn(max = maxHeight * 0.9f)
-                .background(colors.surfaceElevated, shape)
-                .border(1.dp, colors.borderColor, shape)
-                .padding(vertical = 8.dp)
+                .background(colors.surfaceElevated, menuShape)
+                .border(1.dp, colors.borderColor, menuShape)
                 .semantics { dialog() }
                 .verticalScroll(rememberScrollState())
+                .padding(Spacing.l),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
             Text(
                 text = currentTitle,
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.textPrimary,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s)
             )
-            HorizontalDivider(color = colors.borderColor)
+            HorizontalDivider(color = colors.dividerColor, modifier = Modifier.padding(bottom = Spacing.xs))
 
             currentActions.forEachIndexed { index, action ->
                 val isSelected = index == currentSelectedIndex
                 val rowBackground by animateColorAsState(
-                    targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
+                    targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
                     animationSpec = tween(WallAnimations.SHORT),
                     label = "taskContextMenuRow"
+                )
+                val rowBorder by animateColorAsState(
+                    targetValue = if (isSelected) colors.accentPrimary else Color.Transparent,
+                    animationSpec = tween(WallAnimations.SHORT),
+                    label = "taskContextMenuRowBorder"
                 )
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .bringIntoViewRequester(rowRequesters[index])
+                        .clip(rowShape)
                         .background(rowBackground)
+                        .border(1.dp, rowBorder, rowShape)
                         .clickable {
                             if (action.subActions != null) {
                                 subMenu = action
@@ -135,17 +147,21 @@ fun TaskContextMenu(
                                 onActionSelected(action)
                             }
                         }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = Spacing.m, vertical = Spacing.m),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.s)
                 ) {
                     Text(
                         text = action.label,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (action.isDestructive) colors.textSecondary else colors.textPrimary
+                        color = if (action.isDestructive) MaterialTheme.colorScheme.error else colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (action.trailingIndicator != null) {
@@ -159,7 +175,7 @@ fun TaskContextMenu(
                             Text(
                                 text = "\u25B6",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = colors.textMuted
+                                color = colors.textSecondary
                             )
                         }
                     }
@@ -168,28 +184,39 @@ fun TaskContextMenu(
 
             // Back action when in sub-menu
             if (subMenu != null) {
-                HorizontalDivider(color = colors.borderColor)
+                HorizontalDivider(color = colors.dividerColor, modifier = Modifier.padding(vertical = Spacing.xs))
                 val backSelected = currentSelectedIndex == currentActions.size
                 val backBackground by animateColorAsState(
-                    targetValue = if (backSelected) colors.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
+                    targetValue = if (backSelected) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
                     animationSpec = tween(WallAnimations.SHORT),
                     label = "backRow"
+                )
+                val backBorder by animateColorAsState(
+                    targetValue = if (backSelected) colors.accentPrimary else Color.Transparent,
+                    animationSpec = tween(WallAnimations.SHORT),
+                    label = "backRowBorder"
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .bringIntoViewRequester(rowRequesters[currentActions.size])
+                        .clip(rowShape)
                         .background(backBackground)
+                        .border(1.dp, backBorder, rowShape)
                         .clickable {
                             subMenu = null
                             subMenuSelectedIndex = 0
                         }
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = Spacing.m, vertical = Spacing.m),
+                    contentAlignment = Alignment.CenterStart
                 ) {
                     Text(
                         text = "\u25C0  Back",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = colors.textMuted
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

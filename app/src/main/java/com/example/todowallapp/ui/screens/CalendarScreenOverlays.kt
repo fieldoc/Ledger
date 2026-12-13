@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,11 +14,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,8 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.data.model.CalendarEvent
@@ -49,6 +50,7 @@ import com.example.todowallapp.ui.components.SettingsPanel
 import com.example.todowallapp.ui.components.TaskPickerOverlay
 import com.example.todowallapp.ui.components.WaveformVisualizer
 import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.delay
@@ -128,6 +130,7 @@ internal fun CalendarOverlayLayer(
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit
 ) {
+    val overlayColors = LocalWallColors.current
     TaskPickerOverlay(
         visible = showTaskPicker,
         tasksByList = pendingTasksByList,
@@ -144,7 +147,7 @@ internal fun CalendarOverlayLayer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.24f))
+                .background(overlayColors.scrim)
                 .clickable(onClick = onEventActionDismiss),
             contentAlignment = Alignment.Center
         ) {
@@ -260,7 +263,16 @@ private fun CalendarVoiceOverlay(
                             isActive = true,
                             modifier = Modifier.size(200.dp)
                         )
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(Spacing.s))
+                        // Drawn straight on the scrim, so both lines use the scrim's own text colours.
+                        Text(
+                            text = "Listening",
+                            color = colors.onScrim,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(Spacing.xs))
                         var showHint by remember { mutableStateOf(true) }
                         LaunchedEffect(Unit) {
                             delay(5_000)
@@ -271,9 +283,9 @@ private fun CalendarVoiceOverlay(
                             exit = fadeOut(tween(800))
                         ) {
                             Text(
-                                text = "add a task, or say \u201Cplan my day\u201D to schedule",
+                                text = "Add a task, or say \u201Cplan my day\u201D to schedule",
                                 color = colors.onScrimMuted,
-                                fontSize = 12.sp,
+                                style = MaterialTheme.typography.bodyMedium,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -285,33 +297,40 @@ private fun CalendarVoiceOverlay(
                             color = LocalWallColors.current.accentPrimary,
                             modifier = Modifier.size(48.dp)
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text("Processing...", color = colors.onScrim)
+                        Spacer(modifier = Modifier.height(Spacing.l))
+                        Text(
+                            "Processing...",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.onScrim
+                        )
                     }
                 }
                 is VoiceInputState.Preview -> {
                     val response = state.response
                     val intentLabel = when (response.intent) {
-                        VoiceIntent.ADD -> if (response.tasks.size > 1) "Draft Tasks" else "Draft Task"
-                        VoiceIntent.COMPLETE -> "Complete Task"
-                        VoiceIntent.DELETE -> "Delete Task"
-                        VoiceIntent.RESCHEDULE -> "Reschedule Task"
-                        VoiceIntent.QUERY -> "Tasks Found"
-                        VoiceIntent.AMEND -> "Amended Task"
-                        VoiceIntent.DAY_PLAN -> "Plan Day"
+                        VoiceIntent.ADD -> if (response.tasks.size > 1) "Draft tasks" else "Draft task"
+                        VoiceIntent.COMPLETE -> "Complete task"
+                        VoiceIntent.DELETE -> "Delete task"
+                        VoiceIntent.RESCHEDULE -> "Reschedule task"
+                        VoiceIntent.QUERY -> "Tasks found"
+                        VoiceIntent.AMEND -> "Amended task"
+                        VoiceIntent.DAY_PLAN -> "Plan day"
                     }
                     Card(
-                        modifier = Modifier.fillMaxWidth(0.7f).padding(32.dp),
-                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
-                        shape = RoundedCornerShape(16.dp)
+                        modifier = Modifier.fillMaxWidth(0.7f).padding(Spacing.xxl),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceElevated),
+                        border = BorderStroke(1.dp, colors.borderColor),
+                        shape = MaterialTheme.shapes.extraLarge
                     ) {
-                        Column(modifier = Modifier.padding(24.dp)) {
+                        Column(modifier = Modifier.padding(Spacing.xl)) {
                             Text(
                                 intentLabel,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(Spacing.m))
                             // The task list scrolls so Confirm and Cancel stay on screen.
                             Column(
                                 modifier = Modifier
@@ -326,15 +345,15 @@ private fun CalendarVoiceOverlay(
                                     )
                                 }
                                 if (response.clarification != null) {
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Spacer(modifier = Modifier.height(Spacing.s))
                                     Text(
                                         response.clarification,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textMuted
+                                        color = colors.textSecondary
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(20.dp))
+                            Spacer(modifier = Modifier.height(Spacing.xl))
                             VoicePreviewActions(
                                 confirmLabel = "Confirm",
                                 focus = voicePreviewFocus,
@@ -348,20 +367,19 @@ private fun CalendarVoiceOverlay(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth(0.7f)
-                            .padding(32.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = LocalWallColors.current.surfaceCard
-                        ),
-                        shape = RoundedCornerShape(16.dp)
+                            .padding(Spacing.xxl),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceElevated),
+                        border = BorderStroke(1.dp, colors.borderColor),
+                        shape = MaterialTheme.shapes.extraLarge
                     ) {
-                        Column(modifier = Modifier.padding(24.dp)) {
+                        Column(modifier = Modifier.padding(Spacing.xl)) {
                             Text(
                                 text = state.message,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = LocalWallColors.current.textPrimary
+                                color = colors.textPrimary
                             )
                             if (state.canRetry) {
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(Spacing.l))
                                 // Retry row
                                 Surface(
                                     modifier = Modifier
@@ -370,17 +388,22 @@ private fun CalendarVoiceOverlay(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null
                                         ) { onRetryVoice() },
-                                    color = if (voiceErrorFocus == 0) LocalWallColors.current.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
-                                    shape = RoundedCornerShape(8.dp)
+                                    color = if (voiceErrorFocus == 0) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
+                                    border = BorderStroke(1.dp, if (voiceErrorFocus == 0) colors.accentPrimary else Color.Transparent),
+                                    shape = MaterialTheme.shapes.medium
                                 ) {
                                     Text(
                                         text = "Retry",
-                                        modifier = Modifier.padding(12.dp),
-                                        color = if (voiceErrorFocus == 0) LocalWallColors.current.accentPrimary else LocalWallColors.current.textPrimary,
-                                        style = MaterialTheme.typography.titleSmall
+                                        modifier = Modifier
+                                            .heightIn(min = 24.dp)
+                                            .padding(Spacing.m),
+                                        color = colors.textPrimary,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(Spacing.xs))
                                 // Dismiss row
                                 Surface(
                                     modifier = Modifier
@@ -389,19 +412,27 @@ private fun CalendarVoiceOverlay(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null
                                         ) { onDismissVoiceError() },
-                                    color = if (voiceErrorFocus == 1) LocalWallColors.current.accentPrimary.copy(alpha = 0.18f) else Color.Transparent,
-                                    shape = RoundedCornerShape(8.dp)
+                                    color = if (voiceErrorFocus == 1) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
+                                    border = BorderStroke(1.dp, if (voiceErrorFocus == 1) colors.accentPrimary else Color.Transparent),
+                                    shape = MaterialTheme.shapes.medium
                                 ) {
                                     Text(
                                         text = "Dismiss",
-                                        modifier = Modifier.padding(12.dp),
-                                        color = if (voiceErrorFocus == 1) LocalWallColors.current.accentPrimary else LocalWallColors.current.textSecondary,
-                                        style = MaterialTheme.typography.titleSmall
+                                        modifier = Modifier
+                                            .heightIn(min = 24.dp)
+                                            .padding(Spacing.m),
+                                        color = if (voiceErrorFocus == 1) colors.textPrimary else colors.textSecondary,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             } else {
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(onClick = onDismissVoiceError) { Text("Dismiss") }
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                Button(
+                                    onClick = onDismissVoiceError,
+                                    shape = MaterialTheme.shapes.medium
+                                ) { Text("Dismiss") }
                             }
                         }
                     }

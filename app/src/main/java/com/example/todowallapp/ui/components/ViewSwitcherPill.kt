@@ -57,7 +57,7 @@ fun ViewSwitcherPill(
     Row(
         modifier = modifier
             .clip(containerShape)
-            .background(if (isAmbientMode) colors.surfaceBlack.copy(alpha = 0.52f) else colors.surfaceExpanded.copy(alpha = 0.88f))
+            .background(if (isAmbientMode) colors.surfaceBackground.copy(alpha = 0.52f) else colors.surfaceExpanded.copy(alpha = 0.88f))
             .border(1.dp, colors.borderColor, containerShape)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -111,10 +111,14 @@ fun ViewSwitcherPill(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
+                    // Never wraps: in portrait "Calendar" used to break onto two lines.
+                    // The header gives this pill its full width and shrinks the clock instead.
                     Text(
                         text = option.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = textColor
+                        color = textColor,
+                        maxLines = 1,
+                        softWrap = false
                     )
 
                     option.badgeCount
@@ -130,6 +134,8 @@ fun ViewSwitcherPill(
                             ) {
                                 Text(
                                     text = count.toString(),
+                                    maxLines = 1,
+                                    softWrap = false,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isSelected) colors.accentPrimary else colors.textPrimary.copy(alpha = 0.85f)
                                 )

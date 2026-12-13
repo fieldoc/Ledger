@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.components
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Checklist
@@ -31,7 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,7 +41,7 @@ import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.ui.screens.SubtaskProgress
 import com.example.todowallapp.ui.theme.LocalWallColors
-import com.example.todowallapp.ui.theme.WallShapes
+import com.example.todowallapp.ui.theme.Spacing
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -58,19 +58,22 @@ fun TaskDetailOverlay(
     modifier: Modifier = Modifier,
     subtaskProgress: SubtaskProgress? = null,
     scheduledTime: LocalDateTime? = null,
+    // Passed in by the wall so encoder rotation can scroll the notes.
+    scrollState: ScrollState = rememberScrollState(),
     onDismiss: () -> Unit
 ) {
     if (!visible || task == null) return
 
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
-    val scrollState = rememberScrollState()
+    val shape = MaterialTheme.shapes.extraLarge
+    val rowShape = MaterialTheme.shapes.medium
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
+            .background(colors.scrim)
             .clickable(onClick = onDismiss)
+            .padding(Spacing.l)
     ) {
         Column(
             modifier = modifier
@@ -78,33 +81,36 @@ fun TaskDetailOverlay(
                 .widthIn(min = 320.dp, max = 500.dp)
                 .background(colors.surfaceElevated, shape)
                 .border(1.dp, colors.borderColor, shape)
-                .padding(vertical = 12.dp)
                 .semantics { dialog() }
+                .padding(Spacing.xl)
         ) {
             // Title
             Text(
-                text = "Task Details",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.textMuted,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                text = "Task details",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(vertical = Spacing.xs)
             )
 
             Text(
                 text = task.title,
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.textPrimary,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(vertical = Spacing.xs)
             )
 
             // Notes (scrollable)
             if (!task.cleanNotes.isNullOrBlank()) {
                 HorizontalDivider(
-                    color = colors.borderColor,
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    color = colors.dividerColor,
+                    modifier = Modifier.padding(vertical = Spacing.s)
                 )
                 Column(
                     modifier = Modifier
-                        .padding(horizontal = 20.dp)
                         .weight(1f, fill = false)
                         .verticalScroll(scrollState)
                 ) {
@@ -118,14 +124,12 @@ fun TaskDetailOverlay(
             }
 
             HorizontalDivider(
-                color = colors.borderColor,
-                modifier = Modifier.padding(vertical = 8.dp)
+                color = colors.dividerColor,
+                modifier = Modifier.padding(vertical = Spacing.s)
             )
 
             // Metadata rows
-            Column(
-                modifier = Modifier.padding(horizontal = 20.dp)
-            ) {
+            Column {
                 // Due date
                 if (task.dueDate != null) {
                     val dueLabel = formatDueLabel(task.dueDate)
@@ -133,7 +137,7 @@ fun TaskDetailOverlay(
                         icon = Icons.Outlined.CalendarToday,
                         label = "Due: $dueLabel"
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(Spacing.s))
                 }
 
                 // Priority
@@ -147,7 +151,7 @@ fun TaskDetailOverlay(
                         icon = Icons.Outlined.Circle,
                         label = "Priority: $priorityLabel"
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(Spacing.s))
                 }
 
                 // Recurrence
@@ -156,7 +160,7 @@ fun TaskDetailOverlay(
                         icon = Icons.Outlined.Repeat,
                         label = task.recurrenceRule.toHumanReadable()
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(Spacing.s))
                 }
 
                 // List name
@@ -167,7 +171,7 @@ fun TaskDetailOverlay(
 
                 // Subtask progress
                 if (subtaskProgress?.hasSubtasks == true) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(Spacing.s))
                     DetailMetadataRow(
                         icon = Icons.Outlined.Checklist,
                         label = "Subtasks: ${subtaskProgress.completed}/${subtaskProgress.total} done"
@@ -176,7 +180,7 @@ fun TaskDetailOverlay(
 
                 // Scheduled time
                 if (scheduledTime != null) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(Spacing.s))
                     val timeLabel = "${scheduledTime.toLocalDate().format(DetailDateFormatter)} at ${scheduledTime.format(DetailTimeFormatter)}"
                     DetailMetadataRow(
                         icon = Icons.Outlined.Schedule,
@@ -185,20 +189,26 @@ fun TaskDetailOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(Spacing.l))
 
-            // Close button
+            // Close: the only action here, so it always carries the selected-row styling
+            // and the encoder click closes. Rotation scrolls the notes above instead.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(rowShape)
+                    .background(colors.accentPrimary.copy(alpha = 0.14f))
+                    .border(1.dp, colors.accentPrimary, rowShape)
                     .clickable(onClick = onDismiss)
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .padding(horizontal = Spacing.l, vertical = Spacing.m),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Close",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.textMuted
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -213,13 +223,15 @@ private fun DetailMetadataRow(icon: ImageVector, label: String) {
             imageVector = icon,
             contentDescription = null,
             tint = colors.textSecondary,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(18.dp)
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(Spacing.s))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary
+            color = colors.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

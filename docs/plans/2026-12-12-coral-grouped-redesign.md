@@ -2,7 +2,24 @@
 
 Plan to bring ToDoWallApp onto the look and structure of Social Manager
 (`Documents/SocialManager/android`, `ui/Theme.kt` and `ui/Components.kt`).
-Written 2026-12-12. Nothing here is built yet.
+Written 2026-12-12. The Status section below says what is built.
+
+## Status (2026-12-12)
+
+Phase 1 (palette, bundled Inter, spacing and shapes) is committed. Phase 2 (shared
+components in `ui/components/Shared.kt`) and phase 3 (the three-tab phone mode, with undo
+as a snackbar) are committed together with the bug fixes from the audit listed in the
+appendix. The sign-in screen and the mode selector were not touched by those commits, so
+item 6 of phase 3 is not finished for them.
+
+In progress: the wall re-skin (phase 4) and the review on the real tablet, which is the
+only place the glow at 6 ft, the encoder order and the ambient brightness can be judged.
+Phase 5 is not done apart from the documentation updates: some literal colours and many
+literal font sizes and radii are still in the code, and the `WallColors` tokens that duplicate a
+Material role are still there.
+
+Where the build differs from the plan below: the phone's Today tab has no calendar events
+and no "Plan my day" card, because phone mode has no calendar data and no day planning.
 
 ## What Social Manager's design system is
 
@@ -57,9 +74,14 @@ menus would be a step back there. The wall gets the colours, font, shapes, spaci
 grouped settings rows, and nothing moves. Recommended.
 
 **3. The phone takes the structure as well: three tabs.**
-- **Today**: date and sync line, the capture box at the top (where Social Manager has
-  its ask box), then "Overdue", "Due today", today's calendar events and a "Plan my
-  day" card. Empty state: "Nothing due today".
+- **Today**: the date with a sync line ("Updated 5 min ago", or "Offline"), then an "Add
+  something" card at the top with Speak (the one filled button) and Scan beside it, where
+  Social Manager has its ask box. Any error and any scans waiting to retry come next.
+  Then "Overdue", "Due today" and "Coming up" (due within two days), each listing open
+  tasks with their own due date from every list. Phone mode has no calendar data and no
+  day planning, so there are no calendar events and no "Plan my day" card. When nothing is
+  due, the empty state says "Nothing due today" and a "Next up" row names the one next
+  task.
 - **Lists**: every Google Tasks list as a grouped row with its open count, opening a
   list page with the full subtask hierarchy.
 - **Settings**: a page of grouped rows replacing the bottom sheet.
@@ -141,3 +163,19 @@ Not carried over: avatars, contact tiles, reply ideas, the ask chips.
   which is brighter than today's linen. Worth a look in a dark room.
 - **Checks only the hardware can do.** Glow legibility at distance, encoder order
   through the rebuilt settings panel, and ambient brightness.
+
+## Appendix: bugs found in the audit
+
+Fixed in the commit that added the phone tabs (`e0cc10c`).
+
+- White text on mint on the focused voice-preview button.
+- Disabled Save and "Saved!" in wall settings washed out.
+- Text on dark overlays vanishing in light theme.
+- No encoder focus shown in the calendar voice preview.
+- The task list, settings, task picker, day plan and context menu did not scroll to follow the encoder.
+- Week view assumed a portrait-height screen.
+- Month view sliced event lines in half.
+- The voice preview could not scroll.
+- Bottom toasts overlapped each other.
+- Long titles squeezed the buttons beside them.
+- The recurrence picker, search and task detail overlays could not be operated or closed with the encoder.

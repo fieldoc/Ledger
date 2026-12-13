@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,9 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,12 +31,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.RecurrenceFrequency
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
-import com.example.todowallapp.ui.theme.WallShapes
 import java.time.DayOfWeek
 import java.time.LocalDate
 
@@ -248,12 +250,12 @@ fun RecurrencePickerOverlay(
     if (!visible) return
 
     val colors = LocalWallColors.current
-    val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
+    val shape = MaterialTheme.shapes.large
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.42f))
+            .background(colors.scrim)
             .clickable(onClick = onDismiss)
     ) {
         Column(
@@ -262,8 +264,9 @@ fun RecurrencePickerOverlay(
                 .widthIn(min = 280.dp, max = 420.dp)
                 .background(colors.surfaceElevated, shape)
                 .border(1.dp, colors.borderColor, shape)
-                .padding(vertical = 8.dp)
                 .semantics { dialog() }
+                .padding(Spacing.l),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
             when (state.screen) {
                 RecurrencePickerScreen.QUICK -> QuickPickerContent(
@@ -296,12 +299,14 @@ private fun QuickPickerContent(
     val patterns = remember(taskDueDate) { buildQuickPatterns(taskDueDate) }
 
     Text(
-        text = if (currentRule != null) "Edit Recurrence" else "Set Recurrence",
+        text = if (currentRule != null) "Edit recurrence" else "Set recurrence",
         style = MaterialTheme.typography.titleMedium,
         color = colors.textPrimary,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s)
     )
-    HorizontalDivider(color = colors.borderColor)
+    HorizontalDivider(color = colors.dividerColor)
 
     patterns.forEachIndexed { index, pattern ->
         val isSelected = selectedIndex == index
@@ -315,8 +320,8 @@ private fun QuickPickerContent(
     }
 
     HorizontalDivider(
-        color = colors.borderColor,
-        modifier = Modifier.padding(vertical = 4.dp)
+        color = colors.dividerColor,
+        modifier = Modifier.padding(vertical = Spacing.xs)
     )
 
     PickerItem(
@@ -327,8 +332,8 @@ private fun QuickPickerContent(
     )
 
     HorizontalDivider(
-        color = colors.borderColor,
-        modifier = Modifier.padding(vertical = 4.dp)
+        color = colors.dividerColor,
+        modifier = Modifier.padding(vertical = Spacing.xs)
     )
 
     PickerItem(
@@ -349,14 +354,16 @@ private fun CustomPickerContent(
     val frequency = state.frequency
 
     Text(
-        text = "Custom Recurrence",
+        text = "Custom recurrence",
         style = MaterialTheme.typography.titleMedium,
         color = colors.textPrimary,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s)
     )
-    HorizontalDivider(color = colors.borderColor)
+    HorizontalDivider(color = colors.dividerColor)
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(Spacing.xs))
 
     // Frequency selector
     CustomField(
@@ -400,8 +407,8 @@ private fun CustomPickerContent(
         )
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
-    HorizontalDivider(color = colors.borderColor)
+    Spacer(modifier = Modifier.height(Spacing.xs))
+    HorizontalDivider(color = colors.dividerColor)
 
     // Save
     PickerItem(
@@ -428,31 +435,43 @@ private fun PickerItem(
     onClick: () -> Unit
 ) {
     val colors = LocalWallColors.current
+    val rowShape = MaterialTheme.shapes.medium
     val rowBackground by animateColorAsState(
-        targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
+        targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
         animationSpec = tween(WallAnimations.SHORT),
         label = "pickerItemRow"
+    )
+    val rowBorder by animateColorAsState(
+        targetValue = if (isSelected) colors.accentPrimary else Color.Transparent,
+        animationSpec = tween(WallAnimations.SHORT),
+        label = "pickerItemRowBorder"
     )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(rowShape)
             .background(rowBackground)
+            .border(1.dp, rowBorder, rowShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .heightIn(min = 48.dp)
+            .padding(horizontal = Spacing.m, vertical = Spacing.m),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = if (isCurrent) colors.accentPrimary else colors.textPrimary
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
         if (isCurrent) {
             Text(
                 text = "✓",
                 style = MaterialTheme.typography.bodyLarge,
-                color = colors.accentPrimary
+                color = colors.textPrimary
             )
         }
     }
@@ -473,30 +492,41 @@ private fun CustomField(
     onCycleDown: () -> Unit
 ) {
     val colors = LocalWallColors.current
+    val rowShape = MaterialTheme.shapes.medium
     val rowBackground by animateColorAsState(
-        targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
+        targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
         animationSpec = tween(WallAnimations.SHORT),
         label = "customFieldRow"
     )
+    val rowBorder by animateColorAsState(
+        targetValue = if (isSelected) colors.accentPrimary else Color.Transparent,
+        animationSpec = tween(WallAnimations.SHORT),
+        label = "customFieldRowBorder"
+    )
     val valueColor = if (isAdjusting) colors.accentPrimary else colors.textPrimary
-    val arrowColor = if (isAdjusting) colors.accentPrimary else colors.textMuted
+    val arrowColor = if (isAdjusting) colors.accentPrimary else colors.textSecondary
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(rowShape)
             .background(rowBackground)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .border(1.dp, rowBorder, rowShape)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = Spacing.m, vertical = Spacing.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (isSelected) colors.textPrimary else colors.textSecondary
+            color = if (isSelected) colors.textPrimary else colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s)
         ) {
             Text(
                 text = "◀",
@@ -507,7 +537,9 @@ private fun CustomField(
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyLarge,
-                color = valueColor
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "▶",

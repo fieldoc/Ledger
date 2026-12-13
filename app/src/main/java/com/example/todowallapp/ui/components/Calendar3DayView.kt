@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -71,6 +72,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
+import kotlin.math.abs
 import kotlin.math.min
 
 private val ThreeDayTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -217,15 +219,10 @@ fun Calendar3DayView(
                 val isToday = date == LocalDate.now()
                 val isSelectedDay = dayIdx == selectedDayOffset
                 val weatherCondition = weatherForecast[date]
-                val weatherTint = weatherCondition?.tintColor(colors.isDark) ?: Color.Transparent
-                val maxHeaderAlpha = if (colors.isDark) 0.25f else 0.12f
-                val weatherBg = if (weatherTint != Color.Transparent) {
-                    weatherTint.copy(alpha = (weatherTint.alpha * 2f).coerceAtMost(maxHeaderAlpha))
-                } else {
-                    Color.Transparent
-                }
+                // Weather tints are opaque, quiet shifts of the page colour; use them as they are.
+                val weatherBg = weatherCondition?.tintColor(colors.isDark) ?: Color.Transparent
 
-                val headerShape = RoundedCornerShape(6.dp)
+                val headerShape = MaterialTheme.shapes.extraSmall
                 // Focused header: surfaceCard base + a subtle accent overlay so the swatch
                 // reads in both themes without hardcoded hex.
                 val focusedHeaderTintAlpha = if (colors.isDark) 0.10f else 0.07f
@@ -263,19 +260,27 @@ fun Calendar3DayView(
                         color = headerDowColor(isToday, isSelectedDay, colors),
                         modifier = Modifier.alignByBaseline()
                     )
-                    Text(
-                        text = date.dayOfMonth.toString(),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
-                        color = headerNumColor(isToday, isSelectedDay, colors),
-                        modifier = Modifier.alignByBaseline()
-                    )
-                    if (weatherCondition != null && weatherCondition != WeatherCondition.PARTLY_CLOUDY) {
-                        Text(
-                            text = weatherCondition.icon,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textMuted.copy(alpha = 0.7f),
+                    if (isToday) {
+                        // Quiet today marker; the coral border above is encoder focus only.
+                        TodayDateBadge(
+                            text = date.dayOfMonth.toString(),
+                            style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.alignByBaseline()
+                        )
+                    } else {
+                        Text(
+                            text = date.dayOfMonth.toString(),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = headerNumColor(isSelectedDay, colors),
+                            modifier = Modifier.alignByBaseline()
+                        )
+                    }
+                    if (weatherCondition != null && weatherCondition != WeatherCondition.PARTLY_CLOUDY) {
+                        WeatherIcon(
+                            condition = weatherCondition,
+                            tint = colors.calendarTextSecondary,
+                            size = 14.dp,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
                 }
@@ -299,12 +304,12 @@ fun Calendar3DayView(
                                 0.5f to colors.accentPrimary.copy(alpha = haloAlphaMid),
                                 1f to colors.accentPrimary.copy(alpha = haloAlphaEdge)
                             ),
-                            shape = RoundedCornerShape(6.dp)
+                            shape = MaterialTheme.shapes.extraSmall
                         )
                         .border(
                             1.dp,
                             colors.accentPrimary.copy(alpha = haloBorderAlpha),
-                            RoundedCornerShape(6.dp)
+                            MaterialTheme.shapes.extraSmall
                         )
                 )
             }
@@ -382,6 +387,9 @@ fun Calendar3DayView(
                         )
                     },
                 userScrollEnabled = !isDragging,
+                // Room above the first row so its hour label, centred on the row's top line,
+                // is not clipped.
+                contentPadding = PaddingValues(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 items(
@@ -391,19 +399,15 @@ fun Calendar3DayView(
                     val timeSlot = daySlots[0][slotIdx]
                     val slotTime = timeSlot.start
                     val isOnTheHour = slotTime.minute == 0
-                    val anyHasEvents = daySlots.any { it[slotIdx].events.isNotEmpty() } ||
-                        daySlots.indices.any { ghostBlocksByDayAndSlot.containsKey(it to slotIdx) }
                     val isNowRow = days.any { date ->
                         val slot = daySlots[days.indexOf(date)][slotIdx]
                         date == now.toLocalDate() && now >= slot.start && now < slot.start.plusMinutes(30)
                     }
 
-                    // Three-tier height: any-column events > hour marks > half-hour marks
-                    val rowHeight = when {
-                        anyHasEvents -> dims.daySlotHeightWithEvents
-                        isOnTheHour -> dims.daySlotHeightEmptyHour
-                        else -> dims.daySlotHeightEmptyHalfHour
-                    }
+                    // Every half-hour row is the same height, so every hour is the same height
+                    // and an event never stretches its hour. The value keeps an hour as tall as an
+                    // empty hour was before (44 + 28 dp, so 36 dp a row on the wall tablet).
+                    val rowHeight = (dims.daySlotHeightEmptyHour + dims.daySlotHeightEmptyHalfHour) / 2
 
                     Row(
                         modifier = Modifier
@@ -411,26 +415,40 @@ fun Calendar3DayView(
                             .height(rowHeight),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Time gutter — show actual time during "now" row, hour marks otherwise.
-                        val gutterText = when {
-                            isNowRow -> now.format(ThreeDayTimeFormatter)
-                            isOnTheHour || anyHasEvents -> slotTime.format(ThreeDayTimeFormatter)
-                            else -> ""
-                        }
-                        val gutterColor = when {
-                            isNowRow -> colors.accentPrimary
-                            anyHasEvents || isOnTheHour -> colors.textSecondary
-                            else -> colors.textDisabled
-                        }
-                        Text(
-                            text = gutterText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = gutterColor,
-                            fontWeight = if (isNowRow) FontWeight.SemiBold else FontWeight.Normal,
+                        // Time gutter. Hour labels sit centred on the hour line (the top edge of
+                        // an on-the-hour row); the live time sits on the now line. An hour label
+                        // within 15 minutes of now is left out so the two never overlap.
+                        val todayVisible = days.any { it == now.toLocalDate() }
+                        val minutesFromNow = abs(
+                            java.time.Duration.between(slotTime.toLocalTime(), now.toLocalTime()).toMinutes()
+                        )
+                        val showHourLabel = isOnTheHour && !(todayVisible && minutesFromNow < 15)
+                        Box(
                             modifier = Modifier
                                 .width(dims.dayTimeColumnWidth)
+                                .fillMaxHeight()
                                 .padding(end = 4.dp)
-                        )
+                        ) {
+                            if (showHourLabel) {
+                                Text(
+                                    text = slotTime.format(ThreeDayTimeFormatter),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.calendarTextSecondary,
+                                    maxLines = 1,
+                                    modifier = Modifier.centredOnY(0.dp)
+                                )
+                            }
+                            if (isNowRow) {
+                                Text(
+                                    text = now.format(ThreeDayTimeFormatter),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.accentPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    modifier = Modifier.centredOnY(rowHeight * ((now.minute % 30) / 30f))
+                                )
+                            }
+                        }
 
                         // 3 day columns
                         days.forEachIndexed { dayIdx, date ->
@@ -544,18 +562,18 @@ fun Calendar3DayView(
 }
 
 private fun headerDowColor(isToday: Boolean, isSelectedDay: Boolean, colors: WallColors): Color =
-    when {
-        isToday -> colors.accentPrimary
-        isSelectedDay -> colors.textPrimary
-        else -> colors.textMuted
-    }
+    if (isToday || isSelectedDay) colors.textPrimary else colors.calendarTextMuted
 
-private fun headerNumColor(isToday: Boolean, isSelectedDay: Boolean, colors: WallColors): Color =
-    when {
-        isToday -> colors.accentPrimary
-        isSelectedDay -> colors.textPrimary
-        else -> colors.textSecondary
+private fun headerNumColor(isSelectedDay: Boolean, colors: WallColors): Color =
+    if (isSelectedDay) colors.textPrimary else colors.calendarTextSecondary
+
+/** Places a child so its vertical centre sits [y] below the top of its parent. */
+private fun Modifier.centredOnY(y: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        placeable.place(0, y.roundToPx() - placeable.height / 2)
     }
+}
 
 @Composable
 private fun ThreeDaySlotCell(
@@ -580,7 +598,7 @@ private fun ThreeDaySlotCell(
     val colors = LocalWallColors.current
     val hasEvents = slot.events.isNotEmpty()
     val isHighlighted = isSelected || isInDragRange
-    val cellShape = RoundedCornerShape(4.dp)
+    val cellShape = MaterialTheme.shapes.extraSmall
 
     Box(
         modifier = modifier
@@ -703,7 +721,8 @@ private fun ThreeDaySlotCell(
                 TaskUrgency.OVERDUE -> colors.urgencyOverdue
                 TaskUrgency.DUE_TODAY -> colors.urgencyDueToday
                 TaskUrgency.DUE_SOON -> colors.urgencyDueSoon
-                else -> colors.accentPrimary
+                // Coral is kept for encoder focus; plain events get a quiet neutral spine.
+                else -> if (event.isPromotedTask) colors.accentWarm else colors.calendarTextMuted
             }
 
             val chipBg by animateColorAsState(
@@ -756,7 +775,7 @@ private fun ThreeDaySlotCell(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = event.title,
+                        text = event.displayTitle(),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isEventSelected) colors.accentPrimary else colors.textPrimary,
                         maxLines = 1,
@@ -774,14 +793,14 @@ private fun ThreeDaySlotCell(
                                 Box(
                                     modifier = Modifier
                                         .size(3.dp)
-                                        .background(colors.textMuted, CircleShape)
+                                        .background(colors.calendarTextMuted, CircleShape)
                                 )
                             }
                             if (extras > 3) {
                                 Text(
                                     text = "+${extras - 3}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textMuted,
+                                    color = colors.calendarTextMuted,
                                     modifier = Modifier.padding(start = 2.dp)
                                 )
                             }

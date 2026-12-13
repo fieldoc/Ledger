@@ -12,8 +12,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,14 +30,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.data.model.DayPlan
 import com.example.todowallapp.data.model.Flexibility
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.utils.AppHapticPattern
 import com.example.todowallapp.ui.utils.performAppHaptic
 import java.time.LocalDate
@@ -148,11 +150,14 @@ private fun ProcessingContent(
             color = colors.accentPrimary,
             strokeWidth = 3.dp
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(Spacing.m))
+        // Drawn straight on the scrim, so it uses the scrim's own text colour.
         Text(
             text = label ?: if (isAdjustment) "Adjusting plan..." else "Planning your day...",
             color = colors.onScrim,
-            fontSize = 12.sp
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -171,34 +176,40 @@ private fun PlanPreviewContent(
 ) {
     val colors = LocalWallColors.current
     val blockCount = plan.blocks.size
+    val panelShape = MaterialTheme.shapes.extraLarge
 
     Column(
         modifier = Modifier
             .fillMaxWidth(0.75f)
             .fillMaxHeight(0.85f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surfaceBlack)
-            .border(1.dp, colors.dividerColor, RoundedCornerShape(16.dp))
+            .clip(panelShape)
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.borderColor, panelShape)
     ) {
         // Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = Spacing.xl, vertical = Spacing.l),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.m),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (plan.targetDate == LocalDate.now()) "Today's Plan"
-                       else plan.targetDate.format(DateTimeFormatter.ofPattern("EEEE's Plan")),
+                text = if (plan.targetDate == LocalDate.now()) "Today's plan"
+                       else plan.targetDate.format(DateTimeFormatter.ofPattern("EEEE")) + "'s plan",
                 color = colors.textPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = plan.summary,
-                color = colors.textMuted,
-                fontSize = 11.sp
+                color = colors.textSecondary,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.End,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
 
@@ -206,9 +217,11 @@ private fun PlanPreviewContent(
         plan.warning?.let { warning ->
             Text(
                 text = warning,
-                color = colors.accentWarm.copy(alpha = 0.7f),
-                fontSize = 11.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                color = MaterialTheme.colorScheme.tertiary,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.xs)
             )
         }
 
@@ -232,8 +245,8 @@ private fun PlanPreviewContent(
             state = listState,
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(horizontal = Spacing.l),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
             itemsIndexed(plan.blocks) { index, block ->
                 val isFocused = index == focusedIndex
@@ -256,42 +269,59 @@ private fun PlanPreviewContent(
             }
         }
 
-        // Action bar
+        HorizontalDivider(color = colors.dividerColor)
+
+        // Action bar. Accept is the one filled button; focus on it shows as a ring so it stays
+        // visible on the coral fill. The other two are outlined and take the row focus style.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.Center,
+                .padding(Spacing.m),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val actions = listOf("Accept" to onAccept, "Adjust" to onAdjust, "Cancel" to onCancel)
+            val buttonShape = MaterialTheme.shapes.medium
             actions.forEachIndexed { index, (label, action) ->
                 val actionIndex = blockCount + index
                 val isFocused = actionIndex == focusedIndex
                 val isAccept = index == 0
                 Box(
                     modifier = Modifier
-                        .padding(horizontal = 8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .heightIn(min = 48.dp)
+                        .clip(buttonShape)
                         .background(
-                            if (isAccept && isFocused) colors.accentPrimary
-                            else if (isFocused) colors.surfaceCard
-                            else colors.surfaceBlack
+                            when {
+                                isAccept -> colors.accentPrimary
+                                isFocused -> colors.accentPrimary.copy(alpha = 0.14f)
+                                else -> Color.Transparent
+                            }
                         )
                         .border(
-                            width = if (isFocused) 1.5.dp else 1.dp,
-                            color = if (isFocused) colors.accentPrimary else colors.dividerColor,
-                            shape = RoundedCornerShape(8.dp)
+                            width = if (isAccept && isFocused) 2.dp else 1.dp,
+                            color = when {
+                                isAccept && isFocused -> colors.textPrimary
+                                isAccept -> Color.Transparent
+                                isFocused -> colors.accentPrimary
+                                else -> colors.borderColor
+                            },
+                            shape = buttonShape
                         )
                         .clickable(onClick = action)
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                        .padding(horizontal = Spacing.xl, vertical = Spacing.s),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
-                        color = if (isAccept && isFocused) colors.onAccent else colors.textPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Normal
+                        color = when {
+                            isAccept -> colors.onAccent
+                            isFocused -> colors.textPrimary
+                            else -> colors.textSecondary
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isFocused || isAccept) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -307,63 +337,76 @@ private fun PartialSuccessContent(
     onDismiss: () -> Unit
 ) {
     val colors = LocalWallColors.current
+    val cardShape = MaterialTheme.shapes.extraLarge
+    val buttonShape = MaterialTheme.shapes.medium
 
     Column(
         modifier = Modifier
             .fillMaxWidth(0.65f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surfaceCard)
-            .border(1.dp, colors.dividerColor, RoundedCornerShape(16.dp))
-            .padding(24.dp),
+            .clip(cardShape)
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.borderColor, cardShape)
+            .padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "Partially Created",
-            color = colors.accentWarm,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
+            text = "Partially created",
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Spacing.s))
         Text(
             text = "$createdCount event${if (createdCount != 1) "s" else ""} created, ${failedBlocks.size} failed.",
             color = colors.textPrimary,
-            fontSize = 13.sp
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(Spacing.xs))
         Text(
             text = "Failed: ${failedBlocks.joinToString(", ") { it.title }}",
-            color = colors.textMuted,
-            fontSize = 11.sp
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Spacer(Modifier.height(Spacing.l))
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(buttonShape)
                     .background(colors.accentPrimary)
                     .clickable(onClick = onRetryFailed)
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = Spacing.xl, vertical = Spacing.s),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Retry failed",
                     color = colors.onAccent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(1.dp, colors.dividerColor, RoundedCornerShape(8.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(buttonShape)
+                    .border(1.dp, colors.borderColor, buttonShape)
                     .clickable(onClick = onDismiss)
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = Spacing.xl, vertical = Spacing.s),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Dismiss",
-                    color = colors.textMuted,
-                    fontSize = 13.sp
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -379,9 +422,11 @@ private fun PlanBlockRow(
     onClick: () -> Unit
 ) {
     val colors = LocalWallColors.current
+    val scheme = MaterialTheme.colorScheme
     val isExisting = block.isExistingEvent
     val isLowConfidence = block.confidence < 0.6f
     val isRigid = block.flexibility == Flexibility.RIGID
+    val cardShape = MaterialTheme.shapes.medium
 
     Row(
         modifier = Modifier
@@ -393,38 +438,43 @@ private fun PlanBlockRow(
         // Time label
         Text(
             text = block.startTime.format(timeFmt),
-            color = colors.textMuted.copy(alpha = if (isExisting) 0.4f else 0.6f),
-            fontSize = 11.sp,
-            modifier = Modifier.width(44.dp)
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            modifier = Modifier
+                .width(52.dp)
+                .padding(top = Spacing.s)
         )
 
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(Spacing.s))
 
         // Block card
         val borderColor = when {
-            isPendingRemove -> colors.accentWarm
-            isFocused && isLowConfidence -> colors.accentWarm.copy(alpha = 0.35f)
+            isPendingRemove -> scheme.error
             isFocused -> colors.accentPrimary
-            isExisting -> colors.dividerColor
+            isExisting -> Color.Transparent
             else -> colors.planAccent.copy(alpha = 0.4f)
         }
         val bgColor = when {
-            isPendingRemove -> colors.accentWarm.copy(alpha = 0.1f)
-            isFocused -> colors.surfaceCard
-            isExisting -> colors.surfaceCard.copy(alpha = 0.5f)
+            isPendingRemove -> scheme.errorContainer
+            isExisting && !isFocused -> colors.surfaceCard.copy(alpha = 0.5f)
             else -> colors.surfaceCard
         }
+        val textOnCard = if (isPendingRemove) scheme.onErrorContainer else colors.textPrimary
+        val subTextOnCard = if (isPendingRemove) scheme.onErrorContainer else colors.textSecondary
 
         Box(modifier = Modifier.weight(1f)) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(cardShape)
                     .background(bgColor)
+                    // A faint coral wash on the focused block, over its card colour.
+                    .background(if (isFocused && !isPendingRemove) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent)
                     .border(
-                        width = if (isFocused || isPendingRemove) 1.5.dp else if (!isExisting) 1.dp else 0.dp,
+                        width = if (isFocused || isPendingRemove) 1.5.dp else 1.dp,
                         color = borderColor,
-                        shape = RoundedCornerShape(6.dp)
+                        shape = cardShape
                     )
                     .animateContentSize(animationSpec = tween(250))
             ) {
@@ -436,23 +486,24 @@ private fun PlanBlockRow(
                             .fillMaxHeight()
                             .background(
                                 when {
-                                    isLowConfidence -> colors.accentWarm.copy(alpha = 0.35f)
-                                    isExisting -> colors.accentPrimary.copy(alpha = 0.4f)
+                                    isLowConfidence -> scheme.tertiary
+                                    isExisting -> colors.textMuted
                                     else -> colors.planAccent
                                 }
                             )
                     )
                     Column(
                         modifier = Modifier
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .padding(horizontal = Spacing.m, vertical = Spacing.s)
                     ) {
                         if (isFocused) {
                             // Expanded: title
                             Text(
                                 text = block.title,
-                                color = colors.textPrimary.copy(alpha = if (isExisting) 0.6f else 1f),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium
+                                color = if (isExisting && !isPendingRemove) colors.textSecondary else textOnCard,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                             // Expanded: time range + category + rigid marker
                             val timeRange = "${block.startTime.format(timeFmt)} - ${block.endTime.format(timeFmt)}"
@@ -466,16 +517,20 @@ private fun PlanBlockRow(
                             }
                             Text(
                                 text = lineLabel,
-                                color = colors.textMuted.copy(alpha = if (isExisting) 0.4f else 0.6f),
-                                fontSize = 10.sp
+                                color = subTextOnCard,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             // Expanded: notes
                             block.notes?.let { notes ->
                                 Text(
                                     text = notes,
-                                    color = colors.textMuted.copy(alpha = 0.5f),
-                                    fontSize = 10.sp,
-                                    fontStyle = FontStyle.Italic
+                                    color = subTextOnCard,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontStyle = FontStyle.Italic,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             // Expanded: source task name
@@ -484,9 +539,11 @@ private fun PlanBlockRow(
                                 if (taskName != null) {
                                     Text(
                                         text = "from: $taskName",
-                                        color = colors.textMuted.copy(alpha = 0.4f),
-                                        fontSize = 10.sp,
-                                        fontStyle = FontStyle.Italic
+                                        color = subTextOnCard,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontStyle = FontStyle.Italic,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -494,16 +551,18 @@ private fun PlanBlockRow(
                             if (isLowConfidence) {
                                 Text(
                                     text = "Low confidence (${(block.confidence * 100).toInt()}%)",
-                                    color = colors.accentWarm.copy(alpha = 0.6f),
-                                    fontSize = 9.sp
+                                    color = if (isPendingRemove) scheme.onErrorContainer else scheme.tertiary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         } else {
                             // Compact (unfocused): title + time only, single line
                             Text(
                                 text = "${block.title}  ${block.startTime.format(timeFmt)}-${block.endTime.format(timeFmt)}",
-                                color = colors.textPrimary.copy(alpha = if (isExisting) 0.4f else 0.7f),
-                                fontSize = 12.sp,
+                                color = if (isExisting) colors.textSecondary else colors.textPrimary,
+                                style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -517,15 +576,17 @@ private fun PlanBlockRow(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(colors.surfaceBlack.copy(alpha = 0.8f)),
+                        .clip(cardShape)
+                        .background(scheme.errorContainer),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Remove? Click to confirm",
-                        color = colors.accentWarm,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        color = scheme.onErrorContainer,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = Spacing.m)
                     )
                 }
             }
@@ -541,34 +602,41 @@ private fun ErrorContent(
     onDismiss: () -> Unit
 ) {
     val colors = LocalWallColors.current
+    val cardShape = MaterialTheme.shapes.extraLarge
 
     Column(
         modifier = Modifier
             .fillMaxWidth(0.65f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(colors.surfaceCard)
-            .border(1.dp, colors.dividerColor, RoundedCornerShape(16.dp))
+            .clip(cardShape)
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.borderColor, cardShape)
             .clickable(onClick = if (canRetry) onRetry else onDismiss)
-            .padding(24.dp),
+            .padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "Planning Error",
-            color = colors.accentWarm,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
+            text = "Planning error",
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Spacing.s))
         Text(
             text = message,
-            color = colors.textMuted,
-            fontSize = 12.sp
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            maxLines = 6,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(Spacing.m))
         Text(
             text = if (canRetry) "Click to try again" else "Click to dismiss",
-            color = colors.textMuted.copy(alpha = 0.5f),
-            fontSize = 11.sp
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

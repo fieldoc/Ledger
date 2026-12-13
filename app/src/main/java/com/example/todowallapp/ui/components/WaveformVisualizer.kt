@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -30,10 +28,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.ui.theme.WallAnimations
 
@@ -94,7 +90,7 @@ fun WaveformVisualizer(
     // Smooth the raw amplitude so the visual feels organic rather than jumpy.
     val smoothedAmplitude by animateFloatAsState(
         targetValue = amplitudeLevel.coerceIn(0f, 1f),
-        animationSpec = tween(120, easing = EaseOut),
+        animationSpec = tween(180, easing = EaseOut),
         label = "amplitude"
     )
 
@@ -104,7 +100,8 @@ fun WaveformVisualizer(
             .size(200.dp)
             .graphicsLayer { alpha = activeAlpha }
     ) {
-        // Pulse rings and center dot
+        // Thin pulse rings and a soft centre dot, all in coral at reduced opacity. The caller
+        // draws the "Listening" text, because only it knows what the dim behind it looks like.
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2, size.height / 2)
             val baseRadius = 24.dp.toPx()
@@ -114,10 +111,10 @@ fun WaveformVisualizer(
             val ringAmpBoost = 1f + amp * 2f
             for (scale in floatArrayOf(ring1, ring2, ring3)) {
                 val normalizedProgress = ((scale - 0.8f) / 1.7f).coerceIn(0f, 1f)
-                val ringAlpha = (1f - normalizedProgress) * 0.06f * ringAmpBoost
+                val ringAlpha = (1f - normalizedProgress) * 0.10f * ringAmpBoost
 
                 drawCircle(
-                    color = colors.accentPrimary.copy(alpha = ringAlpha.coerceAtMost(0.35f)),
+                    color = colors.accentPrimary.copy(alpha = ringAlpha.coerceAtMost(0.4f)),
                     radius = baseRadius * scale,
                     center = center,
                     style = Stroke(width = 1.dp.toPx())
@@ -128,8 +125,8 @@ fun WaveformVisualizer(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        colors.accentPrimary.copy(alpha = 0.25f + amp * 0.35f),
-                        colors.accentPrimary.copy(alpha = 0.08f + amp * 0.15f)
+                        colors.accentPrimary.copy(alpha = 0.14f + amp * 0.22f),
+                        colors.accentPrimary.copy(alpha = 0.04f + amp * 0.10f)
                     ),
                     center = center,
                     radius = 24.dp.toPx()
@@ -140,7 +137,7 @@ fun WaveformVisualizer(
 
             // Center dot border — brightens with voice.
             drawCircle(
-                color = colors.accentPrimary.copy(alpha = 0.2f + amp * 0.4f),
+                color = colors.accentPrimary.copy(alpha = 0.35f + amp * 0.35f),
                 radius = 24.dp.toPx(),
                 center = center,
                 style = Stroke(width = 1.dp.toPx())
@@ -150,25 +147,12 @@ fun WaveformVisualizer(
             val ampScale = 1f + amp * 1.4f
             drawCircle(
                 color = colors.accentPrimary.copy(
-                    alpha = (0.4f * breathe / 1.2f + amp * 0.5f).coerceAtMost(0.95f)
+                    alpha = (0.3f * breathe / 1.2f + amp * 0.4f).coerceAtMost(0.7f)
                 ),
                 radius = 8.dp.toPx() * breathe * ampScale,
                 center = center
             )
         }
-
-        // "Listening" label below the dot
-        Text(
-            text = "Listening",
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = FontWeight.Light,
-                letterSpacing = 0.5.sp
-            ),
-            color = colors.textMuted,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 8.dp)
-        )
     }
 }
 

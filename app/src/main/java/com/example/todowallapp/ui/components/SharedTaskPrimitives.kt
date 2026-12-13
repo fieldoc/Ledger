@@ -1,6 +1,7 @@
 package com.example.todowallapp.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -20,8 +21,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -38,6 +44,60 @@ import java.time.temporal.ChronoUnit
 
 internal val MonthDayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
 private val SmallBadgeShape: RoundedCornerShape = RoundedCornerShape(WallShapes.SmallCornerRadius.dp)
+
+/** Ease-in-out used by the focus glow as it fades in and out. */
+internal val FocusGlowEasing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
+
+/** How many translucent rings make up the glow, and how far out from the item it reaches. */
+private const val FOCUS_GLOW_RINGS = 8
+private val FocusGlowSpread = 14.dp
+
+/**
+ * The encoder focus glow (design decision 2): a soft coral halo behind the focused item, like
+ * light from behind it, not a border. Used by task cards, folder headers and header buttons.
+ *
+ * It is drawn as stacked translucent rounded rings outside the item's bounds, fading outward.
+ * Modifier.shadow colours, Paint.setShadowLayer on shapes and BlurMaskFilter all need API 28 or
+ * software rendering, and the wall tablet runs API 23 with hardware acceleration, so none of
+ * them would show coral there. Eight rings on one focused item is cheap enough for that tablet.
+ *
+ * Put it before any clip or background in the chain, so the rings are not clipped away.
+ * [cornerRadius] is the item's own corner radius, so the halo follows its shape.
+ */
+internal fun Modifier.wallFocusGlow(
+    focused: Boolean,
+    cornerRadius: Dp,
+    spread: Dp = FocusGlowSpread
+): Modifier = composed {
+    val colors = LocalWallColors.current
+    val progress by animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
+        label = "focusGlow"
+    )
+    // Low opacity: dark theme needs a little more to read as light from 6 feet.
+    val peakAlpha = if (colors.isDark) 0.26f else 0.18f
+    val glowColor = colors.accentPrimary
+    drawBehind {
+        if (progress <= 0f) return@drawBehind
+        val spreadPx = spread.toPx()
+        val ringWidth = spreadPx / FOCUS_GLOW_RINGS
+        val baseRadius = cornerRadius.toPx()
+        val ringStroke = Stroke(width = ringWidth)
+        for (ring in 0 until FOCUS_GLOW_RINGS) {
+            val outset = ringWidth * (ring + 0.5f)
+            val falloff = 1f - ring.toFloat() / FOCUS_GLOW_RINGS
+            val radius = baseRadius + outset
+            drawRoundRect(
+                color = glowColor.copy(alpha = peakAlpha * progress * falloff * falloff),
+                topLeft = Offset(-outset, -outset),
+                size = Size(size.width + outset * 2f, size.height + outset * 2f),
+                cornerRadius = CornerRadius(radius, radius),
+                style = ringStroke
+            )
+        }
+    }
+}
 
 @Composable
 internal fun AnimatedTaskCompletion(
@@ -77,11 +137,12 @@ internal fun TaskStatusIndicator(
     val targetProgress = subtaskProgress?.fraction?.coerceIn(0f, 1f) ?: 0f
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 300),
+        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "subtaskProgressArc"
     )
     val checkboxFillColor by animateColorAsState(
-        targetValue = if (isCompleted) colors.accentWarm else Color.Transparent,
+        // Completion stays calm: a muted neutral fill, never the accent and never green.
+        targetValue = if (isCompleted) colors.borderColor else Color.Transparent,
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "checkboxFill"
     )
@@ -128,6 +189,7 @@ internal fun TaskStatusIndicator(
                     color = when {
                         isAmbientMode && isSelected -> colors.ambientText.copy(alpha = 0.85f)
                         isAmbientMode -> colors.ambientText.copy(alpha = 0.65f)
+                        isCompleted -> colors.borderColor
                         isSelected -> colors.accentPrimary
                         else -> colors.accentPrimary.copy(alpha = 0.8f)
                     },
@@ -139,7 +201,7 @@ internal fun TaskStatusIndicator(
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = "Task completed",
-                    tint = colors.surfaceCard,
+                    tint = colors.textSecondary,
                     modifier = Modifier
                         .size(checkmarkSize)
                         .alpha(checkmarkAlpha)

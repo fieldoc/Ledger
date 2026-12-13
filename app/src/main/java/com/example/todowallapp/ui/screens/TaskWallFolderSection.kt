@@ -4,8 +4,6 @@ import com.example.todowallapp.ui.theme.LocalWallColors
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -41,23 +39,29 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.TaskItem
+import com.example.todowallapp.ui.components.wallFocusGlow
 import com.example.todowallapp.ui.components.rememberFocusFollowModifier
 import com.example.todowallapp.ui.theme.WallAnimations
+import com.example.todowallapp.ui.theme.WallShapes
 import java.time.LocalDate
 import java.time.LocalDateTime
 
-private val FolderSectionShape = RoundedCornerShape(32.dp)
-private val FolderHeaderShape = RoundedCornerShape(20.dp)
+private val FolderSectionShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp * 2)
+private val FolderHeaderShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp)
 private val ProgressBarShape = RoundedCornerShape(1.dp)
+
+/** Folder bloom (design decision 4): about 300 ms ease-in-out, tasks fading rather than popping. */
+private const val FOLDER_BLOOM_MS = WallAnimations.MEDIUM
 
 @Composable
 internal fun FolderSection(
@@ -96,11 +100,26 @@ internal fun FolderSection(
 
     val chevronRotation by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        animationSpec = tween(durationMillis = FOLDER_BLOOM_MS, easing = FocusGlowEasing),
         label = "folderChevronRotation"
     )
 
-    // Folder urgency glow: collapsed folder with overdue tasks
+    val headerFocusFill by animateColorAsState(
+        targetValue = if (isHeaderSelected && !isAmbientMode) {
+            lerp(colors.surfaceCard, colors.accentPrimary, 0.06f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
+        label = "folderHeaderFocusFill"
+    )
+    val headerFocusBorder by animateColorAsState(
+        targetValue = if (isHeaderSelected && !isAmbientMode) colors.borderFocused else Color.Transparent,
+        animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
+        label = "folderHeaderFocusBorder"
+    )
+
+    // Folder urgency edge: collapsed folder with overdue tasks
     val hasOverdue = !isExpanded && model.pendingGroups.any { group ->
         group.parent.getUrgencyLevel() == TaskUrgency.OVERDUE ||
             group.children.any { it.getUrgencyLevel() == TaskUrgency.OVERDUE }
@@ -118,32 +137,44 @@ internal fun FolderSection(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (hasOverdue) {
-                    Modifier.shadow(
-                        elevation = 8.dp,
-                        shape = sectionShape,
-                        spotColor = colors.urgencyOverdue.copy(alpha = 0.10f),
-                        ambientColor = Color.Transparent
-                    )
-                } else Modifier
-            )
             .clip(sectionShape)
             .drawBehind { drawRect(sectionBackground) }
-            .then(if (isExpanded && !isAmbientMode) Modifier.border(1.dp, colors.rimGloss, sectionShape) else Modifier)
+            .then(
+                when {
+                    isAmbientMode -> Modifier
+                    isExpanded -> Modifier.border(1.dp, colors.rimGloss, sectionShape)
+                    // A collapsed folder hiding overdue tasks gets a faint amber edge. (It used
+                    // a coloured shadow, but shadow colours need API 28, so the wall tablet drew
+                    // a neutral grey shadow instead.)
+                    hasOverdue -> Modifier.border(1.dp, colors.urgencyOverdue.copy(alpha = 0.25f), sectionShape)
+                    else -> Modifier
+                }
+            )
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth().then(headerFocusFollowModifier).clip(FolderHeaderShape).clickable(onClick = onHeaderClick).padding(horizontal = 16.dp, vertical = 20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(headerFocusFollowModifier)
+                    // Same coral glow as a focused task card, so the encoder stop is unmistakable.
+                    .wallFocusGlow(
+                        focused = isHeaderSelected && !isAmbientMode,
+                        cornerRadius = WallShapes.LargeCornerRadius.dp,
+                        // The folder card clips 8 dp above the header, so keep the halo inside it.
+                        spread = 10.dp
+                    )
+                    .clip(FolderHeaderShape)
+                    .drawBehind { drawRect(headerFocusFill) }
+                    .border(1.dp, headerFocusBorder, FolderHeaderShape)
+                    .clickable(onClick = onHeaderClick)
+                    .padding(horizontal = 16.dp, vertical = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Text(
                         text = model.taskList.title.uppercase(),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            letterSpacing = 0.8.sp
-                        ),
+                        style = MaterialTheme.typography.labelLarge,
                         color = when {
                             isAmbientMode -> colors.ambientText
                             isExpanded -> colors.accentPrimary
@@ -157,7 +188,7 @@ internal fun FolderSection(
                     // Task count (10sp, textMuted)
                     Text(
                         text = "${model.pendingCount}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        style = MaterialTheme.typography.labelSmall,
                         color = colors.textMuted
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -165,13 +196,13 @@ internal fun FolderSection(
                     Box(
                         modifier = Modifier
                             .size(14.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .background(colors.accentPrimary.copy(alpha = 0.08f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = if (isExpanded) "\u25BE" else "\u25B8",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                            style = MaterialTheme.typography.labelSmall,
                             color = colors.accentPrimary
                         )
                     }
@@ -202,8 +233,10 @@ internal fun FolderSection(
 
             AnimatedVisibility(
                 visible = isExpanded,
-                enter = expandVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow)) + fadeIn(tween(WallAnimations.MEDIUM)),
-                exit = shrinkVertically(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(WallAnimations.SHORT))
+                enter = expandVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)) +
+                    fadeIn(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)),
+                exit = shrinkVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)) +
+                    fadeOut(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     model.pendingGroups.forEach { group ->
@@ -221,21 +254,20 @@ internal fun FolderSection(
                             HorizontalDivider(
                                 modifier = Modifier.weight(1f),
                                 thickness = 1.dp,
-                                color = colors.accentWarm.copy(alpha = 0.08f)
+                                color = colors.dividerColor
                             )
+                            // A plain label, not an encoder stop: the encoder steps straight from
+                            // the last open task to the first completed one.
                             Text(
                                 text = "COMPLETED",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.sp,
-                                    letterSpacing = 0.8.sp
-                                ),
-                                color = colors.accentWarm.copy(alpha = 0.45f),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textMuted,
                                 modifier = Modifier.padding(horizontal = 8.dp)
                             )
                             HorizontalDivider(
                                 modifier = Modifier.weight(1f),
                                 thickness = 1.dp,
-                                color = colors.accentWarm.copy(alpha = 0.08f)
+                                color = colors.dividerColor
                             )
                         }
 

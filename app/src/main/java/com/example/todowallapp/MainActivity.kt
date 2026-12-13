@@ -171,7 +171,6 @@ fun TaskWallApp(
     var isDarkTheme by remember { mutableStateOf(true) }
     var signInError by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
-    var showPhoneSettings by remember { mutableStateOf(false) }
     var weatherApiKeyPresent by remember { mutableStateOf(weatherKeyStore.hasApiKey()) }
 
     val scanLauncher = rememberLauncherForActivityResult(
@@ -305,11 +304,8 @@ fun TaskWallApp(
                         scope = scope,
                         themeMode = themeMode,
                         syncIntervalMinutes = syncIntervalMinutes,
-                        showPhoneSettings = showPhoneSettings,
                         weatherLocation = weatherKeyStore.getLocation() ?: "",
                         weatherApiKeyPresent = weatherApiKeyPresent,
-                        onShowPhoneSettings = { showPhoneSettings = true },
-                        onHidePhoneSettings = { showPhoneSettings = false },
                         onLaunchScanner = { request -> scanLauncher.launch(request) },
                         onThemeModeChange = { mode ->
                             wallViewModel.updateThemeSettings(mode, lightStartHour, lightEndHour)
@@ -402,6 +398,9 @@ private fun WallModeContent(
     var promotionFocusRow by remember { mutableIntStateOf(0) }
     var promotionIsAdjusting by remember { mutableStateOf(false) }
     var calendarSlotAnchor by remember { mutableStateOf<LocalDateTime?>(null) }
+    // The task wall's ambient tier, reported by TaskWallScreen, so the page dots dim with it.
+    var wallAmbientDimmed by remember { mutableStateOf(false) }
+    var wallAsleep by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.promotionDraft?.task?.id) {
         promotionFocusRow = 0
@@ -448,7 +447,8 @@ private fun WallModeContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(LocalWallColors.current.surfaceBlack)
+            // Warm page background; true black is only for the wall's sleep tier.
+            .background(LocalWallColors.current.surfaceBackground)
     ) {
         HorizontalPager(
             state = pagerState,
@@ -490,6 +490,7 @@ private fun WallModeContent(
                         onCancelDayOrganizer = { viewModel.cancelDayOrganizer() },
                         onRetryDayOrganizer = { viewModel.retryDayOrganizer() },
                         onRetryFailedDayPlanBlocks = { blocks -> viewModel.retryFailedDayPlanBlocks(blocks) },
+                        onDayOrganizerFocusChange = { index -> viewModel.setDayOrganizerFocus(index) },
                         error = uiState.error,
                         onDismissError = viewModel::clearError,
                         isSyncing = uiState.isSyncing,
@@ -540,6 +541,8 @@ private fun WallModeContent(
                         hasCalendarScope = uiState.hasCalendarScope,
                         groundingEnabled = groundingEnabled,
                         onGroundingToggle = { viewModel.setGroundingEnabled(it) },
+                        energyProfile = energyProfile,
+                        onEnergyProfileChange = { viewModel.setEnergyProfile(it) },
                         onSetBrightness = onSetBrightness,
                         transientMessage = uiState.transientMessage,
                         // Search, filter, reorder, priority, recurrence
@@ -566,6 +569,11 @@ private fun WallModeContent(
                         onSetPendingRemoveBlock = { viewModel.setPendingRemoveBlock(it) },
                         onConfirmRemoveBlock = { viewModel.confirmRemoveBlock(it) },
                         taskNameById = viewModel.taskNameById.collectAsStateWithLifecycle().value,
+                        externalOverlayOpen = uiState.promotionDraft != null,
+                        onAmbientChange = { dimmed, asleep ->
+                            wallAmbientDimmed = dimmed
+                            wallAsleep = asleep
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -688,10 +696,12 @@ private fun WallModeContent(
         } else {
             currentHour in sleepStartHour until sleepEndHour
         }
-        if (!inSleepSchedule) {
+        val wallIsAsleep = wallAsleep && pagerState.currentPage == 0
+        if (!inSleepSchedule && !wallIsAsleep) {
             PageIndicator(
                 pageCount = 2,
                 currentPage = pagerState.currentPage,
+                dimmed = wallAmbientDimmed && pagerState.currentPage == 0,
                 onPageSelected = { page ->
                     scope.launch { pagerState.animateScrollToPage(page) }
                 },
@@ -746,11 +756,8 @@ private fun PhoneModeContent(
     scope: CoroutineScope,
     themeMode: ThemeMode,
     syncIntervalMinutes: Int,
-    showPhoneSettings: Boolean,
     weatherLocation: String,
     weatherApiKeyPresent: Boolean,
-    onShowPhoneSettings: () -> Unit,
-    onHidePhoneSettings: () -> Unit,
     onLaunchScanner: (IntentSenderRequest) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSyncIntervalChange: (Int) -> Unit,
@@ -793,8 +800,6 @@ private fun PhoneModeContent(
             onAddAll = phoneViewModel::commitParsedCapture
         )
     } else {
-        // Settings is now a tab inside PhoneRoot, so showPhoneSettings and its two callbacks
-        // are no longer read here; they stay in the signature until the call site drops them.
         val isOnline by phoneViewModel.isOnline.collectAsStateWithLifecycle()
         val onCameraClick: () -> Unit = camera@{
             if (activity == null) return@camera

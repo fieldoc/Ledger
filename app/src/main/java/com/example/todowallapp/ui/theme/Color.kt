@@ -71,8 +71,8 @@ val LightUrgencyOverdueSubtle = Color(0xFFF6E3C8)
 val LightStateSubtle = LightAccentPrimary.copy(alpha = 0.12f)
 
 // LIGHT MODE STRUCTURE
-val LightBorderColor = Color(0xFFE3D9D4)
-val LightDividerColor = Color(0xFFE9E0DC)
+val LightBorderColor = Color(0xFFD2C4BD)     // Quietly visible card edge on the F4EEEB page
+val LightDividerColor = Color(0xFFDDD2CC)
 
 // LIGHT MODE CONNECTIVITY
 val LightConnectivityOnline = LightPlanAccent.copy(alpha = 0.6f)

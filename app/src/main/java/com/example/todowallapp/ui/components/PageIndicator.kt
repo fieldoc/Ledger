@@ -35,9 +35,17 @@ fun PageIndicator(
     currentPage: Int,
     onPageSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    showPageLabel: Boolean = false
+    showPageLabel: Boolean = false,
+    // True while the wall is in its quiet ambient tier: the dots fade and lose their coral, so
+    // they dim with everything else instead of being the brightest thing on screen at night.
+    dimmed: Boolean = false
 ) {
     if (pageCount <= 1) return
+    val dimAlpha by animateFloatAsState(
+        targetValue = if (dimmed) 0.25f else 1f,
+        animationSpec = tween(durationMillis = 1000),
+        label = "pageIndicatorDim"
+    )
     val safeCurrentPage = currentPage.coerceIn(0, pageCount - 1)
 
     Row(
@@ -58,7 +66,11 @@ fun PageIndicator(
                 label = "pageIndicatorAlpha"
             )
             val pillColor by animateColorAsState(
-                targetValue = if (isSelected) LocalWallColors.current.accentPrimary else LocalWallColors.current.textPrimary,
+                targetValue = when {
+                    dimmed -> LocalWallColors.current.textMuted
+                    isSelected -> LocalWallColors.current.accentPrimary
+                    else -> LocalWallColors.current.textPrimary
+                },
                 animationSpec = tween(WallAnimations.SHORT),
                 label = "pageIndicatorColor"
             )
@@ -67,7 +79,7 @@ fun PageIndicator(
                 modifier = Modifier
                     .width(pillWidth)
                     .height(14.dp)
-                    .alpha(pillAlpha)
+                    .alpha(pillAlpha * dimAlpha)
                     .clip(CircleShape)
                     .background(pillColor)
                     .semantics {
