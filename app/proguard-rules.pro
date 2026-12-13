@@ -56,3 +56,10 @@
 -dontwarn com.google.api.client.googleapis.extensions.android.**
 -dontwarn javax.annotation.**
 -dontwarn sun.misc.Unsafe
+
+# ML Kit builds its internals through component registrars and reflection.
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep class * implements com.google.mlkit.common.sdkinternal.** { *; }
