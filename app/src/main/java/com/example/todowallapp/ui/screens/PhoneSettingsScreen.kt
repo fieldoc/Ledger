@@ -83,7 +83,8 @@ fun PhoneSettingsScreen(
     onSearchCities: (suspend (String) -> List<String>) = { emptyList() },
     onSwitchMode: () -> Unit,
     onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accountEmail: String? = null
 ) {
     val gutter = Modifier.padding(horizontal = Spacing.gutter)
     val rowPadding = Modifier.padding(horizontal = Spacing.l)
@@ -125,12 +126,21 @@ fun PhoneSettingsScreen(
         // Appearance
         SectionHeader("Appearance", gutter)
         Grouped {
-            Segmented(
-                options = PHONE_THEME_CHOICES.map { it.second },
-                selected = PHONE_THEME_CHOICES.indexOfFirst { it.first == themeMode },
-                onSelect = { onThemeModeChange(PHONE_THEME_CHOICES[it].first) },
-                modifier = Modifier.padding(Spacing.l)
-            )
+            Column(
+                modifier = Modifier.padding(Spacing.l),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s)
+            ) {
+                Segmented(
+                    options = PHONE_THEME_CHOICES.map { it.second },
+                    selected = PHONE_THEME_CHOICES.indexOfFirst { it.first == themeMode },
+                    onSelect = { onThemeModeChange(PHONE_THEME_CHOICES[it].first) }
+                )
+                Text(
+                    text = "Auto follows the phone's light or dark setting.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         // Sync
@@ -334,11 +344,22 @@ fun PhoneSettingsScreen(
             DeviceRow(
                 text = "Switch to wall mode",
                 icon = Icons.Outlined.SwapHoriz,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 textColor = MaterialTheme.colorScheme.onSurface,
                 onClick = onSwitchMode
             )
             GroupDivider(inset = Spacing.l)
+            if (!accountEmail.isNullOrBlank()) {
+                Column(Modifier.fillMaxWidth().padding(Spacing.l)) {
+                    Text(
+                        text = "Signed in as",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(text = accountEmail, style = MaterialTheme.typography.bodyLarge)
+                }
+                GroupDivider(inset = Spacing.l)
+            }
             DeviceRow(
                 text = "Sign out",
                 icon = Icons.AutoMirrored.Outlined.Logout,

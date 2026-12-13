@@ -8,7 +8,7 @@ The test for any new feature: *does it remove a specific kind of mental overhead
 
 Two modes are chosen at first launch (`ModeSelectorScreen`, saved by `ModePreferenceRepository`):
 - **WALL**: immersive kiosk driven by a rotary encoder (`TaskWallScreen`).
-- **PHONE**: touch-first UI with three bottom tabs, Today, Lists and Settings (`PhoneRoot`). It has no calendar and no day planner.
+- **PHONE**: touch-first UI with three tabs, Today, Lists and Settings (`PhoneRoot`), in a bottom bar or a side rail in landscape. It has no calendar and no day planner. Its Auto theme follows the phone's dark mode, not the wall's light hours.
 
 ## Hard constraint: the encoder has three inputs
 
@@ -29,7 +29,7 @@ JDK 11 target, compileSdk 37.1, minSdk 23. The wall tablet (Lenovo Yoga Tab 3, Y
 
 ## Architecture
 
-Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptureViewModel`). Repositories return `Result<T>` and run on `Dispatchers.IO`. Data comes from Google Tasks and Calendar, Claude (Anthropic), Open-Meteo and DataStore.
+Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptureViewModel`). Repositories return `Result<T>` and run on `Dispatchers.IO`. Data comes from Google Tasks and Calendar, Claude (Anthropic), OpenWeatherMap and DataStore.
 
 - `TodoWallApplication` owns one `AppContainer` (`di/AppContainer.kt`), a hand-written container (no Hilt) holding the single `GoogleAuthManager` and every repository. Each ViewModel builds through its `companion object Factory`. Never construct a repository or auth manager anywhere else: the wall and phone share the same instances.
 - Voice commands (add, complete, delete, amend) run through `VoiceCommandExecutor`, shared by both ViewModels. Pure list logic is in `viewmodel/TaskListOps.kt`, wall settings in `WallSettingsRepository`.

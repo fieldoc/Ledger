@@ -81,6 +81,7 @@ import com.example.todowallapp.ui.screens.WallKeyDecision
 import com.example.todowallapp.ui.screens.rememberAmbientTierState
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.LedgerTheme
+import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.todowallapp.viewmodel.PhoneCaptureUiState
 import com.example.todowallapp.viewmodel.PhoneCaptureViewModel
 import com.example.todowallapp.viewmodel.TaskWallViewModel
@@ -269,7 +270,11 @@ fun TaskWallApp(
         onModeUiChanged(if (wallUiState.authState is AuthState.Authenticated) selectedMode else null)
     }
 
-    LedgerTheme(darkTheme = isDarkTheme, phone = selectedMode == AppMode.PHONE) {
+    // Phone mode's Auto follows the phone's own dark mode; the wall keeps its light-hours window above.
+    val systemDark = isSystemInDarkTheme()
+    val useDarkTheme = if (selectedMode == AppMode.PHONE && themeMode == ThemeMode.AUTO) systemDark else isDarkTheme
+
+    LedgerTheme(darkTheme = useDarkTheme, phone = selectedMode == AppMode.PHONE) {
         when (val authState = wallUiState.authState) {
             is AuthState.Loading -> SignInScreen(isLoading = true, error = null, onSignInClick = { })
             is AuthState.NotAuthenticated -> SignInScreen(
@@ -327,6 +332,7 @@ fun TaskWallApp(
                         activity = activity,
                         scope = scope,
                         themeMode = themeMode,
+                        accountEmail = authState.account.email,
                         syncIntervalMinutes = syncIntervalMinutes,
                         weatherLocation = weatherKeyStore.getLocation() ?: "",
                         weatherApiKeyPresent = weatherApiKeyPresent,
@@ -913,6 +919,7 @@ private fun PhoneModeContent(
     activity: Activity?,
     scope: CoroutineScope,
     themeMode: ThemeMode,
+    accountEmail: String?,
     syncIntervalMinutes: Int,
     weatherLocation: String,
     weatherApiKeyPresent: Boolean,
@@ -1011,7 +1018,8 @@ private fun PhoneModeContent(
                     onSearchCities = onSearchCities,
                     onSwitchMode = onSwitchMode,
                     onSignOut = onSignOut,
-                    modifier = settingsModifier
+                    modifier = settingsModifier,
+                    accountEmail = accountEmail
                 )
             }
         )

@@ -286,7 +286,7 @@
 |---------|---------|---------|
 | Dark theme | Default | Warm near-black surfaces with a coral accent and amber urgency ("Coral grouped") |
 | Light theme | Settings toggle | Warm grey screen with white cards and a deep coral accent |
-| Auto theme | Settings → Auto mode | Switches based on configurable light hours (e.g., 8am–6pm) |
+| Auto theme | Settings → Auto mode | On the wall, switches based on configurable light hours (e.g., 8am–6pm); on the phone, follows the phone's own light or dark setting |
 | Light hours config | Settings panel | Set start/end hour for daily light theme window |
 
 </details>
@@ -417,11 +417,11 @@ There is no hold or long-press. The first input while the wall is dimmed only wa
 
 | Feature | Details |
 |---------|---------|
-| Three bottom tabs | Today, Lists and Settings. Picking a tab, or Back, closes an open list page |
+| Three tabs | Today, Lists and Settings, in a bottom bar (a side rail in landscape). Each tab keeps its open list and scroll position; tapping Lists again returns to the overview, and Back closes an open list, then goes to Today, then leaves the app |
 | Today tab | Date and sync line, an "Add something" card (Speak, Scan), then Overdue, Due today and Coming up across all lists. When nothing is due, a "Next up" row names one task. No calendar and no day planning on the phone |
 | Lists tab | Every Google Tasks list as a grouped row with its open count; opening one shows its full subtask hierarchy |
 | Settings tab | Page of grouped rows; the Claude key, weather and sleep schedule are in sections that start closed |
-| Task actions | Tap to complete, long-press to delete (with confirmation) |
+| Task actions | Tap the checkbox to complete or restore; tap the rest of the row to show the whole title; delete from the ⋮ menu or a long press (with confirmation) |
 | Undo | Snackbar with Undo after completing a task |
 | One-tap voice | The filled Speak button on the Today tab starts voice capture |
 

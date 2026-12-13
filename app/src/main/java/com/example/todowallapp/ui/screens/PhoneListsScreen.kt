@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,7 +80,8 @@ internal fun buildTaskTree(tasks: List<Task>): Pair<List<TaskRow>, List<TaskRow>
 
 /**
  * The Lists tab: every list as a row, or, when [openList] is set, that list's own page.
- * Back and the tab bar close the page; [PhoneRoot] owns that state.
+ * [PhoneRoot] owns which list is open: Back, or tapping the Lists tab again, closes it. The overview and
+ * each list page keep their own scroll position while the app is open.
  */
 @Composable
 fun PhoneListsScreen(
@@ -91,16 +93,19 @@ fun PhoneListsScreen(
     onDeleteTask: (Task) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (openList != null) {
-        ListPage(
-            list = openList,
-            onBack = onCloseList,
-            onTaskToggle = onTaskToggle,
-            onDeleteTask = onDeleteTask,
-            modifier = modifier,
-        )
-    } else {
-        ListsOverview(taskLists = taskLists, onOpenList = onOpenList, modifier = modifier)
+    val pages = rememberSaveableStateHolder()
+    pages.SaveableStateProvider(openList?.taskList?.id?.let { "list_$it" } ?: "overview") {
+        if (openList != null) {
+            ListPage(
+                list = openList,
+                onBack = onCloseList,
+                onTaskToggle = onTaskToggle,
+                onDeleteTask = onDeleteTask,
+                modifier = modifier,
+            )
+        } else {
+            ListsOverview(taskLists = taskLists, onOpenList = onOpenList, modifier = modifier)
+        }
     }
 }
 
@@ -220,11 +225,14 @@ private fun ListPage(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        "$openCount open",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
+                    // An empty or finished list says so once, in the body ("All done"), not "0 open" here too.
+                    if (openCount > 0) {
+                        Text(
+                            "$openCount open",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

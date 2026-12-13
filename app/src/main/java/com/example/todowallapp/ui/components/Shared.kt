@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
@@ -274,7 +273,7 @@ fun EmptyState(title: String, body: String, icon: ImageVector? = null) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
+        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
@@ -381,7 +380,10 @@ fun ConfirmDialog(
     )
 }
 
-/** A pick-one control: a row of chips that wraps, with a check mark on the chosen one. Keeps radio-button semantics for screen readers. */
+/**
+ * A pick-one control: a row of chips that wraps; the chosen one is filled. No check mark, so a chip keeps
+ * its width when picked and its neighbours do not shift. Keeps radio-button semantics for screen readers.
+ */
 @Composable
 fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     FlowRow(
@@ -395,7 +397,6 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                 selected = on,
                 onClick = { onSelect(i) },
                 label = { Text(label, maxLines = 1) },
-                leadingIcon = if (on) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }) else null,
                 modifier = Modifier.semantics { role = Role.RadioButton },
             )
         }

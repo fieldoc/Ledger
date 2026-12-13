@@ -1,25 +1,36 @@
 package com.example.todowallapp.ui.screens
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -29,9 +40,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.ui.components.LocalSnackbar
@@ -44,6 +58,9 @@ private enum class PhoneTab(val label: String, val icon: ImageVector) {
     LISTS("Lists", Icons.Filled.Checklist),
     SETTINGS("Settings", Icons.Filled.Settings),
 }
+
+/** The widest a tab's content gets, so rows stay readable in landscape and on tablets. */
+private val PhoneContentMaxWidth = 640.dp
 
 /** Space under the last row of a tab, so it clears the snackbar. */
 internal val PhoneBottomClearance = Spacing.xxl * 2 + Spacing.l
@@ -62,7 +79,15 @@ internal fun countLabel(count: Int, one: String, many: String): String =
  * Phone mode's frame: three tabs (Today, Lists, Settings) under one snackbar host.
  *
  * Completing a task offers Undo in the snackbar for as long as the ViewModel keeps the undo open (5 s);
- * info messages show there too. Picking a tab, or Back, closes an open list page.
+ * info messages show there too.
+ *
+ * Each tab keeps its state while the app is open: an opened list stays open and every tab keeps its
+ * scroll position when the user moves to another tab and back. Tapping the Lists tab while it is
+ * already showing returns to the lists overview. Back closes an open list first, then goes from Lists
+ * or Settings to Today, and from Today leaves the app as usual.
+ *
+ * In landscape the tabs sit in a rail at the side instead of the bottom bar, and on any screen the
+ * content is capped at [PhoneContentMaxWidth] and centred.
  * [settingsContent] draws the Settings tab and is given the modifier to apply.
  */
 @Composable
@@ -84,6 +109,13 @@ fun PhoneRoot(
 ) {
     var tab by rememberSaveable { mutableStateOf(PhoneTab.TODAY) }
     var openListId by rememberSaveable { mutableStateOf<String?>(null) }
+    val tabStates = rememberSaveableStateHolder()
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val selectTab: (PhoneTab) -> Unit = { t ->
+        // Tapping Lists again goes back to the overview; switching tabs keeps the open list.
+        if (t == tab && t == PhoneTab.LISTS) openListId = null
+        tab = t
+    }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val currentUndo by rememberUpdatedState(onUndoCompletion)
@@ -119,61 +151,104 @@ fun PhoneRoot(
         modifier = modifier,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            NavigationBar(containerColor = scheme.surfaceContainer, tonalElevation = 0.dp) {
-                PhoneTab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = tab == t,
-                        onClick = {
-                            tab = t
-                            openListId = null
-                        },
-                        icon = { Icon(t.icon, contentDescription = null) },
-                        label = { Text(t.label, style = MaterialTheme.typography.labelMedium) },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = scheme.secondaryContainer,
-                            selectedIconColor = scheme.onSecondaryContainer,
-                            selectedTextColor = scheme.onSurface,
-                            unselectedIconColor = scheme.onSurfaceVariant,
-                            unselectedTextColor = scheme.onSurfaceVariant,
-                        ),
-                    )
+            if (!landscape) {
+                Column {
+                    // A hairline so the bar separates from the white cards in light theme.
+                    HorizontalDivider(color = scheme.outlineVariant)
+                    NavigationBar(containerColor = scheme.surfaceContainer, tonalElevation = 0.dp) {
+                        PhoneTab.entries.forEach { t ->
+                            NavigationBarItem(
+                                selected = tab == t,
+                                onClick = { selectTab(t) },
+                                icon = { Icon(t.icon, contentDescription = null) },
+                                label = { Text(t.label, style = MaterialTheme.typography.labelMedium) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    indicatorColor = scheme.secondaryContainer,
+                                    selectedIconColor = scheme.onSecondaryContainer,
+                                    selectedTextColor = scheme.onSurface,
+                                    unselectedIconColor = scheme.onSurfaceVariant,
+                                    unselectedTextColor = scheme.onSurfaceVariant,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         },
     ) { pad ->
         CompositionLocalProvider(LocalSnackbar provides snackbar) {
-            Box(
+            Row(
                 Modifier
                     .fillMaxSize()
                     .padding(pad),
             ) {
-                val openList = openListId?.let { id -> uiState.taskLists.firstOrNull { it.taskList.id == id } }
-                BackHandler(enabled = tab == PhoneTab.LISTS && openList != null) { openListId = null }
-                when (tab) {
-                    PhoneTab.TODAY -> PhoneTodayScreen(
-                        uiState = uiState,
-                        isOnline = isOnline,
-                        onTaskToggle = onTaskToggle,
-                        onDeleteTask = onDeleteTask,
-                        onRetryPendingCapture = onRetryPendingCapture,
-                        onRemovePendingCapture = onRemovePendingCapture,
-                        onCameraClick = onCameraClick,
-                        onVoiceClick = onVoiceClick,
-                        onRefreshClick = onRefreshClick,
-                        onSaveCaptureForRetry = onSaveCaptureForRetry,
-                        onDismissMessage = onDismissMessage,
-                    )
+                if (landscape) {
+                    // The Scaffold's padding already clears the system bars, so the rail adds no insets of its own.
+                    NavigationRail(containerColor = scheme.surfaceContainer, windowInsets = WindowInsets(0)) {
+                        PhoneTab.entries.forEach { t ->
+                            NavigationRailItem(
+                                selected = tab == t,
+                                onClick = { selectTab(t) },
+                                icon = { Icon(t.icon, contentDescription = null) },
+                                label = { Text(t.label, style = MaterialTheme.typography.labelMedium) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    indicatorColor = scheme.secondaryContainer,
+                                    selectedIconColor = scheme.onSecondaryContainer,
+                                    selectedTextColor = scheme.onSurface,
+                                    unselectedIconColor = scheme.onSurfaceVariant,
+                                    unselectedTextColor = scheme.onSurfaceVariant,
+                                ),
+                            )
+                        }
+                    }
+                    VerticalDivider(color = scheme.outlineVariant)
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Box(
+                        Modifier
+                            .widthIn(max = PhoneContentMaxWidth)
+                            .fillMaxSize(),
+                    ) {
+                        val openList = openListId?.let { id -> uiState.taskLists.firstOrNull { it.taskList.id == id } }
+                        BackHandler(enabled = tab == PhoneTab.LISTS && openList != null) { openListId = null }
+                        BackHandler(enabled = tab != PhoneTab.TODAY && !(tab == PhoneTab.LISTS && openList != null)) {
+                            tab = PhoneTab.TODAY
+                        }
+                        // One saved-state slot per tab, so scroll positions and open sections survive a tab switch.
+                        tabStates.SaveableStateProvider(tab.name) {
+                            when (tab) {
+                                PhoneTab.TODAY -> PhoneTodayScreen(
+                                    uiState = uiState,
+                                    isOnline = isOnline,
+                                    onTaskToggle = onTaskToggle,
+                                    onDeleteTask = onDeleteTask,
+                                    onRetryPendingCapture = onRetryPendingCapture,
+                                    onRemovePendingCapture = onRemovePendingCapture,
+                                    onCameraClick = onCameraClick,
+                                    onVoiceClick = onVoiceClick,
+                                    onRefreshClick = onRefreshClick,
+                                    onSaveCaptureForRetry = onSaveCaptureForRetry,
+                                    onDismissMessage = onDismissMessage,
+                                )
 
-                    PhoneTab.LISTS -> PhoneListsScreen(
-                        taskLists = uiState.taskLists,
-                        openList = openList,
-                        onOpenList = { id -> openListId = id },
-                        onCloseList = { openListId = null },
-                        onTaskToggle = onTaskToggle,
-                        onDeleteTask = onDeleteTask,
-                    )
+                                PhoneTab.LISTS -> PhoneListsScreen(
+                                    taskLists = uiState.taskLists,
+                                    openList = openList,
+                                    onOpenList = { id -> openListId = id },
+                                    onCloseList = { openListId = null },
+                                    onTaskToggle = onTaskToggle,
+                                    onDeleteTask = onDeleteTask,
+                                )
 
-                    PhoneTab.SETTINGS -> settingsContent(Modifier.fillMaxSize())
+                                PhoneTab.SETTINGS -> settingsContent(Modifier.fillMaxSize())
+                            }
+                        }
+                    }
                 }
             }
         }

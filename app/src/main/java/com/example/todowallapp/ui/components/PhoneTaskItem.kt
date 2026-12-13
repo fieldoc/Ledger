@@ -1,14 +1,11 @@
 package com.example.todowallapp.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,18 +16,26 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,10 +44,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -71,8 +75,9 @@ internal fun taskDividerInset(depth: Int = 0): Dp = Spacing.xs + TaskTouchTarget
 /**
  * One task as a row inside a grouped block, used by Today and by the list page.
  *
- * Tapping the row ticks the task off (or back on). Delete sits in the ⋮ menu, and a long press on a
- * top-level task offers it too; both go through a confirm dialog. Subtasks at [depth] > 0 are indented
+ * Only the leading checkbox (a 48 dp target) ticks the task off or back on. Tapping the rest of the
+ * row opens the title to its full length or folds it back to two lines, and does nothing else. Delete
+ * sits in the ⋮ menu, and a long press on a top-level task offers it too; both go through a confirm dialog. Subtasks at [depth] > 0 are indented
  * under their parent with a thin line on the left.
  *
  * The supporting line shows [listName] (with a colour dot) and [parentTitle] on Today, or the notes
@@ -93,14 +98,7 @@ fun PhoneTaskItem(
     val scheme = MaterialTheme.colorScheme
     val urgency = remember(task.id, task.dueDate, task.isCompleted) { task.getUrgencyLevel() }
     var confirmDelete by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    // The same calm press feedback as before: a slight settle, no ripple, no celebration.
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.98f else 1f,
-        animationSpec = tween(durationMillis = 100),
-        label = "phoneTaskPressScale",
-    )
+    var expanded by rememberSaveable(task.id) { mutableStateOf(false) }
     val connectorColour = scheme.outlineVariant
     val canLongPressDelete = task.parentId == null
 
@@ -122,38 +120,43 @@ fun PhoneTaskItem(
                         drawLine(connectorColour, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
                     }
                 }
-                .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
-                }
+                // The row itself only opens or folds the title, with a normal ripple.
                 .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    role = Role.Checkbox,
-                    onClickLabel = if (task.isCompleted) "Mark task as not done" else "Mark task as done",
+                    onClickLabel = if (expanded) "Show less of the title" else "Show the whole title",
                     onLongClickLabel = if (canLongPressDelete) "Delete task" else null,
                     onLongClick = if (canLongPressDelete) ({ confirmDelete = true }) else null,
-                    onClick = { onToggle(task) },
+                    onClick = { expanded = !expanded },
                 )
-                .semantics { stateDescription = if (task.isCompleted) "Done" else "Not done" }
                 .padding(start = Spacing.xs + TaskTouchTarget * depth, end = Spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(TaskTouchTarget), contentAlignment = Alignment.Center) {
+            // The checkbox is the only thing that completes or restores the task.
+            Box(
+                Modifier
+                    .size(TaskTouchTarget)
+                    .clip(CircleShape)
+                    .toggleable(
+                        value = task.isCompleted,
+                        role = Role.Checkbox,
+                        onValueChange = { onToggle(task) },
+                    )
+                    .semantics { contentDescription = task.title },
+                contentAlignment = Alignment.Center,
+            ) {
                 StatusCircle(isCompleted = task.isCompleted, urgency = urgency, checkmarkAlpha = checkmarkAlpha)
             }
+            // No fade on the text: a completed title stays at full onSurfaceVariant so it reads at 4.5:1 or better.
             Column(
                 Modifier
                     .weight(1f)
-                    .padding(vertical = Spacing.s)
-                    .alpha(contentAlpha),
+                    .padding(vertical = Spacing.s),
             ) {
                 Text(
                     text = task.title,
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (task.isCompleted) scheme.onSurfaceVariant else scheme.onSurface,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                    maxLines = 2,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (supporting != null) {
@@ -173,7 +176,7 @@ fun PhoneTaskItem(
                 }
             }
             TaskMarkers(task = task, modifier = Modifier.alpha(contentAlpha))
-            CardMenu("Delete" to { confirmDelete = true })
+            TaskMenu(onDelete = { confirmDelete = true })
         }
     }
 
@@ -192,19 +195,49 @@ fun PhoneTaskItem(
     }
 }
 
-/** The leading circle: an outline tinted amber when overdue or due today, filled with a check once done. */
+/** The ⋮ menu: one destructive Delete, on a menu surface that stands clear of the page in both themes. */
+@Composable
+private fun TaskMenu(onDelete: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = scheme.onSurfaceVariant)
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = scheme.surfaceContainerHigh,
+        ) {
+            DropdownMenuItem(
+                text = { Text("Delete") },
+                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                colors = MenuDefaults.itemColors(textColor = scheme.error, leadingIconColor = scheme.error),
+                onClick = {
+                    open = false
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
+/**
+ * The leading circle: a neutral outline (amber when overdue or due today), and once done a quiet
+ * neutral disc with a tick. Coral is kept for the main action and the selected state, not for done tasks.
+ */
 @Composable
 private fun StatusCircle(isCompleted: Boolean, urgency: TaskUrgency, checkmarkAlpha: Float) {
     val scheme = MaterialTheme.colorScheme
     val wall = LocalWallColors.current
     val ring = when {
-        isCompleted -> scheme.primary
+        isCompleted -> scheme.outlineVariant
         urgency == TaskUrgency.OVERDUE -> wall.urgencyOverdue
         urgency == TaskUrgency.DUE_TODAY -> wall.urgencyDueToday
         else -> scheme.outline
     }
     val fill by animateColorAsState(
-        targetValue = if (isCompleted) scheme.primary else Color.Transparent,
+        targetValue = if (isCompleted) scheme.surfaceContainerHighest else Color.Transparent,
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "phoneStatusFill",
     )
@@ -220,7 +253,7 @@ private fun StatusCircle(isCompleted: Boolean, urgency: TaskUrgency, checkmarkAl
             Icon(
                 imageVector = Icons.Filled.Check,
                 contentDescription = null,
-                tint = scheme.onPrimary,
+                tint = scheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(StatusCheckSize)
                     .alpha(checkmarkAlpha),
