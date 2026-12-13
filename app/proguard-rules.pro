@@ -38,3 +38,21 @@
 # Firebase Auth and Realtime Database
 -keep class com.google.firebase.** { *; }
 -dontwarn com.google.firebase.**
+
+# Gson reads and writes PendingCaptureRecord by reflection (saved voice captures).
+-keep class com.example.todowallapp.capture.repository.PendingCaptureRecord { *; }
+# Gson TypeToken needs generic signatures kept (Signature attribute is kept above).
+-keep class com.google.gson.reflect.TypeToken { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+
+# Google API client models are filled in by reflection through @Key fields.
+-keepclassmembers class * {
+    @com.google.api.client.util.Key <fields>;
+}
+-keepclassmembers class * {
+    @com.google.api.client.util.Value <fields>;
+}
+-dontwarn com.google.api.client.extensions.android.**
+-dontwarn com.google.api.client.googleapis.extensions.android.**
+-dontwarn javax.annotation.**
+-dontwarn sun.misc.Unsafe
