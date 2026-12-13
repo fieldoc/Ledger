@@ -6,17 +6,16 @@ Written 2026-12-12. The Status section below says what is built.
 
 ## Status (2026-12-12)
 
-Phase 1 (palette, bundled Inter, spacing and shapes) is committed. Phase 2 (shared
-components in `ui/components/Shared.kt`) and phase 3 (the three-tab phone mode, with undo
-as a snackbar) are committed together with the bug fixes from the audit listed in the
-appendix. The sign-in screen and the mode selector were not touched by those commits, so
-item 6 of phase 3 is not finished for them.
+Phases 1 to 5 are built: the palette, bundled Inter, spacing and shapes (phase 1), the
+shared components (phase 2), the three-tab phone mode with undo as a snackbar (phase 3),
+the wall re-skin with encoder-safe overlays and settings (phase 4), and the clean-up and
+documentation (phase 5). The wall work landed in `14d553a` and `f053e25`, and the last
+round of encoder, calendar and focus-look changes in the commit after them.
 
-In progress: the wall re-skin (phase 4) and the review on the real tablet, which is the
-only place the glow at 6 ft, the encoder order and the ambient brightness can be judged.
-Phase 5 is not done apart from the documentation updates: some literal colours and many
-literal font sizes and radii are still in the code, and the `WallColors` tokens that duplicate a
-Material role are still there.
+What is still open is listed under "Still open" at the end. Apart from that list, phase 5
+is mostly done: about 20 literal colours remain in four files, mostly the weather tints.
+The sign-in screen and the mode selector were not restyled in the phone commit, so item 6
+of phase 3 is not finished for them.
 
 Where the build differs from the plan below: the phone's Today tab has no calendar events
 and no "Plan my day" card, because phone mode has no calendar data and no day planning.
@@ -179,3 +178,32 @@ Fixed in the commit that added the phone tabs (`e0cc10c`).
 - Bottom toasts overlapped each other.
 - Long titles squeezed the buttons beside them.
 - The recurrence picker, search and task detail overlays could not be operated or closed with the encoder.
+
+Found on the tablet after the first audit and fixed in `14d553a`, `f053e25` and the
+commit after them.
+
+- The encoder could not use or close the context menu, task detail, search, the day
+  planner, the calendar task picker or the event menu.
+- Settings trapped the encoder on the Web lookup row.
+- A click that woke the dimmed wall completed the hidden focused task.
+- A double-click could complete a task, because the wall dimmed with a menu open and the
+  pair was read as a wake and then a single click. Three other paths could also complete
+  a task by accident: clicking Undo, double-clicking a folder header, and a click followed
+  by a turn.
+- The dial went dead on the calendar after a page switch.
+- Fast turns dropped detents on the calendar.
+- The calendar view changed by itself.
+- The week view did not follow the selected day.
+- The tasks page opened dimmed after time spent on the calendar.
+- The 3-day view hid the cursor.
+- The day-plan header used a date pattern that would crash for any day but today.
+
+## Still open
+
+- Phone mode has not been seen running on a device.
+- The double-click fix is covered by unit tests but has not been tried on the tablet.
+- In Month view, reaching the header from late in the month takes one turn per day.
+- The task picker has no "Back to top" row.
+- Reorder mode has no encoder cancel.
+- Typing a task on the phone and editing a task are not available.
+- Light-theme sage chip text has a contrast of 4.3:1.

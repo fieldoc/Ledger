@@ -467,6 +467,10 @@ class TaskWallViewModel(
                     ) }
                 }
 
+                // Weather otherwise waits for the first periodic sync; the repository cache
+                // limits real network calls to one per few hours.
+                refreshWeather()
+
                 // Start auto-sync
                 startAutoSync()
             }

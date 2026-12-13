@@ -34,7 +34,7 @@
 
 | Feature | Trigger | Details |
 |---------|---------|---------|
-| Toggle completion | Encoder click (on focused task) | Marks task done or undone |
+| Toggle completion | Encoder click (on focused task) | Marks task done or undone, once the 350 ms double-click window has passed without a second click |
 | Ripple animation | On completion | Visual ripple emanates from checkbox |
 | Haptic feedback | On completion | Short crisp pulse via `VibrationEffect` |
 | Drift-to-bottom | On completion | Task animates downward into Completed section (~300ms ease-in-out) |
@@ -48,13 +48,13 @@
 
 | Feature | Trigger | Details |
 |---------|---------|---------|
-| Open context menu | Double-click on focused task | Shows action options (configurable via `DOUBLE_CLICK_WINDOW_MS`) |
+| Open context menu | Double-click on focused task | Shows action options. The window is the constant `DOUBLE_CLICK_WINDOW_MS` (350 ms) |
 | Schedule task | Context menu option | Opens promotion draft (see Calendar > Task Promotion) |
 | Delete task | Context menu option | Permanently removes task from Google Tasks |
 | Restore task | Context menu on completed task | Marks task incomplete again |
 | Navigate options | Encoder rotate (while menu open) | Cycles through available actions |
 | Confirm action | Encoder click (while menu open) | Executes selected action |
-| Dismiss menu | Any unrelated key / Escape | Closes menu without action |
+| Dismiss menu | Click the Close row (the last row; Back in the Priority sub-menu) | Closes menu without action |
 
 </details>
 
@@ -166,9 +166,9 @@
 |------|--------|---------|
 | **Month** (default) | 7-column grid, up to 6 rows | Sun–Sat headers, square cells (aspectRatio 1:1), up to 3 event titles per day, "+N more" overflow |
 | **Week** | 7-day vertical list | Today gets 1.4x height weight, tomorrow 1.2x, near-future 1.1x; up to 4 events for near days, 3 for distant |
-| **Day** | Single-day detail | Expanded event list with full details, weather row, time slots |
-| View switching | Sub-mode pill (Month \| Week \| Day) | AnimatedContent fade transition between modes |
-| Drill-down | Tap a day in Month view | Month → Week → Day progressive drill-down |
+| **3-Day** | Three day columns side by side | Shared time column, half-hour rows from 07:00, with a cursor the encoder moves one row per detent |
+| View switching | View-mode control in the header (Month \| Week \| 3-Day) | A click moves Month, Week, 3-Day, then Month. Turning the dial never changes the view. The chosen view is saved and is the one the wall opens in |
+| Drill-down | Click a day in Month or Week view | Month → Week → 3-Day, one level per click |
 
 </details>
 
@@ -208,9 +208,10 @@
 |---------|---------|---------|
 | Select day | Click/focus on day cell | Highlights day with primary accent border |
 | Today highlight | Automatic | Today always has accent border + subtle background tint |
-| Navigate by month | Arrow keys in Month mode | Shifts calendar forward/backward one month |
-| Navigate by day | Arrow keys in Week/Day mode | Moves selection forward/backward one day |
-| Month/year label | Displayed in Month mode header | "March 2026" format |
+| Move by day | Encoder rotate in Month or Week view | One detent moves the selection one day. Turning back from the first day drawn goes to the header |
+| Move by half hour | Encoder rotate in 3-Day view | One detent moves the cursor one half-hour row, rolling into the next or previous day column; past the last row the view moves on one day |
+| Previous / next | Header buttons (encoder stops) | Step by a month, a week or a day, as the view draws |
+| Title label | Calendar header bar | Month name and year in Month view, the date range in Week and 3-Day |
 | Weather icons | On calendar day cells | Shows forecast condition icon per day |
 | Weather tints | Automatic | Background color tint on cells based on weather condition |
 
@@ -261,7 +262,7 @@
 | Hidden UI chrome | Automatic | Sync indicators, settings button, offline badge hidden |
 | Spotlight task | Automatic | One highlighted "task of the moment" with gentle animation |
 | Ambient prompt | Floating snippet | Task snippet with subtle float animation |
-| Wake | Any encoder interaction | Instant return to Active mode |
+| Wake | First encoder input or touch | Returns to Active mode. That first input only wakes: it does nothing else |
 
 </details>
 
@@ -337,9 +338,9 @@
 | Feature | Trigger | Details |
 |---------|---------|---------|
 | Open panel | Gear icon (top-right) | Overlay panel appears |
-| Close panel | Click background / Escape / Back | Dismisses overlay |
-| Navigate options | Encoder rotate or Tab | Cycles through settings rows |
-| Change value | Encoder click on focused setting | Cycles through options or opens input |
+| Close panel | Click the Close row, tap the background, or Back | Dismisses overlay |
+| Navigate options | Encoder rotate | Moves focus one row; rotation never changes a value |
+| Change value | Encoder click on focused setting | Cycles through options, toggles a switch or runs an action. On the light-hours and sleep-hours rows a click enters an adjust mode where rotate changes the hour and click moves on or leaves. Switch mode and Sign out need a second click. The key and weather rows are typed by touch |
 
 </details>
 
@@ -404,9 +405,10 @@
 |-------|-------------|------------|
 | Rotate CW | RIGHT_ARROW | Navigate down (next task/folder) |
 | Rotate CCW | LEFT_ARROW | Navigate up (previous task/folder) |
-| Quick click (0–350ms) | RETURN | Select / toggle completion |
-| Medium hold (350–800ms) | — | Open context menu |
-| Long hold (800ms+) | — | Activate voice input |
+| Click | RETURN | Select / confirm. On a task it completes it, after the 350 ms double-click window |
+| Double-click | RETURN twice within 350 ms | Open the task's context menu |
+
+There is no hold or long-press. The first input while the wall is dimmed only wakes it.
 
 </details>
 

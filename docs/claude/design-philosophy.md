@@ -68,17 +68,22 @@ ESP32 BLE HID emulating a keyboard. **Only 3 inputs exist:** rotate CW, rotate C
 
 **Mapping:**
 - Rotate → scroll/navigate (CW = down/right, CCW = up/left)
-- Click → select / confirm / toggle completion
-- Double-click on focused task → context menu (configurable: `DOUBLE_CLICK_WINDOW_MS`, default 350ms)
+- Click → select / confirm / toggle completion. On a task the single click acts only after the double-click window has passed, so a double-click can never also complete the task.
+- Double-click on focused task → context menu. The window is the constant `DOUBLE_CLICK_WINDOW_MS` (350 ms).
 - **Hold/long-press is NOT supported in hardware** — all hold-timing code was removed 2026-04-02.
 
 **Design implications:**
 - The UI must always show a clear, visible focus state. The user must always know which item the encoder points at.
 - Focus moves smoothly with the physical rotation. One detent = one item. No drift.
 - All core actions must be reachable via sequential focus + click. Touch is secondary.
-- Focus order (wall mode): ViewSwitcher → Voice button → Settings button → folder headers → tasks.
-- **Every overlay must be closable, and fully usable, with rotate and click alone.** That covers the context menu, task detail, search, pickers, the recurrence picker, the day planner, the voice preview and settings. Each needs a visible Close or Cancel row that rotation can reach, and its lists must scroll to follow focus. An overlay the encoder cannot leave is a bug.
-- Where an overlay has a value to adjust (the recurrence picker), rotate moves focus between rows, and click on a field row enters an adjust mode where rotate changes the value; click again to leave it.
+- Focus order, tasks page: Tasks/Calendar switcher, Voice, Search, Settings, then folder headers and tasks. Calendar page: Tasks/Calendar switcher, Voice, Settings, Previous, Next, the view-mode control, then the grid. Both pages start with the switcher and then Voice and keep Settings after them, but Search exists only on the tasks page. Turning counter-clockwise at the switcher stays on it, on both pages.
+- **Every overlay can be used and closed with rotate and click alone.** That covers the context menu, task detail, search, the pickers, the recurrence picker, the day planner, the event menu, the voice preview and settings. Each has a visible Close, Cancel or Back row that rotation can reach, and its lists scroll to follow focus. An overlay the encoder cannot leave is a bug.
+- **Rotation moves focus and never changes a value.** The exceptions are modes entered by a click on purpose: the recurrence picker's field rows and the two hour rows in settings (rotate changes the value, click moves on or leaves), and reorder mode (rotate moves the task, click confirms).
+- **The calendar view changes only on a click**, either on the view-mode control (Month, Week, 3-Day, Month) or on a day, which drills in one level. Rotation, syncing and page changes never change it. The choice is saved and is the view the wall opens in next time.
+- **The first input while the wall is dimmed only wakes it.** The click or turn is swallowed, along with the rest of the same gesture, so it cannot act on something the owner could not see. Open overlays hold the wall awake.
+- **Idle time is counted for the whole wall, not per page.** Input on the calendar page and every page change count as activity, so the tasks page is never dimmed behind the calendar.
+- **Task clicks go through `EncoderClickDetector`** (`ui/screens/TaskWallFocusModel.kt`, with unit tests). It reads a click as single or double, and swallows the tail of any click already used for something else (waking the wall, an overlay row, undo, opening the menu), so half of a double-click never completes a task.
+- **Coral marks only the focused element and the one main action.** Focus is the coral glow plus a 2 dp coral edge, the same on task cards, header buttons and the page and view switchers on both pages.
 
 ## Task Completion Feel
 

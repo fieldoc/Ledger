@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -39,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -172,11 +176,21 @@ internal fun SettingsRow(
     modifier: Modifier = Modifier,
     description: String? = null,
     labelColor: Color? = null,
+    leadingIcon: ImageVector? = null,
     onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {}
 ) {
     SettingsRowFrame(isFocused = isFocused, modifier = modifier, onClick = onClick) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = labelColor ?: LocalWallColors.current.textPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+            }
             SettingsLabel(
                 label = label,
                 description = description,
@@ -321,20 +335,35 @@ internal fun SettingsPrimaryButton(
     )
 }
 
-/** A plain outlined button with error-coloured text, for removing a saved key. */
+/**
+ * A plain outlined button with danger-coloured text and a delete icon, for removing a saved key.
+ * The icon carries the meaning too, so it does not rest on colour alone.
+ */
 @Composable
 internal fun SettingsRemoveButton(onClick: () -> Unit, text: String = "Remove") {
     val shape = MaterialTheme.shapes.extraLarge
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = LocalWallColors.current.danger,
+    val danger = LocalWallColors.current.danger
+    Row(
         modifier = Modifier
             .clip(shape)
             .border(1.dp, MaterialTheme.colorScheme.outline, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp)
-    )
+            .padding(start = 14.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Delete,
+            contentDescription = null,
+            tint = danger,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = danger
+        )
+    }
 }
 
 /** A small caption above a field. */

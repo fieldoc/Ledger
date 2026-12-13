@@ -262,7 +262,14 @@ private fun TaskItemContent(
         colors.urgencyColor(urgency)
     }
 
-    val contentAlpha = if (isAmbientMode) ambientContentAlpha else completionContentAlpha
+    // A focused completed task is read in full: its title must be legible from across the room,
+    // and a click there restores it, so it is not faded while it has focus.
+    val focusedCompleted = task.isCompleted && isSelected && !isAmbientMode
+    val contentAlpha = when {
+        isAmbientMode -> ambientContentAlpha
+        focusedCompleted -> 1f
+        else -> completionContentAlpha
+    }
 
     // --- Hybrid surface treatment ---
     val cardBackground by animateColorAsState(
@@ -288,7 +295,7 @@ private fun TaskItemContent(
         label = "taskBorderColor"
     )
     val completedAlpha by animateFloatAsState(
-        targetValue = if (task.isCompleted && !isAmbientMode) 0.35f else 1f,
+        targetValue = if (task.isCompleted && !isAmbientMode && !isSelected) 0.35f else 1f,
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "completedAlpha"
     )
@@ -493,6 +500,17 @@ private fun TaskItemContent(
                                 isAmbientMode = isAmbientMode
                             )
                         }
+                    }
+
+                    // Says what a click does on a focused completed task, which is easy to forget.
+                    if (focusedCompleted) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Click to restore",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LocalWallColors.current.textSecondary,
+                            maxLines = 1
+                        )
                     }
 
                     if (!task.cleanNotes.isNullOrBlank() && !task.isCompleted) {

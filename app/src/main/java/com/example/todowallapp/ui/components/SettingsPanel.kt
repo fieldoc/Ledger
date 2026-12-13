@@ -20,6 +20,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -362,7 +363,9 @@ fun SettingsPanel(
                 }
             }
             .clickable(onClick = onDismiss)
-            .padding(vertical = 24.dp),
+            // The page dots (drawn over the pager by MainActivity) take the bottom 22 dp: 8 dp
+            // margin plus 14 dp dots. A 44 dp bottom margin keeps the panel's edge clear of them.
+            .padding(top = 24.dp, bottom = 44.dp),
         contentAlignment = Alignment.Center
     ) {
         val panelShape = MaterialTheme.shapes.extraLarge
@@ -609,6 +612,7 @@ fun SettingsPanel(
                     modifier = rowModifier(SettingsItemType.SIGN_OUT),
                     label = "Sign out",
                     labelColor = colors.danger,
+                    leadingIcon = Icons.AutoMirrored.Outlined.Logout,
                     isFocused = focusedItem == SettingsItemType.SIGN_OUT,
                     onClick = {
                         select(SettingsItemType.SIGN_OUT)

@@ -191,7 +191,13 @@ private fun HeaderIconButton(
             .size(48.dp)
             .clip(shape)
             .background(backgroundColor)
-            .border(1.dp, if (isFocused) colors.borderFocused else colors.rimGloss, shape)
+            // Focused: the same 2 dp coral edge a focused task card gets, so the button reads as
+            // the target from across the room in both themes.
+            .border(
+                if (isFocused) 2.dp else 1.dp,
+                if (isFocused) colors.accentPrimary else colors.rimGloss,
+                shape
+            )
             .clickable(onClick = onClick, interactionSource = interactionSource, indication = null),
         contentAlignment = Alignment.Center
     ) {

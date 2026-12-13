@@ -394,12 +394,12 @@ private fun ColumnDayHeader(
             style = MaterialTheme.typography.titleSmall
         )
     } else {
+        // Flush with the day name above it.
         Text(
             text = date.dayOfMonth.toString(),
             style = MaterialTheme.typography.titleSmall,
             color = colors.calendarTextMuted,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 6.dp)
+            maxLines = 1
         )
     }
 }
@@ -417,12 +417,9 @@ private fun WeekColumnEventChip(
         else -> null
     }
 
-    // Coral is kept for encoder focus, so event bars use the structural warm colour.
-    val barColor = when {
-        event.isPromotedTask -> colors.accentWarm
-        event.isAllDay -> colors.accentWarm.copy(alpha = 0.6f)
-        else -> colors.calendarTextMuted.copy(alpha = 0.5f)
-    }
+    // Coral, and the light coral accentWarm, is kept for encoder focus, so every event bar is a
+    // neutral at secondary-text strength. A promoted task still reads by its fill and weight.
+    val barColor = colors.calendarTextSecondary
 
     val chipBackground = when {
         event.isPromotedTask -> colors.surfaceExpanded
@@ -552,12 +549,9 @@ private fun WeekEventChip(
         else -> null
     }
 
-    // Coral is kept for encoder focus, so event bars use the structural warm colour.
-    val barColor = when {
-        event.isPromotedTask -> colors.accentWarm
-        event.isAllDay -> colors.accentWarm.copy(alpha = 0.6f)
-        else -> colors.calendarTextMuted.copy(alpha = 0.5f)
-    }
+    // Coral, and the light coral accentWarm, is kept for encoder focus, so every event bar is a
+    // neutral at secondary-text strength. A promoted task still reads by its fill and weight.
+    val barColor = colors.calendarTextSecondary
 
     val chipBackground = when {
         event.isPromotedTask -> colors.surfaceExpanded

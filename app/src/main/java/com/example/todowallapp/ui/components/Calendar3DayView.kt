@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -35,9 +36,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -66,6 +70,9 @@ import com.example.todowallapp.data.model.occursOn
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.theme.WallColors
+import com.example.todowallapp.ui.screens.threeDayFollowFirstRow
+import com.example.todowallapp.ui.screens.threeDayInitialFirstRow
+import com.example.todowallapp.ui.screens.wholeRowsThatFit
 import com.example.todowallapp.ui.utils.rememberLayoutDimensions
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -76,7 +83,6 @@ import kotlin.math.abs
 import kotlin.math.min
 
 private val ThreeDayTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-private const val START_HOUR = 7
 
 /**
  * 3-day landscape calendar view.
@@ -103,7 +109,9 @@ fun Calendar3DayView(
     planBlocks: List<PlanBlock> = emptyList(),
     recentlyCreatedEventIds: Set<String> = emptySet(),
     /** False while encoder focus is in the header: the selected column is outlined in a neutral colour, not coral. */
-    showFocus: Boolean = true
+    showFocus: Boolean = true,
+    /** Told the first whole row on screen whenever it changes, so the cursor can start there. */
+    onFirstVisibleSlotChange: (Int) -> Unit = {}
 ) {
     val colors = LocalWallColors.current
     val dims = rememberLayoutDimensions()
@@ -167,19 +175,48 @@ fun Calendar3DayView(
     var dragDayColumn by remember { mutableIntStateOf(-1) }
     val isDragging = dragStartSlotIdx >= 0
 
-    // Auto-scroll to current time, positioned ~1/4 from the top
+    // Every half-hour row is the same height, so every hour is the same height and an event never
+    // stretches its hour (44 + 28 dp an hour, so 36 dp a row on the wall tablet).
+    val rowHeight = (dims.daySlotHeightEmptyHour + dims.daySlotHeightEmptyHalfHour) / 2
+    // Room above the first whole row for its hour label, which is centred on the row's top line.
+    val listTopPadding = 14.dp
+    val stridePx = with(density) { rowHeight.roundToPx() + 1.dp.roundToPx() }
+    val listTopPaddingPx = with(density) { listTopPadding.roundToPx() }
+    var listHeightPx by remember { mutableIntStateOf(0) }
+    val visibleRows = wholeRowsThatFit(listHeightPx - listTopPaddingPx, stridePx)
+
+    // The grid follows the encoder's cursor. When the view opens it snaps so the cursor row sits
+    // two rows below the top, on a whole row; after that every move scrolls calmly, and only as
+    // far as needed to keep the cursor row whole on screen with a row of margin. The list always
+    // has a row's worth of bottom padding, so it never has to settle on a part row at the end.
     val listState = rememberLazyListState()
-    LaunchedEffect(startDate) {
-        if (!days.any { it == LocalDate.now() }) return@LaunchedEffect
-        val currentTime = LocalDateTime.now()
-        if (currentTime.hour < START_HOUR) return@LaunchedEffect
-        val currentSlotIdx = ((currentTime.hour - START_HOUR) * 2 + currentTime.minute / 30)
-            .coerceIn(0, slotCount - 1)
-        // Land on a half-hour row. The top row's own top line sits on the list edge, so an hour
-        // label centred on it would be cut in half; a half-hour row has no label there.
-        var target = maxOf(0, currentSlotIdx - 2)
-        if (target > 0 && target % 2 == 0) target -= 1
-        listState.scrollToItem(target)
+    var placedInitially by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedSlotIndex, startDate, visibleRows, slotCount) {
+        if (visibleRows <= 0 || slotCount <= 0 || selectedSlotIndex !in 0 until slotCount) {
+            return@LaunchedEffect
+        }
+        if (!placedInitially) {
+            placedInitially = true
+            listState.scrollToItem(threeDayInitialFirstRow(selectedSlotIndex, visibleRows, slotCount))
+            return@LaunchedEffect
+        }
+        val firstWholeRow = listState.firstVisibleItemIndex +
+            if (listState.firstVisibleItemScrollOffset > 0) 1 else 0
+        val target = threeDayFollowFirstRow(selectedSlotIndex, firstWholeRow, visibleRows, slotCount)
+            ?: return@LaunchedEffect
+        val deltaPx = (target - listState.firstVisibleItemIndex) * stridePx -
+            listState.firstVisibleItemScrollOffset
+        listState.animateScrollBy(
+            deltaPx.toFloat(),
+            tween(durationMillis = 280, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val currentOnFirstVisibleSlotChange by rememberUpdatedState(onFirstVisibleSlotChange)
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            listState.firstVisibleItemIndex + if (listState.firstVisibleItemScrollOffset > 0) 1 else 0
+        }.collect { currentOnFirstVisibleSlotChange(it) }
     }
 
     val dragRange: SlotDragRange? = if (isDragging && dragDayColumn in daySlots.indices) {
@@ -325,6 +362,7 @@ fun Calendar3DayView(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .onSizeChanged { listHeightPx = it.height }
                     .pointerInput(daySlots, timeColumnWidthPx, totalWidthPx) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { offset ->
@@ -393,9 +431,9 @@ fun Calendar3DayView(
                         )
                     },
                 userScrollEnabled = !isDragging,
-                // Room above the first row so its hour label, centred on the row's top line,
-                // is not clipped.
-                contentPadding = PaddingValues(top = 12.dp),
+                // Top: room for the first row's hour label. Bottom: one row, so the list can
+                // always rest with a whole row at the top.
+                contentPadding = PaddingValues(top = listTopPadding, bottom = rowHeight + 1.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 items(
@@ -409,11 +447,6 @@ fun Calendar3DayView(
                         val slot = daySlots[days.indexOf(date)][slotIdx]
                         date == now.toLocalDate() && now >= slot.start && now < slot.start.plusMinutes(30)
                     }
-
-                    // Every half-hour row is the same height, so every hour is the same height
-                    // and an event never stretches its hour. The value keeps an hour as tall as an
-                    // empty hour was before (44 + 28 dp, so 36 dp a row on the wall tablet).
-                    val rowHeight = (dims.daySlotHeightEmptyHour + dims.daySlotHeightEmptyHalfHour) / 2
 
                     Row(
                         modifier = Modifier
@@ -448,7 +481,8 @@ fun Calendar3DayView(
                                 Text(
                                     text = now.format(ThreeDayTimeFormatter),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.accentPrimary,
+                                    // Neutral, not coral: coral is kept for encoder focus.
+                                    color = colors.textPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     modifier = Modifier.centredOnY(rowHeight * ((now.minute % 30) / 30f))
@@ -459,7 +493,9 @@ fun Calendar3DayView(
                         // 3 day columns
                         days.forEachIndexed { dayIdx, date ->
                             val slot = daySlots[dayIdx][slotIdx]
-                            val isSelected = dayIdx == selectedDayOffset && slotIdx == selectedSlotIndex
+                            // The cursor is highlighted only while encoder focus is in the grid.
+                            val isSelected = showFocus && dayIdx == selectedDayOffset &&
+                                slotIdx == selectedSlotIndex
                             val slotStart = slot.start
                             val slotEnd = slotStart.plusMinutes(30)
                             val hasNow = date == now.toLocalDate() && now >= slotStart && now < slotEnd
@@ -624,6 +660,8 @@ private fun ThreeDaySlotCell(
         // Now indicator — single precise hairline at the actual minute, with a leading dot
         // and a soft outer glow. Replaces the old pulsing line + tinted band.
         if (hasNow && !hasEvents) {
+            // A quiet neutral line, clearly visible but not coral, which is kept for focus.
+            val nowLineColor = colors.calendarTextSecondary
             val nowFraction = (now.minute % 30) / 30f
             val lineY = rowHeight * nowFraction
             // Soft outer glow around the line
@@ -633,7 +671,7 @@ private fun ThreeDaySlotCell(
                     .offset(y = lineY - 1.dp)
                     .height(3.dp)
                     .align(Alignment.TopStart)
-                    .background(colors.accentPrimary.copy(alpha = 0.12f))
+                    .background(nowLineColor.copy(alpha = 0.12f))
             )
             // Crisp 1.5dp line
             Box(
@@ -642,7 +680,7 @@ private fun ThreeDaySlotCell(
                     .offset(y = lineY)
                     .height(1.5.dp)
                     .align(Alignment.TopStart)
-                    .background(colors.accentPrimary)
+                    .background(nowLineColor)
             )
             // Leading dot
             Box(
@@ -650,7 +688,7 @@ private fun ThreeDaySlotCell(
                     .offset(x = (-3).dp, y = lineY - 3.dp)
                     .size(7.dp)
                     .align(Alignment.TopStart)
-                    .background(colors.accentPrimary, CircleShape)
+                    .background(nowLineColor, CircleShape)
             )
         }
 
@@ -727,8 +765,9 @@ private fun ThreeDaySlotCell(
                 TaskUrgency.OVERDUE -> colors.urgencyOverdue
                 TaskUrgency.DUE_TODAY -> colors.urgencyDueToday
                 TaskUrgency.DUE_SOON -> colors.urgencyDueSoon
-                // Coral is kept for encoder focus; plain events get a quiet neutral spine.
-                else -> if (event.isPromotedTask) colors.accentWarm else colors.calendarTextMuted
+                // Coral (and the light coral accentWarm) is kept for encoder focus; every other
+                // event gets a neutral spine at secondary-text strength.
+                else -> colors.calendarTextSecondary
             }
 
             val chipBg by animateColorAsState(

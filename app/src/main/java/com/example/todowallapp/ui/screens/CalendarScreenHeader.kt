@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.data.model.GoogleCalendar
+import com.example.todowallapp.ui.components.wallFocusGlow
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.theme.WallShapes
@@ -64,34 +65,16 @@ internal fun DateAndCalendarBar(
     calendars: List<GoogleCalendar>,
     selectedCalendarId: String,
     hasCalendarScope: Boolean,
-    isFocused: Boolean,
-    isEditing: Boolean,
     calendarViewMode: CalendarViewMode = CalendarViewMode.THREE_DAY,
-    onSelectDate: (LocalDate) -> Unit,
-    onSelectCalendar: (String) -> Unit
+    isPreviousFocused: Boolean = false,
+    isNextFocused: Boolean = false,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit
 ) {
     val shape = RoundedCornerShape(WallShapes.MediumCornerRadius.dp)
     // The default id is the "primary" alias, which matches no listed calendar's own id.
     val selectedCalendar = calendars.firstOrNull { it.id == selectedCalendarId }
         ?: calendars.firstOrNull { it.isPrimary && selectedCalendarId == "primary" }
-
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            isEditing -> LocalWallColors.current.accentPrimary
-            isFocused -> LocalWallColors.current.accentPrimary.copy(alpha = 0.6f)
-            else -> LocalWallColors.current.borderColor
-        },
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "dateBarBorder"
-    )
-
-    val borderWidth = if (isFocused || isEditing) 1.5.dp else 1.dp
-
-    val dateTextColor by animateColorAsState(
-        targetValue = if (isEditing) LocalWallColors.current.accentPrimary else LocalWallColors.current.textPrimary,
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "dateBarTextColor"
-    )
 
     val dateLabel = calendarHeaderTitle(selectedDate, calendarViewMode)
 
@@ -99,7 +82,7 @@ internal fun DateAndCalendarBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(LocalWallColors.current.surfaceCard, shape)
-            .border(borderWidth, borderColor, shape)
+            .border(1.dp, LocalWallColors.current.borderColor, shape)
     ) {
         // Rim gloss highlight
         Box(
@@ -117,44 +100,22 @@ internal fun DateAndCalendarBar(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Both arrows come first, so they never move when the title changes width and repeated
-        // taps keep landing on them. Each steps by what the view draws: a month, a week or a day.
-        HeaderIconButton(icon = Icons.Outlined.ChevronLeft, contentDescription = "Previous", onClick = {
-            onSelectDate(
-                when (calendarViewMode) {
-                    CalendarViewMode.MONTH -> selectedDate.minusMonths(1)
-                    CalendarViewMode.WEEK -> selectedDate.minusWeeks(1)
-                    CalendarViewMode.THREE_DAY -> selectedDate.minusDays(1)
-                }
-            )
-        })
-        Spacer(modifier = Modifier.width(6.dp))
-        HeaderIconButton(icon = Icons.Outlined.ChevronRight, contentDescription = "Next", onClick = {
-            onSelectDate(
-                when (calendarViewMode) {
-                    CalendarViewMode.MONTH -> selectedDate.plusMonths(1)
-                    CalendarViewMode.WEEK -> selectedDate.plusWeeks(1)
-                    CalendarViewMode.THREE_DAY -> selectedDate.plusDays(1)
-                }
-            )
-        })
+        // Title on the left, then which calendar is shown, then both arrows together at the
+        // right edge. The arrows sit at fixed positions, so they never move when the title
+        // changes width, and they come in the encoder's order: previous, then next.
         Text(
             text = dateLabel,
             style = MaterialTheme.typography.titleMedium,
-            color = dateTextColor,
+            color = LocalWallColors.current.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 12.dp)
+            modifier = Modifier.weight(1f)
         )
 
-        // Which calendar is shown, as a plain label. It used to look like a button, but a tap
-        // only did something with a second writable calendar and the encoder could never reach
-        // it. Choosing a calendar on the wall would need its own encoder stop.
+        // Which calendar is shown, as a plain label. Choosing a calendar on the wall would need
+        // its own encoder stop.
         if (hasCalendarScope) {
             Text(
                 text = selectedCalendar?.title ?: "Calendar",
@@ -164,26 +125,53 @@ internal fun DateAndCalendarBar(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(0.6f, fill = false)
-                    .padding(start = 8.dp)
+                    .padding(start = 8.dp, end = 12.dp)
             )
         }
+
+        // Each arrow steps by what the view draws: a month, a week or a day.
+        CalendarArrowButton(
+            icon = Icons.Outlined.ChevronLeft,
+            contentDescription = "Previous",
+            isFocused = isPreviousFocused,
+            onClick = onPrevious
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        CalendarArrowButton(
+            icon = Icons.Outlined.ChevronRight,
+            contentDescription = "Next",
+            isFocused = isNextFocused,
+            onClick = onNext
+        )
     }
     }
 }
 
 @Composable
-private fun HeaderIconButton(
+private fun CalendarArrowButton(
     icon: ImageVector,
     contentDescription: String,
+    isFocused: Boolean,
     onClick: () -> Unit
 ) {
     val colors = LocalWallColors.current
     val shape = CircleShape
+    // Encoder focus: a coral ring and coral icon, the same as the Voice and Settings buttons.
+    // A border is drawn inside the button, so the thicker focused ring moves nothing.
+    val borderColor by animateColorAsState(
+        targetValue = if (isFocused) colors.accentPrimary else colors.rimGloss,
+        animationSpec = tween(WallAnimations.SHORT),
+        label = "calendarArrowBorder"
+    )
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .background(colors.surfaceCard.copy(alpha = 0.5f), shape)
-            .border(1.dp, colors.rimGloss, shape)
+            .wallFocusGlow(focused = isFocused, cornerRadius = 20.dp)
+            .size(40.dp)
+            .background(
+                if (isFocused) colors.surfaceCard else colors.surfaceCard.copy(alpha = 0.5f),
+                shape
+            )
+            .border(if (isFocused) 2.dp else 1.dp, borderColor, shape)
             .clip(shape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -191,8 +179,8 @@ private fun HeaderIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = colors.textPrimary,
-            modifier = Modifier.size(20.dp)
+            tint = if (isFocused) colors.accentPrimary else colors.textPrimary,
+            modifier = Modifier.size(22.dp)
         )
     }
 }
@@ -230,64 +218,16 @@ internal fun AccessRequiredCard(
     }
 }
 
+/** Same button, glow and 2 dp coral edge as the tasks page header, so focus looks identical. */
 @Composable
 internal fun CalendarSettingsButton(isFocused: Boolean, onClick: () -> Unit) {
-    val colors = LocalWallColors.current
-    val shape = MaterialTheme.shapes.large
-    val interactionSource = remember { MutableInteractionSource() }
-
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isFocused) colors.surfaceCard.copy(alpha = 0.6f) else colors.surfaceCard.copy(alpha = 0.2f),
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "settingsBg"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, if (isFocused) colors.accentPrimary.copy(alpha = 0.5f) else colors.rimGloss, shape)
-            .clickable(onClick = onClick, interactionSource = interactionSource, indication = null),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Settings,
-            contentDescription = "Settings",
-            tint = if (isFocused) colors.accentPrimary else colors.textSecondary,
-            modifier = Modifier.size(24.dp)
-        )
-    }
+    SettingsShortcutButton(isFocused = isFocused, onClick = onClick)
 }
 
+/** Same button, glow and 2 dp coral edge as the tasks page header, so focus looks identical. */
 @Composable
 internal fun VoiceButton(isFocused: Boolean, onClick: () -> Unit) {
-    val colors = LocalWallColors.current
-    val shape = MaterialTheme.shapes.large
-    val interactionSource = remember { MutableInteractionSource() }
-
-    val backgroundColor by animateColorAsState(
-        targetValue = if (isFocused) colors.surfaceCard.copy(alpha = 0.6f) else colors.surfaceCard.copy(alpha = 0.2f),
-        animationSpec = tween(WallAnimations.SHORT),
-        label = "planDayBg"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, if (isFocused) colors.accentPrimary.copy(alpha = 0.5f) else colors.rimGloss, shape)
-            .clickable(onClick = onClick, interactionSource = interactionSource, indication = null),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Mic,
-            contentDescription = "Voice input",
-            tint = if (isFocused) colors.accentPrimary else colors.textSecondary,
-            modifier = Modifier.size(24.dp)
-        )
-    }
+    VoiceShortcutButton(isFocused = isFocused, onClick = onClick)
 }
 
 /**

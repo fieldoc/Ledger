@@ -39,6 +39,7 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - Phone mode's screens are `PhoneTodayScreen`, `PhoneListsScreen` and `PhoneSettingsScreen` under `PhoneRoot`. They are built from the shared components in `ui/components/Shared.kt` (`AppCard`, `GroupedRow`, `SectionHeader` and so on).
 - Sync runs every 5 min. `getTasks` pages through every result, so there is no 100-task cap.
 - Calendar has three views: `MONTH` (default), `WEEK` and `THREE_DAY`. `CalendarScreen` is called from `MainActivity.kt`, not from `TaskWallScreen.kt`.
+- The chosen calendar view is saved in `WallSettingsRepository` and only the user's own click may change it (`setCalendarViewMode`; Plan Day passes `persist = false`). Sync, rotation and page changes must never touch it.
 - Kiosk mode in `MainActivity` re-applies immersive mode and keep-screen-on in `onResume` and `onWindowFocusChanged`.
 
 ## Gotchas
@@ -47,6 +48,8 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - The wall reads colours from `WallColors`. Phone screens take colours from `MaterialTheme.colorScheme`, text styles from `MaterialTheme.typography` and sizes from `Spacing`, with no raw hex or literal sp. Urgency colours on the phone still come from `WallColors`.
 - The font is Inter, bundled in `res/font`. `LedgerTheme(phone = ...)` picks `PhoneTypography` (compact) or `WallTypography` (larger, for reading across a room).
 - Every wall overlay must be closable and fully usable with rotate and click. Check this for any new overlay.
+- Single and double clicks on a task go through `EncoderClickDetector` in `ui/screens/TaskWallFocusModel.kt`, which has unit tests (`EncoderClickDetectorTest`). Route any new click handling through it, or a double-click can complete a task.
+- Weather tints (`data/model/WeatherCondition.kt`) are small warm shifts of the page colour, one pair per theme, not separate colours. Keep them barely visible.
 - Times are parsed in `ZoneId.systemDefault()`. Due dates are `LocalDate`; completed and updated times are `LocalDateTime`. Core library desugaring is on for `java.time` below API 26.
 - Google sign-in needs the SHA-1 of both debug and release keystores registered in Google Cloud Console.
 - `play-services-auth` is pinned at 21.6.0 because 22.0.0 removed `GoogleSignIn`.

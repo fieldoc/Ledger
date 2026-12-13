@@ -32,6 +32,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -78,6 +84,12 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+
+/**
+ * After a dimmed wall is woken from the calendar page, further key-downs this soon belong to the
+ * same gesture (the second half of a double-click) and are swallowed too.
+ */
+private const val CALENDAR_WAKE_GUARD_MS = 400L
 
 class MainActivity : ComponentActivity() {
     private var appliedMode: AppMode? = null
@@ -401,6 +413,26 @@ private fun WallModeContent(
     // The task wall's ambient tier, reported by TaskWallScreen, so the page dots dim with it.
     var wallAmbientDimmed by remember { mutableStateOf(false) }
     var wallAsleep by remember { mutableStateOf(false) }
+    // Quiet mode is one wall-level state. Its idle timer lives in TaskWallScreen, so input on the
+    // calendar page and every page change are fed to it through this counter. Without it the
+    // tasks page went quiet behind the calendar and opened dimmed.
+    var wallActivityTick by remember { mutableIntStateOf(0) }
+    // While the wall is dimmed, the first calendar input only wakes it (as on the tasks page):
+    // its key-up is swallowed, and so is any key-down in the rest of the same gesture.
+    var swallowCalendarKeyUp by remember { mutableStateOf(false) }
+    var calendarWakeGuardUntilMs by remember { mutableStateOf(0L) }
+
+    fun wakeWall() {
+        wallActivityTick++
+        wallAmbientDimmed = false
+        wallAsleep = false
+        onSetBrightness(-1f)
+    }
+
+    // Becoming the current page counts as activity, in both directions.
+    LaunchedEffect(pagerState.currentPage) {
+        wakeWall()
+    }
 
     LaunchedEffect(uiState.promotionDraft?.task?.id) {
         promotionFocusRow = 0
@@ -576,11 +608,52 @@ private fun WallModeContent(
                             wallAmbientDimmed = dimmed
                             wallAsleep = asleep
                         },
+                        wallActivityTick = { wallActivityTick },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
 
-                1 -> {
+                // The wrapper sees every key and touch on the calendar page before the calendar
+                // does, and counts it as wall activity. It never consumes input unless the wall
+                // is dimmed, when the first input only wakes it.
+                1 -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onPreviewKeyEvent { event ->
+                            val eventTimeMs = event.nativeKeyEvent.eventTime
+                            when (event.type) {
+                                KeyEventType.KeyDown -> {
+                                    if (wallAmbientDimmed || eventTimeMs < calendarWakeGuardUntilMs) {
+                                        if (wallAmbientDimmed) {
+                                            calendarWakeGuardUntilMs = eventTimeMs + CALENDAR_WAKE_GUARD_MS
+                                        }
+                                        swallowCalendarKeyUp = true
+                                        wakeWall()
+                                        true
+                                    } else {
+                                        swallowCalendarKeyUp = false
+                                        wallActivityTick++
+                                        false
+                                    }
+                                }
+                                KeyEventType.KeyUp -> {
+                                    if (swallowCalendarKeyUp) {
+                                        swallowCalendarKeyUp = false
+                                        true
+                                    } else false
+                                }
+                                else -> false
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.type == PointerEventType.Press) wallActivityTick++
+                                }
+                            }
+                        }
+                ) {
                     CalendarScreen(
                         selectedDate = uiState.selectedCalendarDate,
                         events = uiState.eventsForRange[uiState.selectedCalendarDate] ?: emptyList(),
@@ -707,6 +780,24 @@ private fun WallModeContent(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 8.dp)
+            )
+        }
+
+        // Tap-to-wake over the calendar page while the wall is dimmed, covering the page dots
+        // too: the first touch only wakes, as on the tasks page (which has its own overlay).
+        if (wallAmbientDimmed && pagerState.currentPage == 1) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                event.changes.forEach { it.consume() }
+                                if (event.type == PointerEventType.Press) wakeWall()
+                            }
+                        }
+                    }
             )
         }
 

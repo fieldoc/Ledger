@@ -152,7 +152,9 @@ fun ClockHeader(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = currentTime.format(timeFormatter),
-                    style = MaterialTheme.typography.headlineMedium,
+                    // Tabular figures: every digit the same width, so the pill does not change
+                    // width (and shift the header) as the minutes tick over.
+                    style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
                     color = if (isAmbientMode) colors.ambientText else colors.textPrimary,
                     fontWeight = FontWeight.Bold
                 )

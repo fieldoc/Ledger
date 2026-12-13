@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.DisposableEffect
@@ -68,6 +69,7 @@ import com.example.todowallapp.ui.components.SettingsPanel
 import com.example.todowallapp.ui.components.SlotDragRange
 import com.example.todowallapp.ui.components.ViewSwitcherOption
 import com.example.todowallapp.ui.components.ViewSwitcherPill
+import com.example.todowallapp.ui.components.wallPillFocus
 import com.example.todowallapp.ui.components.taskPickerCloseIndex
 import com.example.todowallapp.ui.components.taskPickerFocusableCount
 import com.example.todowallapp.ui.components.taskPickerHeaderFocusIndex
@@ -80,6 +82,7 @@ import com.example.todowallapp.voice.VoiceInputState
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
 
 
 @Composable
@@ -185,11 +188,9 @@ fun CalendarScreen(
     val dims = rememberLayoutDimensions()
     var selectedEventId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
-    var isSettingsFocused by remember { mutableStateOf(false) }
-    var isPlanDayFocused by remember { mutableStateOf(false) }
-    var isViewSwitcherFocused by remember { mutableStateOf(false) }
-    var isDateBarFocused by remember { mutableStateOf(false) }
-    var isEditingDate by remember { mutableStateOf(false) }
+    // The header control that holds encoder focus, or null while focus is in the grid.
+    // Order and rules: see CalendarHeaderStop and calendarHeaderStep.
+    var headerFocus by remember { mutableStateOf<CalendarHeaderStop?>(null) }
     var showTaskPicker by remember { mutableStateOf(false) }
     var taskPickerSlotTime by remember { mutableStateOf<LocalDateTime?>(null) }
     var taskPickerFocusIndex by remember { mutableIntStateOf(0) }
@@ -201,9 +202,16 @@ fun CalendarScreen(
     var voicePreviewFocus by remember { mutableIntStateOf(0) }
     var voiceErrorFocus by remember { mutableIntStateOf(0) } // 0=Retry, 1=Dismiss
 
-    // 3-day view state — columns are [selectedDate, +1, +2]
-    var threeDaySelectedColumn by remember(selectedDate) { mutableIntStateOf(0) } // 0=today, 1=+1, 2=+2
-    var threeDaySlotIndex by remember(selectedDate) { mutableIntStateOf(0) }
+    // 3-day view state — columns are [selectedDate, +1, +2]. The cursor is placed where the view
+    // opens and where the grid gains encoder focus (see threeDayEntryCursor), and moved by the
+    // dial; the view scrolls to keep it on screen.
+    var threeDayCursor by remember {
+        mutableStateOf(threeDayEntryCursor(selectedDate, LocalDateTime.now(), firstVisibleSlot = 0))
+    }
+    // The first whole row the 3-day view has on screen, reported by the view.
+    var threeDayFirstVisibleSlot by remember { mutableIntStateOf(0) }
+    val threeDaySelectedColumn = threeDayCursor.column
+    val threeDaySlotIndex = threeDayCursor.slot
     val threeDayAllEvents = remember(eventsForRange) { eventsForRange.values.flatten() }
     val threeDaySlots = remember(selectedDate, threeDayAllEvents) {
         buildThreeDaySlots(selectedDate, threeDayAllEvents)
@@ -217,6 +225,28 @@ fun CalendarScreen(
     // dropped detents when the dial was turned faster than the screen recomposed.
     val dateCursor = remember { CalendarDateCursor(selectedDate) }
     SideEffect { dateCursor.sync(selectedDate) }
+
+    fun resetThreeDayCursor(start: LocalDate, firstVisibleSlot: Int = 0) {
+        threeDayCursor = threeDayEntryCursor(start, LocalDateTime.now(), firstVisibleSlot)
+    }
+
+    // The view mode changes only here: a click on the view-mode control, or a click on a day,
+    // which drills in. Rotation never changes it.
+    fun changeViewMode(mode: CalendarViewMode, date: LocalDate = dateCursor.current) {
+        if (mode == CalendarViewMode.THREE_DAY) resetThreeDayCursor(date)
+        onViewModeChange(mode)
+    }
+
+    // Previous and next, from the encoder or a tap: a month, a week or a day, as the view draws.
+    fun stepPeriod(forward: Boolean) {
+        val from = dateCursor.current
+        val target = calendarPeriodStep(from, calendarViewMode, forward)
+        onSelectDate(dateCursor.step(ChronoUnit.DAYS.between(from, target)))
+        if (calendarViewMode == CalendarViewMode.THREE_DAY) {
+            // Keep the rows on screen where they are unless today comes into view.
+            resetThreeDayCursor(target, threeDayFirstVisibleSlot)
+        }
+    }
 
     // Key focus. The encoder's keys only reach this page while the Column below holds Compose
     // focus. It used to be requested once, on first composition, and never again, so once a trip
@@ -282,8 +312,7 @@ fun CalendarScreen(
 
     // Only the element that has encoder focus shows the coral ring. While focus is in the
     // header or an overlay, the selected day falls back to a neutral outline.
-    val isContentFocused = !isPlanDayFocused && !isSettingsFocused && !isViewSwitcherFocused &&
-        !isDateBarFocused && !showSettings && !showTaskPicker && !showEventAction
+    val isContentFocused = headerFocus == null && !showSettings && !showTaskPicker && !showEventAction
 
     // Reset voice error focus when entering Error state
     LaunchedEffect(voiceState) {
@@ -559,204 +588,103 @@ fun CalendarScreen(
                     }
                 }
 
-                // Header focus follows the visual order, the same as the tasks page:
-                // Voice -> Settings -> view switcher -> calendar content.
+                val isCw = keyEvent.key == Key.DirectionRight || keyEvent.key == Key.DirectionDown
+                val isCcw = keyEvent.key == Key.DirectionLeft || keyEvent.key == Key.DirectionUp
+                val isClick = keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar)
 
-                // Header focus: Voice button (first in the header)
-                if (isPlanDayFocused) {
-                    return@onKeyEvent when (keyEvent.key) {
-                        Key.DirectionRight, Key.DirectionDown -> {
-                            isPlanDayFocused = false
-                            isSettingsFocused = true
-                            true
+                // Header. Encoder order: view switcher, Voice, Settings, previous, next, view mode,
+                // then the grid. Counter-clockwise at the view switcher stays there. The voice and
+                // day-organizer guards above return first, so the Voice button is always visible here.
+                val focusedStop = headerFocus
+                if (focusedStop != null) {
+                    if (isCw || isCcw) {
+                        val nextStop = calendarHeaderStep(
+                            current = focusedStop,
+                            clockwise = isCw,
+                            stops = calendarHeaderStops(voiceVisible = true)
+                        )
+                        headerFocus = nextStop
+                        if (nextStop == null && calendarViewMode == CalendarViewMode.THREE_DAY) {
+                            // Entering the 3-day grid: start on the current time when today is
+                            // shown, otherwise on the first row on screen.
+                            resetThreeDayCursor(selectedDate, threeDayFirstVisibleSlot)
                         }
-                        Key.DirectionLeft, Key.DirectionUp -> {
-                            // At very top — drill back to parent mode
-                            isPlanDayFocused = false
-                            when (calendarViewMode) {
-                                CalendarViewMode.WEEK -> onViewModeChange(CalendarViewMode.MONTH)
-                                CalendarViewMode.THREE_DAY -> onViewModeChange(CalendarViewMode.MONTH)
-                                CalendarViewMode.MONTH -> {} // already at top level
+                    } else if (isClick) {
+                        when (focusedStop) {
+                            CalendarHeaderStop.PAGE_SWITCHER -> { onSwitchPage(0) }
+                            CalendarHeaderStop.VOICE -> { startUnifiedVoiceWithPermission() }
+                            CalendarHeaderStop.SETTINGS -> { showSettings = true }
+                            CalendarHeaderStop.PREVIOUS -> { stepPeriod(forward = false) }
+                            CalendarHeaderStop.NEXT -> { stepPeriod(forward = true) }
+                            CalendarHeaderStop.VIEW_MODE -> {
+                                changeViewMode(nextCalendarViewMode(calendarViewMode))
                             }
-                            true
                         }
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            startUnifiedVoiceWithPermission()
-                            true
-                        }
-                        else -> true
                     }
+                    return@onKeyEvent true
                 }
 
-                // Header focus: settings button
-                if (isSettingsFocused) {
-                    return@onKeyEvent when (keyEvent.key) {
-                        Key.DirectionLeft, Key.DirectionUp -> {
-                            isSettingsFocused = false
-                            // The voice and day-organizer guards above return first, so the Voice button is
-                            // always visible here.
-                            isPlanDayFocused = true
-                            true
-                        }
-                        Key.DirectionRight, Key.DirectionDown -> {
-                            isSettingsFocused = false
-                            isViewSwitcherFocused = true
-                            true
-                        }
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            showSettings = true
-                            true
-                        }
-                        else -> true
-                    }
-                }
-
-                // Header focus: view switcher
-                if (isViewSwitcherFocused) {
-                    return@onKeyEvent when (keyEvent.key) {
-                        Key.DirectionLeft, Key.DirectionUp -> {
-                            isViewSwitcherFocused = false
-                            isSettingsFocused = true
-                            true
-                        }
-                        Key.DirectionRight, Key.DirectionDown -> {
-                            isViewSwitcherFocused = false
-                            if (!hasCalendarScope) {
-                                isDateBarFocused = true
-                            }
-                            true
-                        }
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            onSwitchPage(0)
-                            true
-                        }
-                        else -> true
-                    }
-                }
-
-                // MONTH mode: encoder navigates days; Enter drills to WEEK
-                // UP from first day of month → header
-                if (calendarViewMode == CalendarViewMode.MONTH) {
-                    return@onKeyEvent when (keyEvent.key) {
-                        Key.DirectionRight, Key.DirectionDown -> {
-                            onSelectDate(dateCursor.step(1)); true
-                        }
-                        Key.DirectionLeft, Key.DirectionUp -> {
-                            if (dateCursor.current.dayOfMonth == 1) {
-                                isViewSwitcherFocused = true
-                            } else {
-                                onSelectDate(dateCursor.step(-1))
-                            }
-                            true
-                        }
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            onDaySelectedFromGrid(dateCursor.current)
-                            onViewModeChange(CalendarViewMode.WEEK)
-                            true
-                        }
-                        else -> false
-                    }
-                }
-
-                // WEEK mode: encoder navigates days; Enter drills to THREE_DAY
-                // UP past start of week → header (then UP past header → MONTH)
-                if (calendarViewMode == CalendarViewMode.WEEK) {
-                    return@onKeyEvent when (keyEvent.key) {
-                        Key.DirectionRight, Key.DirectionDown -> {
-                            onSelectDate(dateCursor.step(1)); true
-                        }
-                        Key.DirectionLeft, Key.DirectionUp -> {
-                            // The week view draws the Sunday-to-Saturday week holding the date.
-                            if (dateCursor.current <= weekStartOf(dateCursor.current)) {
-                                isViewSwitcherFocused = true
-                            } else {
-                                onSelectDate(dateCursor.step(-1))
-                            }
-                            true
-                        }
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            onDaySelectedFromGrid(dateCursor.current)
-                            onViewModeChange(CalendarViewMode.THREE_DAY)
-                            true
-                        }
-                        else -> false
-                    }
-                }
-
-                // THREE_DAY mode: up/down scrolls slots, click activates slot
-                // UP from top-left → header
-                if (calendarViewMode == CalendarViewMode.THREE_DAY) {
-                    return@onKeyEvent when (keyEvent.key) {
-                        Key.DirectionRight, Key.DirectionDown -> {
-                            if (threeDaySlotIndex < threeDaySlotCount - 1) {
-                                threeDaySlotIndex += 1
-                            } else if (threeDaySelectedColumn < 2) {
-                                threeDaySelectedColumn += 1
-                                threeDaySlotIndex = 0
-                            }
-                            true
-                        }
-                        Key.DirectionLeft, Key.DirectionUp -> {
-                            if (threeDaySlotIndex > 0) {
-                                threeDaySlotIndex -= 1
-                            } else if (threeDaySelectedColumn > 0) {
-                                threeDaySelectedColumn -= 1
-                                threeDaySlotIndex = (threeDaySlotCount - 1).coerceAtLeast(0)
-                            } else {
-                                // At top-left corner — go to header
-                                isViewSwitcherFocused = true
-                            }
-                            true
-                        }
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            val slot = threeDaySlots.getOrNull(threeDaySelectedColumn)
-                                ?.getOrNull(threeDaySlotIndex)
-                            if (slot != null && slot.events.isEmpty()) {
-                                openTaskPicker(slot.start)
-                            }
-                            true
-                        }
-                        else -> false
-                    }
-                }
-
+                // Without calendar access the grid is the access card: a click asks for access,
+                // counter-clockwise goes back to the header's last control.
                 if (!hasCalendarScope) {
-                    when (keyEvent.key) {
-                        Key.DirectionUp, Key.DirectionRight -> {
-                            if (isDateBarFocused) {
-                                if (isEditingDate) {
-                                    onSelectDate(dateCursor.step(1))
-                                } else {
-                                    isDateBarFocused = false
-                                    isViewSwitcherFocused = true
-                                }
-                            } else {
-                                isDateBarFocused = true
-                            }
-                            return@onKeyEvent true
-                        }
-
-                        Key.DirectionDown, Key.DirectionLeft -> {
-                            if (isDateBarFocused) {
-                                if (isEditingDate) {
-                                    onSelectDate(dateCursor.step(-1))
-                                } else {
-                                    isDateBarFocused = false
-                                }
-                            }
-                            return@onKeyEvent true
-                        }
-
-                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            if (isDateBarFocused) {
-                                isEditingDate = !isEditingDate
-                            } else {
-                                onRequestCalendarAccess()
-                            }
-                            return@onKeyEvent true
-                        }
+                    if (isCcw) {
+                        headerFocus = CalendarHeaderStop.VIEW_MODE
+                    } else if (isClick) {
+                        onRequestCalendarAccess()
                     }
-                    return@onKeyEvent false
+                    return@onKeyEvent isCw || isCcw || isClick
+                }
+
+                // MONTH and WEEK: one detent moves one day. Clockwise past the last drawn day moves
+                // into the next month or week; counter-clockwise before the first drawn day (the 1st,
+                // or the Sunday) goes to the header's last control. A click drills in a level.
+                if (calendarViewMode == CalendarViewMode.MONTH || calendarViewMode == CalendarViewMode.WEEK) {
+                    if (isCw) {
+                        onSelectDate(dateCursor.step(1))
+                    } else if (isCcw) {
+                        if (isFirstGridDay(dateCursor.current, calendarViewMode)) {
+                            headerFocus = CalendarHeaderStop.VIEW_MODE
+                        } else {
+                            onSelectDate(dateCursor.step(-1))
+                        }
+                    } else if (isClick) {
+                        val day = dateCursor.current
+                        onDaySelectedFromGrid(day)
+                        changeViewMode(
+                            if (calendarViewMode == CalendarViewMode.MONTH) CalendarViewMode.WEEK
+                            else CalendarViewMode.THREE_DAY,
+                            day
+                        )
+                    } else {
+                        return@onKeyEvent false
+                    }
+                    return@onKeyEvent true
+                }
+
+                // THREE_DAY: one detent moves one half-hour row, wrapping into the next or previous
+                // day column. Clockwise past the third day's last row moves the view on one day;
+                // counter-clockwise before the first day's first row goes to the header. A click on
+                // an empty row opens the task picker.
+                if (calendarViewMode == CalendarViewMode.THREE_DAY) {
+                    if (isCw || isCcw) {
+                        when (val move = threeDayRotate(threeDayCursor, clockwise = isCw, slotCount = threeDaySlotCount)) {
+                            is ThreeDayMove.To -> { threeDayCursor = move.cursor }
+                            is ThreeDayMove.NextDay -> {
+                                onSelectDate(dateCursor.step(1))
+                                threeDayCursor = ThreeDayCursor(column = 2, slot = 0)
+                            }
+                            is ThreeDayMove.ToHeader -> { headerFocus = CalendarHeaderStop.VIEW_MODE }
+                        }
+                    } else if (isClick) {
+                        val slot = threeDaySlots.getOrNull(threeDaySelectedColumn)
+                            ?.getOrNull(threeDaySlotIndex)
+                        if (slot != null && slot.events.isEmpty()) {
+                            openTaskPicker(slot.start)
+                        }
+                    } else {
+                        return@onKeyEvent false
+                    }
+                    return@onKeyEvent true
                 }
 
                 false
@@ -765,22 +693,36 @@ fun CalendarScreen(
                 top = dims.topPadding,
                 start = dims.horizontalPadding,
                 end = dims.horizontalPadding,
-                bottom = 12.dp
+                // The page dots sit over the bottom of the screen (8 dp up, about 14 dp tall), so
+                // every view stops above them in both orientations.
+                bottom = 32.dp
             ),
         verticalArrangement = Arrangement.spacedBy(dims.calendarElementSpacing)
     ) {
-        // One row, laid out like the tasks page: Voice, clock, then Settings and the view
-        // switcher. The fixed-size controls are measured first and the clock gets only the width
-        // that is left, so at 600 dp nothing can sit on top of anything else.
+        // One row, left to right in the encoder's order: view switcher, Voice, the clock (not a
+        // stop), Settings. The fixed-size controls are measured first and the clock gets only the
+        // width that is left, so at 600 dp nothing can sit on top of anything else.
         Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                ViewSwitcherPill(
+                    options = listOf(
+                        ViewSwitcherOption(key = "tasks", label = "Tasks"),
+                        ViewSwitcherOption(key = "calendar", label = "Calendar")
+                    ),
+                    selectedKey = if (currentPage == 0) "tasks" else "calendar",
+                    onSelect = { key ->
+                        headerFocus = CalendarHeaderStop.PAGE_SWITCHER
+                        onSwitchPage(if (key == "tasks") 0 else 1)
+                    },
+                    modifier = Modifier.wallPillFocus(focused = headerFocus == CalendarHeaderStop.PAGE_SWITCHER)
+                )
                 if (voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
                     VoiceButton(
-                        isFocused = isPlanDayFocused,
+                        isFocused = headerFocus == CalendarHeaderStop.VOICE,
                         onClick = startUnifiedVoiceWithPermission
                     )
                 }
@@ -790,6 +732,8 @@ fun CalendarScreen(
                 ) {
                     ClockHeader(
                         isAmbientMode = false,
+                        // Portrait (600 dp wide) has no room for the full date and sync text.
+                        compact = configuration.screenWidthDp < 720,
                         isOnline = isOnline,
                         lastSyncTime = lastSyncTime,
                         lastSyncSuccess = lastSyncSuccess,
@@ -797,28 +741,8 @@ fun CalendarScreen(
                     )
                 }
                 CalendarSettingsButton(
-                    isFocused = isSettingsFocused,
+                    isFocused = headerFocus == CalendarHeaderStop.SETTINGS,
                     onClick = { showSettings = true }
-                )
-                ViewSwitcherPill(
-                    options = listOf(
-                        ViewSwitcherOption(key = "tasks", label = "Tasks"),
-                        ViewSwitcherOption(key = "calendar", label = "Calendar")
-                    ),
-                    selectedKey = if (currentPage == 0) "tasks" else "calendar",
-                    onSelect = { key ->
-                        isViewSwitcherFocused = true
-                        onSwitchPage(if (key == "tasks") 0 else 1)
-                    },
-                    modifier = if (isViewSwitcherFocused) {
-                        Modifier
-                            .clip(CircleShape)
-                            .border(2.dp, LocalWallColors.current.accentPrimary.copy(alpha = 0.8f), CircleShape)
-                            .padding(2.dp)
-                    } else {
-                        // Same footprint focused or not, so the clock never shifts.
-                        Modifier.padding(2.dp)
-                    }
                 )
             }
 
@@ -830,19 +754,20 @@ fun CalendarScreen(
             }
         }
 
+        // Title on the left, previous and next together on the right: the next two stops.
         DateAndCalendarBar(
             selectedDate = selectedDate,
             calendars = calendars,
             selectedCalendarId = selectedCalendarId,
             hasCalendarScope = hasCalendarScope,
-            isFocused = isDateBarFocused,
-            isEditing = isEditingDate,
             calendarViewMode = calendarViewMode,
-            onSelectDate = onSelectDate,
-            onSelectCalendar = onSelectCalendar
+            isPreviousFocused = headerFocus == CalendarHeaderStop.PREVIOUS,
+            isNextFocused = headerFocus == CalendarHeaderStop.NEXT,
+            onPrevious = { stepPeriod(forward = false) },
+            onNext = { stepPeriod(forward = true) }
         )
 
-        // Calendar sub-mode switcher
+        // Calendar view mode: the header's last stop. A click moves Month, Week, 3-day, Month.
         ViewSwitcherPill(
             options = listOf(
                 ViewSwitcherOption(key = "MONTH", label = "Month"),
@@ -850,7 +775,8 @@ fun CalendarScreen(
                 ViewSwitcherOption(key = "THREE_DAY", label = "3-Day")
             ),
             selectedKey = calendarViewMode.name,
-            onSelect = { key -> onViewModeChange(CalendarViewMode.valueOf(key)) }
+            onSelect = { key -> changeViewMode(CalendarViewMode.valueOf(key)) },
+            modifier = Modifier.wallPillFocus(focused = headerFocus == CalendarHeaderStop.VIEW_MODE)
         )
 
         when {
@@ -902,7 +828,7 @@ fun CalendarScreen(
                             weatherForecast = weatherForecast,
                             onDaySelected = { date ->
                                 onDaySelectedFromGrid(date)
-                                onViewModeChange(CalendarViewMode.WEEK)
+                                changeViewMode(CalendarViewMode.WEEK, date)
                             },
                             modifier = Modifier
                                 .fillMaxSize()
@@ -915,7 +841,7 @@ fun CalendarScreen(
                             weatherForecast = weatherForecast,
                             onDaySelected = { date ->
                                 onDaySelectedFromGrid(date)
-                                onViewModeChange(CalendarViewMode.THREE_DAY)
+                                changeViewMode(CalendarViewMode.THREE_DAY, date)
                             },
                             modifier = Modifier
                                 .fillMaxSize()
@@ -925,9 +851,11 @@ fun CalendarScreen(
                             startDate = selectedDate,
                             allEvents = threeDayAllEvents,
                             selectedDayOffset = threeDaySelectedColumn,
-                            // No slot highlight while encoder focus is in the header.
-                            selectedSlotIndex = if (isContentFocused) threeDaySlotIndex else -1,
+                            // The cursor row is always passed so the view keeps it on screen; it is
+                            // only highlighted while encoder focus is in the grid (showFocus).
+                            selectedSlotIndex = threeDaySlotIndex,
                             showFocus = isContentFocused,
+                            onFirstVisibleSlotChange = { threeDayFirstVisibleSlot = it },
                             selectedEventId = selectedEventId,
                             taskListTitleByTaskId = taskListTitleByTaskId,
                             taskUrgencyByTaskId = taskUrgencyByTaskId,

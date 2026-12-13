@@ -101,6 +101,25 @@ internal fun Modifier.wallFocusGlow(
     }
 }
 
+/**
+ * Focus treatment for a header pill (the Tasks/Calendar switcher, the calendar view switcher):
+ * the same coral glow and 2 dp coral edge a focused task card gets. Used on both pages so focus
+ * looks identical. Put it first in the pill's modifier chain. It adds no layout space.
+ */
+@Composable
+internal fun Modifier.wallPillFocus(focused: Boolean): Modifier {
+    val accent = LocalWallColors.current.accentPrimary
+    return this
+        .wallFocusGlow(focused = focused, cornerRadius = WallPillFocusRadius)
+        .then(
+            if (focused) {
+                Modifier.border(2.dp, accent, RoundedCornerShape(WallPillFocusRadius))
+            } else Modifier
+        )
+}
+
+private val WallPillFocusRadius = 24.dp
+
 @Composable
 internal fun AnimatedTaskCompletion(
     task: Task,

@@ -481,10 +481,9 @@ private fun eventDotColor(event: CalendarEvent, colors: WallColors): Color {
         event.allDayStartDate?.isBefore(LocalDate.now()) == true
     )
     return when {
-        // Coral is kept for encoder focus, so event bars use the structural warm colour.
+        // Amber marks an overdue promoted task. Coral, and the light coral accentWarm, is kept
+        // for encoder focus, so every other bar is a neutral at secondary-text strength.
         isOverdue -> colors.urgencyOverdue
-        event.isPromotedTask -> colors.accentWarm
-        event.isAllDay -> colors.accentWarm.copy(alpha = 0.6f)
-        else -> colors.calendarTextMuted.copy(alpha = 0.6f)
+        else -> colors.calendarTextSecondary
     }
 }

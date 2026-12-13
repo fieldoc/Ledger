@@ -87,7 +87,10 @@ val OnScrimMuted = Color(0xFFC2B5AF)
 val OnAccent = Color(0xFF3A0F05)
 val LightOnAccent = Color(0xFFFFFFFF)
 
-// DANGER - Destructive text (Remove, Sign out). Reads clearly as red on the elevated panel surface:
-// 5.96:1 on SurfaceElevated in dark theme, 5.64:1 on LightSurfaceElevated in light theme.
-val Danger = Color(0xFFFF8A80)
-val LightDanger = Color(0xFFB3261E)
+// DANGER - Destructive text and icons (Remove, Sign out). A rose-red, kept well away from the coral
+// focus accent so a destructive row never reads as focused. The old FF8A80 sat at hue 5 degrees,
+// next to coral FF8A6F at 11. Dark FF7591 is hue 348: 5.32:1 on SurfaceElevated 352C29 and 6.09:1
+// on SurfaceCard. Light B0174E is hue 338, against coral B83E25 at 10: 6.82:1 on white cards and
+// 5.88:1 on LightSurfaceElevated. Callers also add an icon, so colour is never the only signal.
+val Danger = Color(0xFFFF7591)
+val LightDanger = Color(0xFFB0174E)

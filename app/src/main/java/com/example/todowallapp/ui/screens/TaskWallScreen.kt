@@ -22,6 +22,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.ScrollState
@@ -92,6 +98,7 @@ import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.ui.components.ClockHeader
 import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.wallFocusGlow
+import com.example.todowallapp.ui.components.wallPillFocus
 import com.example.todowallapp.ui.components.computeNextActions
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskFilter
@@ -128,7 +135,6 @@ import kotlin.random.Random
 private val ToastStackGap = 12.dp
 
 /** Corner radius for the view switcher's focus glow; large enough to follow the pill's round ends. */
-private val ViewSwitcherGlowRadius = 24.dp
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
@@ -233,7 +239,11 @@ fun TaskWallScreen(
     // not take key focus back while it is open.
     externalOverlayOpen: Boolean = false,
     // Reports the ambient tier so things drawn over the pager (the page dots) can dim with it.
-    onAmbientChange: (dimmed: Boolean, asleep: Boolean) -> Unit = { _, _ -> }
+    onAmbientChange: (dimmed: Boolean, asleep: Boolean) -> Unit = { _, _ -> },
+    // Wall-level activity: a counter MainActivity bumps on any input on the calendar page and on
+    // every page change. Read only inside a snapshotFlow, so a bump wakes the wall without
+    // recomposing this whole screen. The quiet-mode idle timer is one timer for the whole wall.
+    wallActivityTick: () -> Int = { 0 }
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -456,7 +466,7 @@ fun TaskWallScreen(
                 ?.let { key -> focusIndexByKey[key] }
                 ?.let(focusOrder::getOrNull)
             val task = node?.task
-            if (node == null || task == null || task.title.isEmpty() ||
+            if (isViewSwitcherFocused || node == null || task == null || task.title.isEmpty() ||
                 node.type == FocusNodeType.SETTINGS_BUTTON || node.type == FocusNodeType.VOICE_BUTTON || node.type == FocusNodeType.SEARCH_BUTTON
             ) {
                 null
@@ -509,6 +519,11 @@ fun TaskWallScreen(
         }
 
         if (selectedFocusKey == null) {
+            // Nothing has had focus yet (a fresh launch): the encoder starts on the view switcher,
+            // where a careless click only changes page. It used to start on the voice button
+            // (the first stop while tasks were still loading), so a click opened the microphone.
+            // The first task is still remembered as the stop below, but is not shown as focused.
+            isViewSwitcherFocused = true
             selectedFocusKey = focusOrder.firstOrNull { node ->
                 node.type == FocusNodeType.PENDING_PARENT ||
                     node.type == FocusNodeType.PENDING_CHILD ||
@@ -606,6 +621,27 @@ fun TaskWallScreen(
     fun wakeUp() {
         ambient.wakeUp(System.currentTimeMillis())
         onSetBrightness(-1f)
+    }
+
+    // Input on the calendar page, and every page change, restarts this idle timer. It used to
+    // count only input on this page, so after 30 s of use on the calendar the tasks page went
+    // quiet behind it and opened dimmed. MainActivity swallows the first calendar input while
+    // the wall is dimmed, so a wake from here never comes from an input that also acted.
+    val currentWakeUp by rememberUpdatedState(::wakeUp)
+    LaunchedEffect(Unit) {
+        snapshotFlow { wallActivityTick() }.collect { tick ->
+            if (tick > 0) currentWakeUp()
+        }
+    }
+
+    // Becoming the current page counts as activity. Focus lands on the view switcher (a click
+    // there only switches pages) rather than the voice button, unless a task already had focus.
+    LaunchedEffect(isTasksPageShowing) {
+        if (!isTasksPageShowing) return@LaunchedEffect
+        wakeUp()
+        if (selectedFocusKey == null || selectedFocusKey == VoiceButtonKey) {
+            isViewSwitcherFocused = true
+        }
     }
 
     fun navigateUp() {
@@ -1365,26 +1401,43 @@ fun TaskWallScreen(
                             if (key == "calendar") onSwitchToCalendar()
                         },
                         isAmbientMode = isAmbientMode,
-                        modifier = Modifier.wallFocusGlow(
-                            focused = isViewSwitcherFocused && !isAmbientMode,
-                            cornerRadius = ViewSwitcherGlowRadius
-                        )
+                        // Same coral glow and 2 dp edge as a focused task card, shared with the calendar page.
+                        modifier = Modifier.wallPillFocus(focused = isViewSwitcherFocused && !isAmbientMode)
                     )
                 }
             }
 
             // Focus breadcrumb, in the gap between the header and the list. The line is always
             // laid out (at least the usual gap tall), so it fades in and out without moving anything.
-            Box(
+            // The line has an opaque page-coloured background and draws above the list, so rows
+            // scrolled up past the list's top edge never show through it.
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .zIndex(1f)
+                    .background(colors.surfaceBackground)
                     .heightIn(min = dims.headerContentGap),
                 contentAlignment = Alignment.Center
             ) {
                 val crumb = lastBreadcrumb
+                val crumbStyle = MaterialTheme.typography.labelSmall
+                val textMeasurer = rememberTextMeasurer()
+                val availableWidthPx = constraints.maxWidth
+                // Uses the whole width, and only shortens names when the full text truly does not
+                // fit, measured in the real font. The focused task's own title is cut last.
+                val crumbText = remember(crumb, availableWidthPx, crumbStyle) {
+                    if (crumb == null) "" else fitBreadcrumb(crumb, availableWidthPx) { candidate ->
+                        textMeasurer.measure(
+                            text = candidate,
+                            style = crumbStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        ).size.width
+                    }
+                }
                 Text(
-                    text = if (crumb == null) "" else breadcrumbText(crumb),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = crumbText,
+                    style = crumbStyle,
                     color = colors.textSecondary,
                     maxLines = 1,
                     softWrap = false,
@@ -1462,7 +1515,8 @@ fun TaskWallScreen(
                             FolderSection(
                                 model = model,
                                 isExpanded = model.taskList.id == expandedFolderId,
-                                selectedFocusKey = if (selectedFolderId == model.taskList.id) selectedFocusKey else null,
+                                // No task shows focus while the view switcher holds it.
+                                selectedFocusKey = if (!isViewSwitcherFocused && selectedFolderId == model.taskList.id) selectedFocusKey else null,
                                 isAmbientMode = isAmbientMode,
                                 scheduledTaskIds = scheduledTaskIds,
                                 scheduledTaskTimes = scheduledTaskTimes,
@@ -1728,6 +1782,31 @@ private fun breadcrumbText(parts: List<String>, maxChars: Int = 70): String {
         if (keep < shown[i].length) shown[i] = shown[i].take(keep).trimEnd() + "\u2026"
     }
     return shown.joinToString(separator)
+}
+
+/**
+ * The longest form of [parts] whose measured width fits [maxWidthPx]. The full text is used
+ * whenever it fits; otherwise the largest character budget for [breadcrumbText] that fits is
+ * found by bisection (a handful of measures, only when focus moves). If even the shortest form
+ * is too wide, the Text's own ellipsis takes over.
+ */
+internal fun fitBreadcrumb(parts: List<String>, maxWidthPx: Int, widthOf: (String) -> Int): String {
+    val full = breadcrumbText(parts, maxChars = Int.MAX_VALUE)
+    if (maxWidthPx <= 0 || widthOf(full) <= maxWidthPx) return full
+    var low = 1
+    var high = full.length
+    var best = breadcrumbText(parts, maxChars = 1)
+    while (low <= high) {
+        val mid = (low + high) / 2
+        val candidate = breadcrumbText(parts, maxChars = mid)
+        if (widthOf(candidate) <= maxWidthPx) {
+            best = candidate
+            low = mid + 1
+        } else {
+            high = mid - 1
+        }
+    }
+    return best
 }
 
 /** Space kept free at the bottom of the task list for the page dots: 8 dp margin, 14 dp dots, 14 dp air. */
