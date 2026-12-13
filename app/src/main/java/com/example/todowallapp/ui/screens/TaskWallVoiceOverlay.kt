@@ -183,11 +183,13 @@ internal fun TaskWallVoiceOverlay(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = colors.textPrimary
                                     )
-                                    if (task.dueDate != null || task.preferredTime != null) {
+                                    if (task.dueDate != null || task.preferredTime != null || task.startTime != null) {
                                         Spacer(modifier = Modifier.height(Spacing.xs))
                                         val dueParts = buildList {
-                                            task.dueDate?.let { add("Due: $it") }
-                                            task.preferredTime?.let { add(it.name.lowercase()) }
+                                            // A clock time means it is headed for the calendar.
+                                            task.timeLabel()?.let { add("$it \u00B7 calendar") }
+                                            task.dueDate?.let { add(if (task.startTime != null) "$it" else "Due: $it") }
+                                            if (task.startTime == null) task.preferredTime?.let { add(it.name.lowercase()) }
                                         }
                                         Text(
                                             dueParts.joinToString(" \u00B7 "),

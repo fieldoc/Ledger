@@ -77,6 +77,12 @@ class VoiceParsingCoordinator(
      */
     var dayPlanAvailable: Boolean = true
 
+    /**
+     * False on the phone, which saves every item as its own task. Claude is then told to
+     * fold a trip and what to get there into one task instead of a parent and children.
+     */
+    var subtasksAvailable: Boolean = true
+
     fun configureDayPlanningContext(
         calendarEventsProvider: suspend () -> List<String>,
         weatherSummaryProvider: (suspend () -> String?)? = null,
@@ -220,7 +226,8 @@ class VoiceParsingCoordinator(
                     weatherSummary = weather,
                     wakeHour = wakeHour,
                     sleepHour = sleepHour,
-                    dayPlanAvailable = dayPlanAvailable
+                    dayPlanAvailable = dayPlanAvailable,
+                    subtasksAvailable = subtasksAvailable
                 )
               }
             }

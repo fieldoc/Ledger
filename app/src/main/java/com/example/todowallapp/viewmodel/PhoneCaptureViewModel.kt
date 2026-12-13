@@ -8,7 +8,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.VoiceAddOptions
+import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.capture.MAX_VOICE_TASK_REFS
 import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
@@ -74,6 +76,8 @@ class PhoneCaptureViewModel(
     private val pendingCaptureStore: PendingCaptureStore,
     private val voiceCaptureManager: VoiceCaptureManager,
     private val connectivityMonitor: ConnectivityMonitor,
+    private val calendarRepository: CalendarRepository,
+    private val authManager: AuthManager,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -87,7 +91,7 @@ class PhoneCaptureViewModel(
 
     val isOnline: StateFlow<Boolean> = connectivityMonitor.isOnline
 
-    private val voiceCommandExecutor = VoiceCommandExecutor(tasksRepository)
+    private val voiceCommandExecutor = VoiceCommandExecutor(tasksRepository, calendarRepository)
 
     private var lastCapturedImageBytes: ByteArray? = null
     private var activePendingCaptureId: String? = null
@@ -141,6 +145,7 @@ class PhoneCaptureViewModel(
             listIdValidator = ::resolveKnownTaskListId
         )
         voiceParsingCoordinator.dayPlanAvailable = false
+        voiceParsingCoordinator.subtasksAvailable = false
         voiceParsingCoordinator.configureDayPlanningContext(
             calendarEventsProvider = { emptyList() },
             weatherSummaryProvider = null,
@@ -340,7 +345,9 @@ class PhoneCaptureViewModel(
         val addOptions = VoiceAddOptions(
             overrideListId = overrideListId,
             defaultListId = defaultListId,
-            resolveKnownListId = ::resolveKnownTaskListId
+            resolveKnownListId = ::resolveKnownTaskListId,
+            // Read at confirm time: access may have been granted from the draft itself.
+            calendarAvailable = authManager.hasCalendarScope()
         )
         // Leave Preview before the first API call, so a second tap cannot save everything twice.
         voiceCaptureManager.setProcessing()
@@ -729,7 +736,9 @@ class PhoneCaptureViewModel(
                     claudeKeyStore = container.claudeKeyStore,
                     pendingCaptureStore = container.pendingCaptureStore,
                     voiceCaptureManager = container.createVoiceCaptureManager(),
-                    connectivityMonitor = container.createConnectivityMonitor()
+                    connectivityMonitor = container.createConnectivityMonitor(),
+                    calendarRepository = container.calendarRepository,
+                    authManager = container.authManager
                 )
             }
         }

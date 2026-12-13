@@ -4,9 +4,12 @@ import android.accounts.Account
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.data.model.CalendarEvent
+import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -16,6 +19,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 
 class VoiceCommandExecutorTest {
 
@@ -297,6 +302,111 @@ class VoiceCommandExecutorTest {
         val outcome = executor.amend(response(VoiceIntent.AMEND, item("Milk")), options())
 
         assertEquals(VoiceOutcome.Failed(tasks.failCreateTask), outcome)
+    }
+
+    // ── Items with a clock time ──────────────────────────────────────
+
+    private val calendar = FakeCalendarRepository()
+    private val calendarExecutor = VoiceCommandExecutor(tasks, calendar)
+    private val today = LocalDate.parse("2026-12-13")
+
+    private fun timed(title: String) =
+        item(title).copy(dueDate = today, startTime = LocalTime.of(16, 0))
+
+    @Test
+    fun `add saves an item with a clock time as a one hour calendar event, not a task`() = runTest {
+        val outcome = calendarExecutor.add(
+            response(VoiceIntent.ADD, timed("Driftwood bar with Austin and Nathan"), item("Do laundry")),
+            options().copy(calendarAvailable = true)
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(
+            listOf(
+                FakeCalendarRepository.Created(
+                    "Driftwood bar with Austin and Nathan",
+                    today.atTime(16, 0),
+                    today.atTime(17, 0)
+                )
+            ),
+            calendar.created
+        )
+        assertEquals(listOf("Do laundry"), tasks.createdTasks.map { it.title })
+    }
+
+    @Test
+    fun `without calendar access a timed item is saved as a task that keeps its time`() = runTest {
+        val outcome = calendarExecutor.add(
+            response(VoiceIntent.ADD, timed("Driftwood bar with Austin and Nathan")),
+            options().copy(calendarAvailable = false)
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertTrue(calendar.created.isEmpty())
+        assertEquals(
+            listOf("Driftwood bar with Austin and Nathan 4 pm"),
+            tasks.createdTasks.map { it.title }
+        )
+    }
+
+    @Test
+    fun `a calendar event that fails to save is handed back for a retry`() = runTest {
+        calendar.failCreate = IOException("offline")
+        val event = timed("Driftwood bar with Austin and Nathan")
+
+        val outcome = calendarExecutor.add(
+            response(VoiceIntent.ADD, event, item("Do laundry")),
+            options().copy(calendarAvailable = true)
+        )
+
+        assertEquals(VoiceOutcome.Failed(calendar.failCreate, listOf(event)), outcome)
+        assertEquals(listOf("Do laundry"), tasks.createdTasks.map { it.title })
+    }
+
+    @Test
+    fun `time label drops the minutes on the hour`() {
+        assertEquals("4 pm", item("x").copy(startTime = LocalTime.of(16, 0)).timeLabel())
+        assertEquals("9:30 am", item("x").copy(startTime = LocalTime.of(9, 30)).timeLabel())
+        assertNull(item("x").timeLabel())
+    }
+
+    private class FakeCalendarRepository : CalendarRepository {
+        data class Created(val title: String, val start: LocalDateTime, val end: LocalDateTime)
+
+        val created = mutableListOf<Created>()
+        var failCreate: Throwable? = null
+
+        override fun initialize(account: Account?) = Unit
+
+        override suspend fun getCalendars(): Result<List<GoogleCalendar>> = Result.success(emptyList())
+
+        override suspend fun getEventsForDateRange(
+            startDate: LocalDate,
+            endDateInclusive: LocalDate,
+            calendarId: String
+        ): Result<Map<LocalDate, List<CalendarEvent>>> = Result.success(emptyMap())
+
+        override suspend fun createEvent(
+            task: Task,
+            startDateTime: LocalDateTime,
+            endDateTime: LocalDateTime,
+            calendarId: String
+        ): Result<CalendarEvent> = error("voice never promotes an existing task")
+
+        override suspend fun createEvent(
+            title: String,
+            startDateTime: LocalDateTime,
+            endDateTime: LocalDateTime,
+            calendarId: String,
+            description: String?
+        ): Result<CalendarEvent> {
+            failCreate?.let { return Result.failure(it) }
+            created += Created(title, startDateTime, endDateTime)
+            return Result.success(CalendarEvent(id = "e${created.size}", title = title))
+        }
+
+        override suspend fun deleteEvent(calendarId: String, eventId: String): Result<Unit> =
+            Result.success(Unit)
     }
 
     private class FakeTasksRepository : TasksRepository {

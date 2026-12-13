@@ -3,7 +3,10 @@ package com.example.todowallapp.capture
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.data.model.TaskMetadata
+import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
+import java.time.Duration
+import java.time.LocalDate
 
 /** What happened when a voice command was run against the Tasks API. */
 sealed interface VoiceOutcome {
@@ -44,6 +47,9 @@ data class VoiceTarget(val taskId: String, val taskListId: String)
  *   list, for tasks that share a parent. Null turns shared-parent grouping off (phone mode).
  * @property encodeMetadata writes recurrence, priority and preferred time into the task's notes
  *   (wall mode). Phone mode leaves the notes empty.
+ * @property calendarAvailable true when the signed-in account lets the app write calendar
+ *   events. An item with a clock time is then saved as an event; without it the item is saved
+ *   as a task with the time on the end of its title.
  */
 data class VoiceAddOptions(
     val overrideListId: String?,
@@ -51,16 +57,21 @@ data class VoiceAddOptions(
     val resolveKnownListId: (String?) -> String?,
     val findOpenParentId: ((listId: String, title: String) -> String?)? = null,
     val encodeMetadata: Boolean = false,
+    val calendarAvailable: Boolean = false,
 )
 
 /**
- * Runs the Tasks API side of a voice command for both the wall and phone ViewModels.
+ * Runs the Tasks API side of a voice command for both the wall and phone ViewModels, and
+ * the one Calendar write: an added item that was given a clock time becomes an event.
  *
  * It makes only the API calls and reports an outcome. Each ViewModel keeps what is specific to
  * its mode: on-screen messages, optimistic updates, undo and closing the voice sheet. RESCHEDULE,
  * QUERY and DAY_PLAN are not shared and stay in the ViewModels.
  */
-class VoiceCommandExecutor(private val tasks: TasksRepository) {
+class VoiceCommandExecutor(
+    private val tasks: TasksRepository,
+    private val calendar: CalendarRepository? = null,
+) {
 
     /**
      * Finds the task a COMPLETE or DELETE command points at: the first task's `parentTaskId`
@@ -109,6 +120,24 @@ class VoiceCommandExecutor(private val tasks: TasksRepository) {
 
         for (task in response.tasks) {
             if (task.title.isBlank()) continue
+
+            // A clock time makes it an appointment, which belongs on the calendar and in
+            // no task list. It runs for an hour, since nobody says how long drinks will be.
+            val startTime = task.startTime
+            if (startTime != null && calendar != null && options.calendarAvailable) {
+                val startAt = (task.dueDate ?: LocalDate.now()).atTime(startTime)
+                calendar.createEvent(
+                    title = task.title,
+                    startDateTime = startAt,
+                    endDateTime = startAt.plus(DEFAULT_EVENT_LENGTH)
+                )
+                    .onSuccess { savedCount++ }
+                    .onFailure {
+                        recordFailure(it)
+                        unsaved += task
+                    }
+                continue
+            }
 
             val listId = options.resolveKnownListId(options.overrideListId)
                 ?: options.resolveKnownListId(task.targetListId)
@@ -203,11 +232,17 @@ class VoiceCommandExecutor(private val tasks: TasksRepository) {
         }
         return tasks.createTask(
             taskListId = listId,
-            title = task.title,
+            // Reached with a clock time only when the calendar cannot be written. A task
+            // has no time field, so the time rides on the title rather than being lost.
+            title = task.titleWithTime(),
             dueDate = task.dueDate,
             parentId = parentId,
             notes = notes
         )
+    }
+
+    private companion object {
+        val DEFAULT_EVENT_LENGTH: Duration = Duration.ofHours(1)
     }
 
     private fun Result<*>.toOutcome(): VoiceOutcome =

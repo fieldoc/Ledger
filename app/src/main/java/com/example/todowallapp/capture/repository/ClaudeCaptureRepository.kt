@@ -139,6 +139,7 @@ class ClaudeCaptureRepository(
                       "title": { "type": "string" },
                       "dueDate": { "type": ["string", "null"] },
                       "preferredTime": { "type": ["string", "null"] },
+                      "startTime": { "type": ["string", "null"] },
                       "targetListId": { "type": ["string", "null"] },
                       "newListName": { "type": ["string", "null"] },
                       "parentTaskId": { "type": ["string", "null"] },
@@ -307,7 +308,8 @@ class ClaudeCaptureRepository(
         weatherSummary: String? = null,
         wakeHour: Int = 7,
         sleepHour: Int = 23,
-        dayPlanAvailable: Boolean = true
+        dayPlanAvailable: Boolean = true,
+        subtasksAvailable: Boolean = true
     ): Result<ParsedVoiceResponse> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             withVoiceModelFallback { config ->
@@ -321,7 +323,8 @@ class ClaudeCaptureRepository(
                     weatherSummary = weatherSummary,
                     wakeHour = wakeHour,
                     sleepHour = sleepHour,
-                    dayPlanAvailable = dayPlanAvailable
+                    dayPlanAvailable = dayPlanAvailable,
+                    subtasksAvailable = subtasksAvailable
                 )
                 val responseText = sendPrompt(apiKey, prompt, config)
                 parseVoiceResponseJson(responseText, rawText, existingLists, existingTasks)
@@ -662,6 +665,9 @@ class ClaudeCaptureRepository(
                 } ?: TaskPriority.NORMAL
 
                 val sharedParentName = obj.stringValue("sharedParentName")
+                val startTime = obj.stringValue("startTime")?.let { raw ->
+                    runCatching { LocalTime.parse(raw.trim()) }.getOrNull()
+                }
 
                 ParsedVoiceTaskItem(
                     title = title,
@@ -674,7 +680,8 @@ class ClaudeCaptureRepository(
                     duplicateOf = duplicateOf,
                     recurrenceRule = recurrenceRule,
                     priority = priority,
-                    sharedParentName = sharedParentName
+                    sharedParentName = sharedParentName,
+                    startTime = startTime
                 )
             }
         } else {

@@ -4,6 +4,9 @@ import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskPriority
 import com.google.gson.JsonObject
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 // ── Model ids and API constants ─────────────────────────────────────────────
 // Change a model here and nowhere else. If voice parsing starts failing with a 404 or 400,
@@ -41,8 +44,23 @@ data class ParsedVoiceTaskItem(
     val duplicateOf: String?,
     val recurrenceRule: RecurrenceRule? = null,
     val priority: TaskPriority = TaskPriority.NORMAL,
-    val sharedParentName: String? = null
-)
+    val sharedParentName: String? = null,
+    /**
+     * The clock time the user said, if any. An item with a time is an appointment: it is
+     * saved as a calendar event when the calendar can be written, and otherwise as a task
+     * with the time on the end of its title.
+     */
+    val startTime: LocalTime? = null
+) {
+    /** The spoken time as "4 pm" or "4:30 pm", or null when none was given. */
+    fun timeLabel(): String? = startTime?.let { time ->
+        val pattern = if (time.minute == 0) "h a" else "h:mm a"
+        time.format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)).lowercase(Locale.ENGLISH)
+    }
+
+    /** The title for a plain task, which has no time field: the time goes on the end. */
+    fun titleWithTime(): String = timeLabel()?.let { "$title $it" } ?: title
+}
 
 data class ParsedVoiceResponse(
     val intent: VoiceIntent,

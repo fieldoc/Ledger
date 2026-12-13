@@ -291,8 +291,19 @@ internal fun buildVoiceClaudePrompt(
     weatherSummary: String? = null,
     wakeHour: Int = 7,
     sleepHour: Int = 23,
-    dayPlanAvailable: Boolean = true
+    dayPlanAvailable: Boolean = true,
+    subtasksAvailable: Boolean = true
 ): ClaudePrompt {
+    // The phone saves every item as its own task and ignores sharedParentName, so a trip
+    // and what to get there would land as two unrelated tasks.
+    val flatTasksRule = if (subtasksAvailable) "" else """
+
+   THIS DEVICE HAS NO SUBTASKS. Ignore the SUBTASK GROUPING rules below: never set
+   sharedParentName and never return a separate parent task. Fold a trip and what happens
+   there into ONE task that names both: "go to the hardware store and get wood screws" →
+   "Buy wood screws at hardware store"; "go to the grocery store and buy bananas and
+   apples" → "Buy bananas and apples at grocery store"."""
+
     // The phone has no day planner, so there a spoken run of things to do must come back
     // as tasks. Offering "day_plan" would turn the whole capture into a dead end.
     val dayPlanIntent = if (dayPlanAvailable) """
@@ -331,15 +342,16 @@ INSTRUCTIONS:
      return fewer tasks because the list is long.
    - A framing phrase covers the whole list: after "today I want to..." or "things for
      today", every item gets today's date unless that item names another day.
-   - Plans with people, places and times are tasks too. Keep who, where and when:
+   - Plans with people, places and times belong in the list too. Keep who and where in
+     the title and put the time in startTime (see CLOCK TIMES):
      "go to Driftwood bar with Austin and Nathan at 4" → title "Driftwood bar with Austin
-     and Nathan 4 pm", dueDate today, preferredTime "afternoon". A bare hour for a social
-     plan, errand or appointment means the next time that hour comes round in waking
-     hours ("at 4" said in the morning is 4 pm).
+     and Nathan", dueDate today, startTime "16:00", preferredTime "afternoon".
+   - One action on several things is ONE task: "buy milk and eggs" → "Buy milk and eggs",
+     "email Sam and Priya" → "Email Sam and Priya". Split only where the actions differ.
    - An unfamiliar name is most likely a real place, business or person. Keep it as
      spoken; do not replace it with a generic word and do not ask what it is.
    - If a phrase is repeated word for word, it was heard twice: return it once.
-   - For non-add intents, there is typically only 1 task (the target of the action).
+   - For non-add intents, there is typically only 1 task (the target of the action).$flatTasksRule
 
    SUBTASK GROUPING: When the user describes a main activity with sub-items, use
    sharedParentName to group them as parent + children instead of flat sibling tasks.
@@ -399,10 +411,24 @@ INSTRUCTIONS:
    - "tonight" / "this evening" / "after work" / "after dinner" → "evening"
    - No time indication → null
 
-   CLOCK TIMES: tasks have a date but no time field. When the user says a clock time
-   ("at 2", "at 3:30 pm", "at noon"), keep it at the end of the title so it is not lost:
-   "dentist appointment Thursday at 2 pm" → title "Dentist appointment 2 pm", dueDate Thursday,
-   preferredTime "afternoon".
+   CLOCK TIMES: when the user says a clock time ("at 2", "at 3:30 pm", "at noon"), put it
+   in startTime as 24-hour "HH:mm" and leave it OUT of the title. The app saves an item
+   with a startTime as a calendar event, so:
+   - Set startTime only for a time the user actually said. Never invent one, and never
+     turn "this afternoon" or "tonight" into a clock time; those are preferredTime only.
+   - An item with a startTime always has a dueDate: the day said, otherwise today.
+   - A bare hour means the next time that hour comes round in waking hours: "at 4" said in
+     the morning is "16:00", "at 9" said at 7 in the morning is "09:00".
+   "dentist appointment Thursday at 2 pm" → title "Dentist appointment", dueDate Thursday,
+   startTime "14:00", preferredTime "afternoon".
+
+   A DAY THAT BELONGS TO THE THING, NOT THE DEADLINE: after a verb of arranging (book,
+   reserve, order, buy tickets for, plan, RSVP for, pack for), "for Friday" or "on Friday"
+   is the day of the trip or event, not the day to do the arranging. Keep the day in the
+   title and take the dueDate from the rest of the utterance:
+   "today I want to ... book the ferry for Friday" → title "Book ferry for Friday",
+   dueDate today. Compare "call the dentist on Friday" → title "Call dentist", dueDate
+   Friday, where the day is when the action itself happens.
 
 5) DUPLICATE DETECTION
    Compare each extracted task against the Existing Tasks provided. If a new task is semantically equivalent to an existing one (same core action, same subject), set duplicateOf to that task's ID.
@@ -418,6 +444,12 @@ INSTRUCTIONS:
    - Match synonyms: "groceries", "food", "ingredients" → Shopping list
    - If explicitly mentioned ("add to my work list"), use the mentioned list
    - If no confident match, set targetListId to null (app will use the current/default list)
+   - Pick a list only when the task plainly belongs to that list's subject. A list named
+     after a project or a kind of work ("Projects", "Renovations", "Work") is for that
+     work alone: everyday chores, errands, shopping, bookings, travel, calls and messages
+     ("do laundry", "email the landlord", "book the ferry") go to the general household
+     or personal list when there is one, and otherwise get null. A wrong list hides a
+     task; null never does.
 
    LIST CREATION: If the user explicitly asks to CREATE or MAKE a new list (e.g., "make a new grocery list", "create a shopping list and add milk"):
    - Set targetListId to null
@@ -446,6 +478,7 @@ INSTRUCTIONS:
          "title": "string",
          "dueDate": "YYYY-MM-DD|null",
          "preferredTime": "morning|afternoon|evening|null",
+         "startTime": "HH:mm|null",
          "targetListId": "string|null",
          "newListName": "string|null",
          "parentTaskId": "string|null",

@@ -257,7 +257,7 @@ class TaskWallViewModel(
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
         voiceCaptureManager, claudeCaptureRepository, claudeKeyStore
     )
-    private val voiceCommandExecutor = VoiceCommandExecutor(tasksRepository)
+    private val voiceCommandExecutor = VoiceCommandExecutor(tasksRepository, calendarRepository)
 
     private val dayOrganizerCoordinator by lazy {
         DayOrganizerCoordinator(
@@ -967,7 +967,8 @@ class TaskWallViewModel(
                 ?.firstOrNull { it.title.equals(title, ignoreCase = true) && !it.isCompleted }
                 ?.id
         },
-        encodeMetadata = true
+        encodeMetadata = true,
+        calendarAvailable = _uiState.value.hasCalendarScope
     )
 
     private suspend fun addTasksFromVoice(response: ParsedVoiceResponse, overrideListId: String?) {
@@ -975,6 +976,11 @@ class TaskWallViewModel(
             VoiceOutcome.Done -> {
                 finishVoiceCommand()
                 refresh()
+                // An item with a clock time was saved as an event, so the calendar page
+                // needs it too.
+                if (_uiState.value.hasCalendarScope && response.tasks.any { it.startTime != null }) {
+                    loadCalendarRange(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
+                }
             }
             VoiceOutcome.NothingToDo ->
                 voiceCaptureManager.setError("Nothing was saved — your task lists haven't loaded yet")

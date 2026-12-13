@@ -39,6 +39,8 @@ fun PhoneVoiceBottomSheet(
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
     onRetryParse: () -> Unit = {},
+    calendarAvailable: Boolean = true,
+    onRequestCalendarAccess: () -> Unit = {},
     amplitudeLevel: Float = 0f
 ) {
     if (!visible) return
@@ -180,6 +182,25 @@ fun PhoneVoiceBottomSheet(
                         if (isDayPlan) {
                             SheetMainButton("Close", onDismiss)
                         } else {
+                            // Items with a clock time go on the calendar. Say so, and say
+                            // what happens instead when the app may not write to it.
+                            if (hasTimedItems(voiceState)) {
+                                Text(
+                                    text = if (calendarAvailable) {
+                                        "Items with a time go on your calendar."
+                                    } else {
+                                        "Calendar access is off, so items with a time are saved as tasks."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (!calendarAvailable) {
+                                    TextButton(onClick = onRequestCalendarAccess) {
+                                        Text("Allow calendar access")
+                                    }
+                                }
+                            }
                             SheetMainButton(confirmLabel(voiceState)) { onConfirm(null) }
                             TextButton(onClick = onStartListening) { Text("Retry") }
                         }
@@ -200,9 +221,17 @@ fun PhoneVoiceBottomSheet(
  * multi-task capture until after it was saved.
  */
 private fun previewSummary(preview: VoiceInputState.Preview): String {
-    val titles = preview.response.tasks.map { it.title }.filter { it.isNotBlank() }
+    val titles = preview.response.tasks
+        .filter { it.title.isNotBlank() }
+        // The time leads, so it is never the part a long title pushes off the line.
+        .map { task -> task.timeLabel()?.let { "$it \u00B7 ${task.title}" } ?: task.title }
     return if (titles.isEmpty()) preview.response.rawTranscript else titles.joinToString("\n")
 }
+
+/** True when an add command holds at least one item that was given a clock time. */
+private fun hasTimedItems(preview: VoiceInputState.Preview): Boolean =
+    preview.response.intent == VoiceIntent.ADD &&
+        preview.response.tasks.any { it.title.isNotBlank() && it.startTime != null }
 
 /** Names what the button will really do; a delete must never be labelled "Add task". */
 private fun confirmLabel(preview: VoiceInputState.Preview): String = when (preview.response.intent) {

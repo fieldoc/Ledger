@@ -361,6 +361,12 @@ fun TaskWallApp(
                             }
                         },
                         onSwitchMode = { scope.launch { modeRepository.setModePreference(null) } },
+                        calendarAvailable = wallUiState.hasCalendarScope,
+                        onRequestCalendarAccess = {
+                            isSigningIn = true
+                            signInError = null
+                            calendarScopeLauncher.launch(authManager.getCalendarReconsentIntent())
+                        },
                         onSignOut = { wallViewModel.signOut() }
                     )
                 }
@@ -931,6 +937,8 @@ private fun PhoneModeContent(
     onClearWeatherApiKey: () -> Unit,
     onSearchCities: suspend (String) -> List<String>,
     onSwitchMode: () -> Unit,
+    calendarAvailable: Boolean,
+    onRequestCalendarAccess: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1035,6 +1043,8 @@ private fun PhoneModeContent(
         onConfirm = { listId -> phoneViewModel.confirmVoiceTasks(listId) },
         onRetryParse = phoneViewModel::retryVoiceParse,
         onDismissError = phoneViewModel::dismissVoiceError,
+        calendarAvailable = calendarAvailable,
+        onRequestCalendarAccess = onRequestCalendarAccess,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
     )
 }
