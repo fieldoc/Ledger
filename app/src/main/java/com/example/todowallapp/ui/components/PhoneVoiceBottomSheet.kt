@@ -129,14 +129,14 @@ fun PhoneVoiceBottomSheet(
                                             textAlign = TextAlign.Center
                                         )
                                         Text(
-                                            text = "\"${voiceState.transcribedText}\"",
+                                            text = "\"${previewSummary(voiceState)}\"",
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontStyle = FontStyle.Italic,
                                             textAlign = TextAlign.Center
                                         )
                                     } else {
                                         Text(
-                                            text = voiceState.transcribedText,
+                                            text = previewSummary(voiceState),
                                             style = MaterialTheme.typography.titleLarge,
                                             textAlign = TextAlign.Center
                                         )
@@ -180,7 +180,7 @@ fun PhoneVoiceBottomSheet(
                         if (isDayPlan) {
                             SheetMainButton("Close", onDismiss)
                         } else {
-                            SheetMainButton("Add task") { onConfirm(null) }
+                            SheetMainButton(confirmLabel(voiceState)) { onConfirm(null) }
                             TextButton(onClick = onStartListening) { Text("Retry") }
                         }
                     }
@@ -193,6 +193,26 @@ fun PhoneVoiceBottomSheet(
             }
         }
     }
+}
+
+/**
+ * Every task the command covers, one per line. Showing only the first hid the rest of a
+ * multi-task capture until after it was saved.
+ */
+private fun previewSummary(preview: VoiceInputState.Preview): String {
+    val titles = preview.response.tasks.map { it.title }.filter { it.isNotBlank() }
+    return if (titles.isEmpty()) preview.response.rawTranscript else titles.joinToString("\n")
+}
+
+/** Names what the button will really do; a delete must never be labelled "Add task". */
+private fun confirmLabel(preview: VoiceInputState.Preview): String = when (preview.response.intent) {
+    VoiceIntent.ADD, VoiceIntent.AMEND ->
+        if (preview.response.tasks.count { it.title.isNotBlank() } > 1) "Add all" else "Add task"
+    VoiceIntent.COMPLETE -> "Mark done"
+    VoiceIntent.DELETE -> "Delete task"
+    VoiceIntent.RESCHEDULE -> "Reschedule"
+    VoiceIntent.QUERY -> "Close"
+    VoiceIntent.DAY_PLAN -> "Close"
 }
 
 /** The one filled button of a sheet state. */

@@ -679,6 +679,34 @@ class ClaudeCaptureRepository(
             emptyList()
         }
 
+        // ADD and AMEND save by title, so a task with no title can never be saved. If Claude
+        // returned none with a title, keep the words as spoken rather than showing an empty
+        // draft whose Confirm saves nothing.
+        if (intent == VoiceIntent.ADD || intent == VoiceIntent.AMEND) {
+            val titled = tasks.filter { it.title.isNotBlank() }
+            if (titled.isEmpty() && rawTranscript.isNotBlank()) {
+                return ParsedVoiceResponse(
+                    intent = intent,
+                    tasks = listOf(
+                        ParsedVoiceTaskItem(
+                            title = rawTranscript.trim(),
+                            dueDate = null,
+                            preferredTime = null,
+                            targetListId = null,
+                            newListName = null,
+                            parentTaskId = null,
+                            confidence = 0.3f,
+                            duplicateOf = null
+                        )
+                    ),
+                    clarification = clarification
+                        ?: "I couldn't split that into tasks, so here it is as you said it.",
+                    rawTranscript = rawTranscript
+                )
+            }
+            return ParsedVoiceResponse(intent, titled, clarification, rawTranscript)
+        }
+
         return ParsedVoiceResponse(
             intent = intent,
             tasks = tasks,

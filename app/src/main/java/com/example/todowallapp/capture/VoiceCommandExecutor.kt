@@ -10,10 +10,22 @@ sealed interface VoiceOutcome {
     /** Every Tasks API call the command needed succeeded. */
     data object Done : VoiceOutcome
 
-    /** At least one call failed. [error] is the first failure, or null if none carried one. */
-    data class Failed(val error: Throwable?) : VoiceOutcome
+    /**
+     * At least one call failed. [error] is the first failure, or null if none carried one.
+     * [unsaved] holds the tasks that were not created, each already pointed at the list and
+     * parent it was headed for, so running ADD again with only these retries the failures
+     * without duplicating what did save. It is empty when every task was saved and only a
+     * list or parent creation failed.
+     */
+    data class Failed(
+        val error: Throwable?,
+        val unsaved: List<ParsedVoiceTaskItem> = emptyList(),
+    ) : VoiceOutcome
 
-    /** The command named nothing usable (for example an amendment with a blank title), so no call was made. */
+    /**
+     * Nothing was saved and nothing failed: the command named nothing usable (a blank title),
+     * or there was no list to put it in.
+     */
     data object NothingToDo : VoiceOutcome
 }
 
@@ -77,6 +89,8 @@ class VoiceCommandExecutor(private val tasks: TasksRepository) {
      * (created once per name, even when several tasks share it), then the default. A task with
      * no list at all is skipped. A failed list creation falls through to the default list but
      * still makes the whole outcome [VoiceOutcome.Failed], as does any failed task creation.
+     * When not one task was created and nothing failed, the outcome is
+     * [VoiceOutcome.NothingToDo], never Done: the caller must not tell the user it saved.
      */
     suspend fun add(response: ParsedVoiceResponse, options: VoiceAddOptions): VoiceOutcome {
         var firstError: Throwable? = null
@@ -90,6 +104,8 @@ class VoiceCommandExecutor(private val tasks: TasksRepository) {
         val createdLists = mutableMapOf<String, String>()
         // Parent tasks created for sharedParentName: name -> created task id
         val createdParents = mutableMapOf<String, String>()
+        val unsaved = mutableListOf<ParsedVoiceTaskItem>()
+        var savedCount = 0
 
         for (task in response.tasks) {
             if (task.title.isBlank()) continue
@@ -136,9 +152,24 @@ class VoiceCommandExecutor(private val tasks: TasksRepository) {
                 }
 
             createTask(listId, task, parentId, options.encodeMetadata)
-                .onFailure { recordFailure(it) }
+                .onSuccess { savedCount++ }
+                .onFailure {
+                    recordFailure(it)
+                    // Pin the list and parent already worked out, so a retry neither makes
+                    // the list or parent a second time nor lands somewhere else.
+                    unsaved += task.copy(
+                        targetListId = listId,
+                        newListName = null,
+                        parentTaskId = parentId,
+                        sharedParentName = null
+                    )
+                }
         }
-        return if (anyFailed) VoiceOutcome.Failed(firstError) else VoiceOutcome.Done
+        return when {
+            anyFailed -> VoiceOutcome.Failed(firstError, unsaved)
+            savedCount == 0 -> VoiceOutcome.NothingToDo
+            else -> VoiceOutcome.Done
+        }
     }
 
     /**

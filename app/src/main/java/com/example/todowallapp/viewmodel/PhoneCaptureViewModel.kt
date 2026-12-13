@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.VoiceAddOptions
 import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.capture.MAX_VOICE_TASK_REFS
 import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.model.CaptureCommitSummary
@@ -135,7 +136,7 @@ class PhoneCaptureViewModel(
                     list.tasks.filter { it.parentId == null && !it.isCompleted }.map {
                         ExistingTaskRef(id = it.id, title = it.title, listId = list.taskList.id)
                     }
-                }.take(30)
+                }.take(MAX_VOICE_TASK_REFS)
             },
             listIdValidator = ::resolveKnownTaskListId
         )
@@ -340,19 +341,43 @@ class PhoneCaptureViewModel(
             defaultListId = defaultListId,
             resolveKnownListId = ::resolveKnownTaskListId
         )
+        // Leave Preview before the first API call, so a second tap cannot save everything twice.
+        voiceCaptureManager.setProcessing()
 
         viewModelScope.launch {
             when (response.intent) {
                 VoiceIntent.ADD -> {
-                    when (voiceCommandExecutor.add(response, addOptions)) {
-                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Some tasks failed to save")
-                        else -> finishVoiceCommand()
+                    when (val outcome = voiceCommandExecutor.add(response, addOptions)) {
+                        VoiceOutcome.Done -> finishVoiceCommand()
+                        VoiceOutcome.NothingToDo -> voiceCaptureManager.setError(
+                            "Nothing was saved — your task lists haven't loaded yet"
+                        )
+                        is VoiceOutcome.Failed -> {
+                            if (outcome.unsaved.isEmpty()) {
+                                // Every task saved; only a new list could not be made.
+                                finishVoiceCommand()
+                            } else {
+                                // Put the unsaved tasks back on the card so the next tap
+                                // retries just those.
+                                refreshTaskListsWithIndicator()
+                                val total = response.tasks.count { it.title.isNotBlank() }
+                                voiceCaptureManager.showPreview(
+                                    response.copy(
+                                        tasks = outcome.unsaved,
+                                        clarification = "Couldn't save ${outcome.unsaved.size} of $total — tap to try again"
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
 
                 VoiceIntent.COMPLETE -> {
                     val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
-                        ?: return@launch
+                        ?: run {
+                            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
+                            return@launch
+                        }
                     when (voiceCommandExecutor.complete(target)) {
                         is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to complete task")
                         else -> finishVoiceCommand()
@@ -361,7 +386,10 @@ class PhoneCaptureViewModel(
 
                 VoiceIntent.DELETE -> {
                     val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
-                        ?: return@launch
+                        ?: run {
+                            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
+                            return@launch
+                        }
                     when (voiceCommandExecutor.delete(target)) {
                         is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to delete task")
                         else -> finishVoiceCommand()
@@ -380,7 +408,8 @@ class PhoneCaptureViewModel(
                     when (voiceCommandExecutor.amend(response, addOptions)) {
                         is VoiceOutcome.Done -> finishVoiceCommand()
                         is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to save task")
-                        is VoiceOutcome.NothingToDo -> Unit
+                        is VoiceOutcome.NothingToDo ->
+                            voiceCaptureManager.setError("Nothing was saved — try again")
                     }
                 }
 

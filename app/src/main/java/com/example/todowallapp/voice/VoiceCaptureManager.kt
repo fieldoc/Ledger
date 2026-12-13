@@ -50,15 +50,25 @@ class VoiceCaptureManager(private val context: Context) {
     private var userRequestedStop = false
     private val accumulatedText = StringBuilder()
 
+    // Text the recognizer has heard in the current segment but not yet confirmed with
+    // onResults. If the segment ends in an error, a timeout or a stop that never answers,
+    // this is all there is of those words, so it is folded into [accumulatedText].
+    private var pendingPartial: String? = null
+
     // Named listener field so restartRecognizer() can re-attach it
     private var activeListener: RecognitionListener? = null
 
-    // Incremented by cancel() to invalidate any pending mainHandler.post from startListening().
-    // The deferred post captures this value at call time and aborts if it has changed.
+    // Incremented by cancel() and finishSession() to invalidate any pending mainHandler.post
+    // and any late recognizer callback. Each one captures this value and aborts if it changed.
     private var sessionId = 0
 
     // Idle timeout: if no speech detected for 60s, auto-stop
     private var lastSpeechTimestamp = 0L
+
+    // Recognizer starts in a row that failed before onReadyForSpeech. A recognizer that
+    // cannot start at all must end with a message, not sit on "Listening" for a minute.
+    private var failedStartsInARow = 0
+    private var readySinceStart = false
 
     private companion object {
         const val LISTENING_TIMEOUT_MS = 120_000L
@@ -69,21 +79,22 @@ class VoiceCaptureManager(private val context: Context) {
         // Pause before restarting after a recognizer error, so the old recognition
         // service has finished tearing down and the new one doesn't hit it mid-shutdown.
         const val ERROR_RESTART_DELAY_MS = 250L
+        // After the user stops, how long to wait for the recognizer's final result before
+        // using what has been heard so far. Some engines never answer a stop at all.
+        const val STOP_RESULT_TIMEOUT_MS = 3_000L
+        const val MAX_FAILED_STARTS = 5
     }
 
-    private val timeoutRunnable = Runnable {
-        speechRecognizer?.cancel()
-        speechRecognizer?.destroy()
-        speechRecognizer = null
-        _state.value = VoiceInputState.Error("Listening timed out")
-    }
+    private val timeoutRunnable = Runnable { finishSession(emptyMessage = "Listening timed out") }
+
+    private val stopWatchdogRunnable = Runnable { finishSession(emptyMessage = "Didn't catch that") }
 
     private val idleCheckRunnable = object : Runnable {
         override fun run() {
             val elapsed = System.currentTimeMillis() - lastSpeechTimestamp
             if (elapsed >= IDLE_TIMEOUT_MS) {
-                // Idle timeout fired
-                deliverAccumulatedText()
+                // Idle timeout fired: deliver what was said, or go quietly back to idle.
+                finishSession(emptyMessage = null)
             } else {
                 // Schedule next check
                 mainHandler.postDelayed(this, IDLE_CHECK_INTERVAL_MS)
@@ -91,29 +102,59 @@ class VoiceCaptureManager(private val context: Context) {
         }
     }
 
+    /** Moves the current segment's unconfirmed words into [accumulatedText]. */
+    private fun foldPendingPartial() {
+        val partial = pendingPartial?.trim().orEmpty()
+        pendingPartial = null
+        if (partial.isEmpty()) return
+        if (accumulatedText.isNotEmpty()) accumulatedText.append(" ")
+        accumulatedText.append(partial)
+    }
+
+    /** Everything heard so far, confirmed or not, for the Listening overlay. */
+    private fun heardSoFar(): String? {
+        val partial = pendingPartial?.trim().orEmpty()
+        return listOf(accumulatedText.toString().trim(), partial)
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+            .ifEmpty { null }
+    }
+
     /**
-     * Delivers accumulated text as a final result, or silently cancels if nothing
-     * was captured. Used by both idle timeout and explicit stop paths.
+     * The one way a listening session ends with a result. Tears the recognizer down, then
+     * hands everything heard (including words the recognizer never confirmed) to
+     * [rawResultCallback]. With nothing heard it shows [emptyMessage] as an error, or goes
+     * back to idle when [emptyMessage] is null. [clarification] is shown on the fallback
+     * preview when there is no callback.
+     *
+     * Bumps [sessionId], so a late recognizer callback or a queued restart cannot deliver
+     * the same transcript a second time.
      */
-    private fun deliverAccumulatedText() {
+    private fun finishSession(emptyMessage: String?, clarification: String? = null) {
+        sessionId++
         mainHandler.removeCallbacks(timeoutRunnable)
         mainHandler.removeCallbacks(idleCheckRunnable)
+        mainHandler.removeCallbacks(stopWatchdogRunnable)
         unmuteBeep()
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
         speechRecognizer = null
+        activeListener = null
 
+        foldPendingPartial()
         val finalText = accumulatedText.toString().trim()
+        accumulatedText.clear()
         if (finalText.isNotEmpty()) {
             val callback = rawResultCallback
             if (callback != null) {
                 _state.value = VoiceInputState.Processing
                 callback(finalText)
             } else {
-                showPreviewFallback(finalText)
+                showPreviewFallback(finalText, clarification = clarification)
             }
+        } else if (emptyMessage != null) {
+            _state.value = VoiceInputState.Error(emptyMessage)
         } else {
-            // Nothing captured — silently return to idle
             _state.value = VoiceInputState.Idle
         }
     }
@@ -182,13 +223,14 @@ class VoiceCaptureManager(private val context: Context) {
         // Keep streams muted across the restart — the session is still active,
         // so any early unmute lets the next segment-end chime play and the user
         // perceives it as being cut off. Unmute only when listening truly ends
-        // (stopListening / cancel / deliverAccumulatedText / destroy).
+        // (stopListening / cancel / finishSession / destroy).
         muteBeep()
         val listener = activeListener ?: return
         // Destroy the old recognizer before creating the new one. Creating first and
         // destroying after makes Google's recognizer disconnect the new session with
         // ERROR_SERVER_DISCONNECTED (11), which used to end listening mid-thought.
         speechRecognizer?.destroy()
+        readySinceStart = false
         val newRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
         newRecognizer.setRecognitionListener(listener)
         speechRecognizer = newRecognizer
@@ -222,6 +264,10 @@ class VoiceCaptureManager(private val context: Context) {
         }
 
         val capturedSessionId = ++sessionId
+        // Show Listening straight away. Waiting for onReadyForSpeech left the screen
+        // unchanged for up to a second, and a second click in that gap started over
+        // instead of stopping.
+        _state.value = VoiceInputState.Listening(amplitudeLevel = 0f, partialText = null)
         mainHandler.post {
             // Bail out if cancel() was called between startListening() and this post executing.
             if (sessionId != capturedSessionId) return@post
@@ -229,7 +275,13 @@ class VoiceCaptureManager(private val context: Context) {
             // reading these fields are always on the same thread.
             userRequestedStop = false
             accumulatedText.clear()
+            pendingPartial = null
+            failedStartsInARow = 0
+            readySinceStart = false
             lastSpeechTimestamp = System.currentTimeMillis()
+            mainHandler.removeCallbacks(timeoutRunnable)
+            mainHandler.removeCallbacks(idleCheckRunnable)
+            mainHandler.removeCallbacks(stopWatchdogRunnable)
 
             // Mute the music stream to suppress Android's recognizer start chime
             muteBeep()
@@ -238,21 +290,24 @@ class VoiceCaptureManager(private val context: Context) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
 
             var currentAmplitude = 0f
-            var latestPartial: String? = null
-
-            // Clear any previous listener before creating a new one
-            activeListener = null
 
             activeListener = object : RecognitionListener {
+                /** True for a callback from a session that has already ended or been replaced. */
+                private fun stale() = sessionId != capturedSessionId
+
                 override fun onReadyForSpeech(params: Bundle?) {
+                    if (stale()) return
+                    readySinceStart = true
+                    failedStartsInARow = 0
                     currentAmplitude = 0f
-                    latestPartial = null
-                    _state.value = VoiceInputState.Listening(amplitudeLevel = 0f, partialText = null)
+                    if (userRequestedStop) return
+                    _state.value = VoiceInputState.Listening(amplitudeLevel = 0f, partialText = heardSoFar())
                 }
 
                 override fun onBeginningOfSpeech() {}
 
                 override fun onRmsChanged(rmsdB: Float) {
+                    if (stale() || userRequestedStop) return
                     // Normalize RMS to 0-1 range (typical RMS range is -2 to 10).
                     val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                     currentAmplitude = normalized
@@ -262,22 +317,18 @@ class VoiceCaptureManager(private val context: Context) {
                     }
                     _state.value = VoiceInputState.Listening(
                         amplitudeLevel = currentAmplitude,
-                        partialText = latestPartial
+                        partialText = heardSoFar()
                     )
                 }
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
 
-                override fun onEndOfSpeech() {
-                    // Always stay in Listening unless user tapped stop —
-                    // the restart in onResults will seamlessly continue.
-                    if (!userRequestedStop) {
-                        return
-                    }
-                    _state.value = VoiceInputState.Processing
-                }
+                // Nothing to do: before a stop the restart in onResults carries on, and
+                // after a stop stopListening() has already shown Processing.
+                override fun onEndOfSpeech() {}
 
                 override fun onError(error: Int) {
+                    if (stale()) return
                     // Recoverable errors should NOT end the session. The user
                     // hates being cut off mid-thought. Keep the recognizer
                     // alive by restarting; only the 60s idle check or an
@@ -296,15 +347,18 @@ class VoiceCaptureManager(private val context: Context) {
                         SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> true
                         else -> false
                     }
-                    if (recoverable && !userRequestedStop) {
+                    // The segment died before onResults, so its partial text is the only
+                    // record of what was just said. Keep it.
+                    foldPendingPartial()
+                    if (!readySinceStart) failedStartsInARow++
+
+                    if (recoverable && !userRequestedStop && failedStartsInARow < MAX_FAILED_STARTS) {
                         // A recognizer that keeps failing is still bounded: with no speech
                         // coming through, the 60 s idle check ends the session.
                         restartRecognizerAfterError()
                         return
                     }
 
-                    mainHandler.removeCallbacks(timeoutRunnable)
-                    mainHandler.removeCallbacks(idleCheckRunnable)
                     val message = when (error) {
                         SpeechRecognizer.ERROR_NO_MATCH -> "Didn't catch that"
                         SpeechRecognizer.ERROR_NETWORK -> "Network error (code 2)"
@@ -316,51 +370,26 @@ class VoiceCaptureManager(private val context: Context) {
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Mic permission denied (code 9)"
                         else -> "Voice input failed (code $error)"
                     }
-                    speechRecognizer?.destroy()
-                    speechRecognizer = null
-
-                    if (accumulatedText.isNotEmpty()) {
-                        unmuteBeep()
-                        val finalText = accumulatedText.toString().trim()
-                        val callback = rawResultCallback
-                        if (callback != null) {
-                            _state.value = VoiceInputState.Processing
-                            callback(finalText)
-                        } else {
-                            showPreviewFallback(finalText, clarification = message)
-                        }
-                        return
-                    }
-
-                    unmuteBeep()
-                    _state.value = VoiceInputState.Error(message)
+                    finishSession(emptyMessage = message, clarification = message)
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (stale()) return
                     mainHandler.removeCallbacks(timeoutRunnable)
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
-                    // Buffer this segment's text
+                    // Buffer this segment's text. The final result replaces the partial; if
+                    // the engine sent an empty final, the partial is the best there is.
                     if (text != null) {
+                        pendingPartial = null
                         if (accumulatedText.isNotEmpty()) accumulatedText.append(" ")
                         accumulatedText.append(text)
+                    } else {
+                        foldPendingPartial()
                     }
                     if (userRequestedStop) {
-                        // Deliver final accumulated result
-                        mainHandler.removeCallbacks(idleCheckRunnable)
-                        val finalText = accumulatedText.toString().trim()
-                        if (finalText.isNotEmpty()) {
-                            val callback = rawResultCallback
-                            if (callback != null) {
-                                _state.value = VoiceInputState.Processing
-                                callback(finalText)
-                            } else {
-                                showPreviewFallback(finalText)
-                            }
-                        } else {
-                            _state.value = VoiceInputState.Error("Didn't catch that")
-                        }
+                        finishSession(emptyMessage = "Didn't catch that")
                     } else {
                         // Not stopped yet. Restart recognizer to keep listening.
                         // If we got text OR already have accumulation, keep going.
@@ -368,26 +397,29 @@ class VoiceCaptureManager(private val context: Context) {
                         // rather than erroring — the idle timeout will handle true silence.
                         _state.value = VoiceInputState.Listening(
                             amplitudeLevel = 0f,
-                            partialText = accumulatedText.toString().ifEmpty { null }
+                            partialText = heardSoFar()
                         )
                         restartRecognizer()
                     }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (stale()) return
                     val partial = partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
                         ?.trim()
                         ?.takeIf { it.isNotEmpty() }
-                    latestPartial = partial
-                    // Track speech activity for idle timeout
+                    // An empty partial does not erase words already heard in this segment.
                     if (partial != null) {
+                        pendingPartial = partial
+                        // Track speech activity for idle timeout
                         lastSpeechTimestamp = System.currentTimeMillis()
                     }
+                    if (userRequestedStop) return
                     _state.value = VoiceInputState.Listening(
                         amplitudeLevel = currentAmplitude,
-                        partialText = latestPartial
+                        partialText = heardSoFar()
                     )
                 }
 
@@ -402,11 +434,31 @@ class VoiceCaptureManager(private val context: Context) {
         }
     }
 
+    /**
+     * The user is done talking. Shows Processing at once and asks the recognizer for its
+     * final result. If the recognizer is between segments, or does not answer within
+     * [STOP_RESULT_TIMEOUT_MS], the words heard so far are used instead, so a stop can
+     * never leave the overlay stuck on Listening.
+     */
     fun stopListening() {
+        if (_state.value !is VoiceInputState.Listening) return
         userRequestedStop = true
         unmuteBeep()
         mainHandler.removeCallbacks(idleCheckRunnable)
-        speechRecognizer?.stopListening()
+        mainHandler.removeCallbacks(timeoutRunnable)
+        _state.value = VoiceInputState.Processing
+        val recognizer = speechRecognizer
+        if (recognizer == null || !readySinceStart) {
+            // No live segment to wait for (restart gap, or the recognizer never got ready).
+            // Posted so a stop that lands before startListening's own post still runs after it.
+            val capturedSessionId = sessionId
+            mainHandler.post {
+                if (sessionId == capturedSessionId) finishSession(emptyMessage = "Didn't catch that")
+            }
+            return
+        }
+        recognizer.stopListening()
+        mainHandler.postDelayed(stopWatchdogRunnable, STOP_RESULT_TIMEOUT_MS)
     }
 
     /**
@@ -420,11 +472,14 @@ class VoiceCaptureManager(private val context: Context) {
         sessionId++  // invalidate any pending mainHandler.post from startListening()
         mainHandler.removeCallbacks(timeoutRunnable)
         mainHandler.removeCallbacks(idleCheckRunnable)
+        mainHandler.removeCallbacks(stopWatchdogRunnable)
         unmuteBeep()
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
         speechRecognizer = null
         activeListener = null
+        accumulatedText.clear()
+        pendingPartial = null
         _state.value = VoiceInputState.Idle
     }
 
@@ -471,9 +526,16 @@ class VoiceCaptureManager(private val context: Context) {
         _state.value = VoiceInputState.Error(message, canRetry = true)
     }
 
+    /** Shows the Processing overlay while a confirmed command is being saved. */
+    fun setProcessing() {
+        _state.value = VoiceInputState.Processing
+    }
+
     fun destroy() {
+        sessionId++
         mainHandler.removeCallbacks(timeoutRunnable)
         mainHandler.removeCallbacks(idleCheckRunnable)
+        mainHandler.removeCallbacks(stopWatchdogRunnable)
         unmuteBeep()
         speechRecognizer?.destroy()
         speechRecognizer = null

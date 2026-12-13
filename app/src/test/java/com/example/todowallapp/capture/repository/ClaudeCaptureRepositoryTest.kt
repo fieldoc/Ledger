@@ -276,6 +276,27 @@ class ClaudeCaptureRepositoryTest {
         )
     }
 
+    @Test
+    fun `an add with no titled task keeps the words as spoken`() = runBlocking {
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String =
+                    claudeTextResponse("""{"intent":"add","tasks":[{"title":"  ","confidence":0.2,"priority":"normal"}]}""")
+            }
+        )
+
+        val result = repository.parseVoiceInputV2(
+            apiKey = "test-key",
+            rawText = "the thing for the place",
+            existingLists = emptyList(),
+            todayDate = LocalDate.parse("2026-04-02"),
+            currentTime = LocalTime.of(10, 0)
+        ).getOrThrow()
+
+        assertEquals(listOf("the thing for the place"), result.tasks.map { it.title })
+        assertTrue(result.clarification != null)
+    }
+
     private fun extractSystemInstruction(requestBody: JsonObject): String =
         requestBody.get("system").asString
 

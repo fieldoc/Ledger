@@ -16,6 +16,7 @@ import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.RescheduleRetryContext
 import com.example.todowallapp.capture.VoiceAddOptions
 import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.capture.MAX_VOICE_TASK_REFS
 import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.repository.ExistingListRef
@@ -344,13 +345,16 @@ class TaskWallViewModel(
     private fun existingListRefs(): List<ExistingListRef> =
         _uiState.value.taskLists.map { list -> ExistingListRef(id = list.id, title = list.title) }
 
-    /** Open top-level tasks (at most 30) that Claude may match a spoken command against. */
+    /**
+     * Open top-level tasks that Claude may match a spoken command against. The cap is high
+     * on purpose: a task left out can never be completed, deleted or moved by voice.
+     */
     private fun openTaskRefs(): List<ExistingTaskRef> =
         _uiState.value.allTaskLists.flatMap { list ->
             list.tasks.filter { it.parentId == null && !it.isCompleted }.map {
                 ExistingTaskRef(id = it.id, title = it.title, listId = list.taskList.id)
             }
-        }.take(30)
+        }.take(MAX_VOICE_TASK_REFS)
 
     /**
      * Load saved settings from DataStore
@@ -927,6 +931,10 @@ class TaskWallViewModel(
         val currentState = voiceCaptureManager.state.value
         if (currentState !is VoiceInputState.Preview) return
         val response = currentState.response
+        // Leave Preview before the first API call. While the draft stayed on screen during
+        // the save, a second click (or encoder bounce) ran the whole command again and
+        // saved every task twice.
+        voiceCaptureManager.setProcessing()
 
         viewModelScope.launch {
             when (response.intent) {
@@ -963,17 +971,39 @@ class TaskWallViewModel(
     )
 
     private suspend fun addTasksFromVoice(response: ParsedVoiceResponse, overrideListId: String?) {
-        val outcome = voiceCommandExecutor.add(response, voiceAddOptions(overrideListId))
-        if (outcome is VoiceOutcome.Failed) {
-            voiceCaptureManager.setError("Some tasks failed to save")
-        } else {
-            finishVoiceCommand()
-            refresh()
+        when (val outcome = voiceCommandExecutor.add(response, voiceAddOptions(overrideListId))) {
+            VoiceOutcome.Done -> {
+                finishVoiceCommand()
+                refresh()
+            }
+            VoiceOutcome.NothingToDo ->
+                voiceCaptureManager.setError("Nothing was saved — your task lists haven't loaded yet")
+            is VoiceOutcome.Failed -> {
+                refresh()
+                if (outcome.unsaved.isEmpty()) {
+                    // Every task saved; only a new list or a parent task could not be made.
+                    finishVoiceCommand()
+                    setTransientMessage("Saved, but not grouped the way you asked")
+                } else {
+                    // Put the tasks that did not save back on the draft card, so one more
+                    // click retries just those and nothing said is lost.
+                    val total = response.tasks.count { it.title.isNotBlank() }
+                    voiceCaptureManager.showPreview(
+                        response.copy(
+                            tasks = outcome.unsaved,
+                            clarification = "Couldn't save ${outcome.unsaved.size} of $total — confirm to try again"
+                        )
+                    )
+                }
+            }
         }
     }
 
     private suspend fun completeTaskFromVoice(response: ParsedVoiceResponse) {
-        val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId) ?: return
+        val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId) ?: run {
+            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
+            return
+        }
         // Find the actual Task object for undo support
         val actualTask = findTask(target.taskId)
         if (voiceCommandExecutor.complete(target) is VoiceOutcome.Done) {
@@ -987,7 +1017,10 @@ class TaskWallViewModel(
     }
 
     private suspend fun deleteTaskFromVoice(response: ParsedVoiceResponse) {
-        val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId) ?: return
+        val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId) ?: run {
+            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
+            return
+        }
         // Find the actual Task object for undo support
         val actualTask = findTask(target.taskId)
         if (voiceCommandExecutor.delete(target) is VoiceOutcome.Done) {
@@ -1061,7 +1094,7 @@ class TaskWallViewModel(
                 refresh()
             }
             is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to save task")
-            VoiceOutcome.NothingToDo -> Unit
+            VoiceOutcome.NothingToDo -> voiceCaptureManager.setError("Nothing was saved — try again")
         }
     }
 

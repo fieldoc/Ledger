@@ -375,6 +375,11 @@ INSTRUCTIONS:
    - "tonight" / "this evening" / "after work" / "after dinner" → "evening"
    - No time indication → null
 
+   CLOCK TIMES: tasks have a date but no time field. When the user says a clock time
+   ("at 2", "at 3:30 pm", "at noon"), keep it at the end of the title so it is not lost:
+   "dentist appointment Thursday at 2 pm" → title "Dentist appointment 2 pm", dueDate Thursday,
+   preferredTime "afternoon".
+
 5) DUPLICATE DETECTION
    Compare each extracted task against the Existing Tasks provided. If a new task is semantically equivalent to an existing one (same core action, same subject), set duplicateOf to that task's ID.
    - "Buy groceries" is a duplicate of "Get groceries"

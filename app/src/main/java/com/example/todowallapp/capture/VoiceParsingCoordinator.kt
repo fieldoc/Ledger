@@ -10,9 +10,18 @@ import com.example.todowallapp.voice.VoiceCaptureManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.LocalTime
+
+/**
+ * How many open tasks are sent to Claude with a voice command. A task left out can never be
+ * completed, deleted or moved by voice, so this is set well above a normal backlog; at a few
+ * words a title it stays a small part of the prompt.
+ */
+const val MAX_VOICE_TASK_REFS = 150
 
 /**
  * Holds context from a failed RESCHEDULE parse so the next transcription can
@@ -166,8 +175,13 @@ class VoiceParsingCoordinator(
             }
 
             val retryCtx = rescheduleRetryContext
-            val parseResult = if (retryCtx != null) {
-                rescheduleRetryContext = null  // consume immediately — one retry only
+            if (retryCtx != null) rescheduleRetryContext = null  // consume immediately — one retry only
+            // The Claude call blocks a background thread and cannot be interrupted, and with
+            // its retries and the fallback model it can run for minutes. The wall has no way
+            // to cancel Processing, so the parse runs on the side and is given up on after
+            // PARSE_TIMEOUT_MS. The transcript stays stashed, so Retry needs no re-recording.
+            val parseCall = scope.async {
+              if (retryCtx != null) {
                 claudeCaptureRepository.parseRescheduleRetry(
                     apiKey = apiKey,
                     originalTranscript = retryCtx.originalTranscript,
@@ -201,6 +215,17 @@ class VoiceParsingCoordinator(
                     wakeHour = wakeHour,
                     sleepHour = sleepHour
                 )
+              }
+            }
+            val parseResult = try {
+                withTimeoutOrNull(PARSE_TIMEOUT_MS) { parseCall.await() }
+            } finally {
+                parseCall.cancel()
+            }
+            if (parseResult == null) {
+                clearMetadata()
+                voiceCaptureManager.setRetryableError("That took too long — try again")
+                return@launch
             }
 
             parseResult.fold(
@@ -251,6 +276,9 @@ class VoiceParsingCoordinator(
     }
 
     internal companion object {
+        /** Longest the overlay stays on Processing for one parse before offering Retry. */
+        const val PARSE_TIMEOUT_MS = 60_000L
+
         /**
          * Maps a failed Claude parse to the retryable-error text shown on the voice overlay.
          * Lives in the companion so tests can call it without building a coordinator.

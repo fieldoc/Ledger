@@ -118,8 +118,20 @@ class VoiceCommandExecutorTest {
             options(default = null)
         )
 
-        assertEquals(VoiceOutcome.Done, outcome)
+        // Nothing was saved, so this must not look like a success.
+        assertEquals(VoiceOutcome.NothingToDo, outcome)
         assertTrue(tasks.createdTasks.isEmpty())
+    }
+
+    @Test
+    fun `add that saves one task and skips a blank one is done`() = runTest {
+        val outcome = executor.add(
+            response(VoiceIntent.ADD, item("  "), item("Milk", targetListId = "work")),
+            options()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf("Milk"), tasks.createdTasks.map { it.title })
     }
 
     @Test
@@ -145,7 +157,24 @@ class VoiceCommandExecutorTest {
             options()
         )
 
-        assertEquals(VoiceOutcome.Failed(tasks.failCreateTask), outcome)
+        outcome as VoiceOutcome.Failed
+        assertSame(tasks.failCreateTask, outcome.error)
+        assertEquals(listOf("Milk"), outcome.unsaved.map { it.title })
+    }
+
+    @Test
+    fun `a failed add hands back its unsaved tasks pinned to their list and parent`() = runTest {
+        tasks.failCreateTask = IOException("offline")
+
+        val outcome = executor.add(
+            response(VoiceIntent.ADD, item("Buy stove", newListName = "Camping", parentTaskId = "parent-1")),
+            options()
+        ) as VoiceOutcome.Failed
+
+        val retry = outcome.unsaved.single()
+        assertEquals("list-Camping", retry.targetListId)
+        assertEquals(null, retry.newListName)
+        assertEquals("parent-1", retry.parentTaskId)
     }
 
     @Test
