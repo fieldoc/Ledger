@@ -2,6 +2,18 @@
 
 The wall tablet is a Lenovo Yoga Tab 3 8 (YT3-850F), Android 6.0.1, 2 GB RAM. Its adb serial is `0123456789ABCDEF`. A phone is often attached too, so always pass `adb -s 0123456789ABCDEF`.
 
+## Ledger runs as a release build
+
+Since 2026-12-13 the tablet runs the minified release build, not a debug build. Debug builds are much slower on this hardware.
+
+- The release keystore is `C:\Users\glm_6\LedgerKeys\ledger-release.jks`, outside the repo. Its passwords are in `local.properties`, which is untracked, and a copy is kept in the same folder. Back that folder up. If the key is lost, the next release can't install over this one: it means an uninstall, which wipes the sign-in, wall settings and Claude key.
+- Release signing has its own Android OAuth client, "Ledger release", in the ToDoWall Cloud project (`todowall-480807`), with SHA-1 `A5:1E:E2:BF:72:4E:FB:F7:D6:53:F7:9A:72:04:BB:DE:ED:44:9C:C9`. "Android client 1" holds the debug key. Google allows only one SHA-1 per Android client, which is why there are two.
+- Installing a debug build over the release build, or the other way round, needs an uninstall first, because the signatures differ.
+
+## Time zone
+
+The tablet's time zone is set by hand to `America/Phoenix`, with automatic time zone off. BC now stays at UTC-7 all year, but Android 6.0.1 can't update its time zone rules, so on `America/Vancouver` it showed the clock an hour off. If BC changes its clocks again, the tablet has to be switched by hand.
+
 ## Slimmed down on 2026-12-13
 
 Its real limit is memory, not CPU: with stock apps it had about 90 MB free and was swapping hard. These changes were made over adb.
