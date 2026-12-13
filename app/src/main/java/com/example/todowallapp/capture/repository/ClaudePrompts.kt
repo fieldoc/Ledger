@@ -290,8 +290,16 @@ internal fun buildVoiceClaudePrompt(
     calendarEvents: List<String> = emptyList(),
     weatherSummary: String? = null,
     wakeHour: Int = 7,
-    sleepHour: Int = 23
+    sleepHour: Int = 23,
+    dayPlanAvailable: Boolean = true
 ): ClaudePrompt {
+    // The phone has no day planner, so there a spoken run of things to do must come back
+    // as tasks. Offering "day_plan" would turn the whole capture into a dead end.
+    val dayPlanIntent = if (dayPlanAvailable) """
+   - "day_plan" — the user wants to plan, organize, or schedule their day/morning/afternoon/evening. They are describing what they need to do and want you to help arrange it. Examples: "what should I do today", "I need to exercise, have a meeting at 2, and do groceries", "organize my afternoon"."""
+    else """
+   - "day_plan" is NOT available on this device. Never return it. When the user lists things they want or need to do ("today I need to exercise, have a meeting at 2, and do groceries"), the intent is "add" with one task per item."""
+
     val systemInstruction = """
 You are an expert voice-to-task assistant. You convert natural, conversational speech into structured task operations. Users speak casually and verbosely — your job is to extract precise, actionable intent.
 
@@ -304,8 +312,7 @@ INSTRUCTIONS:
    - "reschedule" — changing due date of existing task ("move X to Friday", "push X back a week")
    - "delete" — removing an existing task ("remove X", "delete X", "get rid of X")
    - "query" — asking about tasks ("what's on my list?", "what do I have today?")
-   - "amend" — modifying the most recent voice input ("actually make that Friday", "change it to...")
-   - "day_plan" — the user wants to plan, organize, or schedule their day/morning/afternoon/evening. They are describing what they need to do and want you to help arrange it. Examples: "what should I do today", "I need to exercise, have a meeting at 2, and do groceries", "organize my afternoon".
+   - "amend" — modifying the most recent voice input ("actually make that Friday", "change it to...")$dayPlanIntent
 
    For complete/reschedule/delete: match the spoken description to an existing task by semantic similarity. Set the matching task's ID in the first task item's parentTaskId field (repurposed as "target existing task ID").
 
@@ -315,6 +322,23 @@ INSTRUCTIONS:
    - "I need to do laundry, oh and pick up the kids at 3, and remind me about the meeting" → 3 tasks
    - Connectors: "and", "also", "oh and", "plus", "as well as", "remind me to also"
    - Each task gets its own entry in the tasks array with independent fields.
+
+   LONG SPOKEN LISTS: the user often lists many things in one go, ten or more, pausing
+   between them. The transcript comes from speech recognition, so it usually has no
+   punctuation, items run together, a phrase may be repeated, and a word may be misheard.
+   - Work out where one item ends and the next begins from meaning, not from connectors.
+   - Return EVERY item as its own task. Never merge items, never drop one, and never
+     return fewer tasks because the list is long.
+   - A framing phrase covers the whole list: after "today I want to..." or "things for
+     today", every item gets today's date unless that item names another day.
+   - Plans with people, places and times are tasks too. Keep who, where and when:
+     "go to Driftwood bar with Austin and Nathan at 4" → title "Driftwood bar with Austin
+     and Nathan 4 pm", dueDate today, preferredTime "afternoon". A bare hour for a social
+     plan, errand or appointment means the next time that hour comes round in waking
+     hours ("at 4" said in the morning is 4 pm).
+   - An unfamiliar name is most likely a real place, business or person. Keep it as
+     spoken; do not replace it with a generic word and do not ask what it is.
+   - If a phrase is repeated word for word, it was heard twice: return it once.
    - For non-add intents, there is typically only 1 task (the target of the action).
 
    SUBTASK GROUPING: When the user describes a main activity with sub-items, use
@@ -408,6 +432,10 @@ INSTRUCTIONS:
    - 0.5-0.84: Reasonable inference but some ambiguity (fuzzy list match, implied date)
    - Below 0.5: Uncertain — consider adding a clarification message
    If overall confidence is below 0.5, return a friendly clarification in the clarification field.
+   A clarification never replaces tasks. Still return every task you could make out, each
+   with its own confidence, and use the clarification only for the part you could not.
+   Do not ask what a task is "about" or for more detail: "Meet with Nathan and Austin" is
+   a complete task as it stands. Leave clarification null unless something is unusable.
 
 8) RESPONSE FORMAT
    Return ONLY strict JSON in this schema:

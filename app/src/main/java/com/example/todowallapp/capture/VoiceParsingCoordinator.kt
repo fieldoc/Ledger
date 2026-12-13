@@ -71,6 +71,12 @@ class VoiceParsingCoordinator(
     var wakeHour: Int = 7
     var sleepHour: Int = 23
 
+    /**
+     * False on the phone, which has no day planner. Claude is then told to turn a spoken
+     * run of things to do into tasks instead of a day plan nobody can open.
+     */
+    var dayPlanAvailable: Boolean = true
+
     fun configureDayPlanningContext(
         calendarEventsProvider: suspend () -> List<String>,
         weatherSummaryProvider: (suspend () -> String?)? = null,
@@ -213,7 +219,8 @@ class VoiceParsingCoordinator(
                     calendarEvents = calEvents,
                     weatherSummary = weather,
                     wakeHour = wakeHour,
-                    sleepHour = sleepHour
+                    sleepHour = sleepHour,
+                    dayPlanAvailable = dayPlanAvailable
                 )
               }
             }

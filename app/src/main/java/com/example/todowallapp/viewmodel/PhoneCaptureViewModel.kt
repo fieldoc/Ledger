@@ -140,6 +140,7 @@ class PhoneCaptureViewModel(
             },
             listIdValidator = ::resolveKnownTaskListId
         )
+        voiceParsingCoordinator.dayPlanAvailable = false
         voiceParsingCoordinator.configureDayPlanningContext(
             calendarEventsProvider = { emptyList() },
             weatherSummaryProvider = null,

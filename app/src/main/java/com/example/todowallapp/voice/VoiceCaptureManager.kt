@@ -2,6 +2,7 @@ package com.example.todowallapp.voice
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -9,6 +10,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,12 +50,15 @@ class VoiceCaptureManager(private val context: Context) {
 
     // Always-continuous mode state
     private var userRequestedStop = false
-    private val accumulatedText = StringBuilder()
 
-    // Text the recognizer has heard in the current segment but not yet confirmed with
-    // onResults. If the segment ends in an error, a timeout or a stop that never answers,
-    // this is all there is of those words, so it is folded into [accumulatedText].
-    private var pendingPartial: String? = null
+    // Everything heard this session. The recognizer cuts long speech into segments inside
+    // one recognition session and reports each as a partial result, so the pieces are
+    // collected here; see [TranscriptAccumulator].
+    private val transcript = TranscriptAccumulator()
+
+    // The words themselves are logged only in a debuggable build.
+    private val logWords =
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     // Named listener field so restartRecognizer() can re-attach it
     private var activeListener: RecognitionListener? = null
@@ -83,6 +88,10 @@ class VoiceCaptureManager(private val context: Context) {
         // using what has been heard so far. Some engines never answer a stop at all.
         const val STOP_RESULT_TIMEOUT_MS = 3_000L
         const val MAX_FAILED_STARTS = 5
+        const val TAG = "VoiceCapture"
+        // Not a public constant: Google's recognizer sets it on the partial result that
+        // closes a segment. Absent on other engines, where it simply reads as false.
+        const val EXTRA_FINAL_RESULT = "final_result"
     }
 
     private val timeoutRunnable = Runnable { finishSession(emptyMessage = "Listening timed out") }
@@ -102,22 +111,13 @@ class VoiceCaptureManager(private val context: Context) {
         }
     }
 
-    /** Moves the current segment's unconfirmed words into [accumulatedText]. */
-    private fun foldPendingPartial() {
-        val partial = pendingPartial?.trim().orEmpty()
-        pendingPartial = null
-        if (partial.isEmpty()) return
-        if (accumulatedText.isNotEmpty()) accumulatedText.append(" ")
-        accumulatedText.append(partial)
-    }
-
     /** Everything heard so far, confirmed or not, for the Listening overlay. */
-    private fun heardSoFar(): String? {
-        val partial = pendingPartial?.trim().orEmpty()
-        return listOf(accumulatedText.toString().trim(), partial)
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
-            .ifEmpty { null }
+    private fun heardSoFar(): String? = transcript.heardSoFar().ifEmpty { null }
+
+    /** One line per recognizer callback, so a lost phrase can be traced in logcat. */
+    private fun logHeard(event: String, text: String?, extra: String = "") {
+        val shown = if (logWords) "\"${text.orEmpty()}\"" else "${text?.length ?: 0} chars"
+        Log.d(TAG, "$event $shown $extra".trim())
     }
 
     /**
@@ -141,9 +141,8 @@ class VoiceCaptureManager(private val context: Context) {
         speechRecognizer = null
         activeListener = null
 
-        foldPendingPartial()
-        val finalText = accumulatedText.toString().trim()
-        accumulatedText.clear()
+        val finalText = transcript.finish()
+        logHeard("finishSession", finalText)
         if (finalText.isNotEmpty()) {
             val callback = rawResultCallback
             if (callback != null) {
@@ -274,8 +273,7 @@ class VoiceCaptureManager(private val context: Context) {
             // Initialize state on the main thread so listener callbacks
             // reading these fields are always on the same thread.
             userRequestedStop = false
-            accumulatedText.clear()
-            pendingPartial = null
+            transcript.clear()
             failedStartsInARow = 0
             readySinceStart = false
             lastSpeechTimestamp = System.currentTimeMillis()
@@ -304,7 +302,13 @@ class VoiceCaptureManager(private val context: Context) {
                     _state.value = VoiceInputState.Listening(amplitudeLevel = 0f, partialText = heardSoFar())
                 }
 
-                override fun onBeginningOfSpeech() {}
+                override fun onBeginningOfSpeech() {
+                    if (stale()) return
+                    // Speech starting again inside one recognizer session means the words
+                    // before it are a finished segment, not a draft to be overwritten.
+                    transcript.onSpeechStart()
+                    Log.d(TAG, "onBeginningOfSpeech")
+                }
 
                 override fun onRmsChanged(rmsdB: Float) {
                     if (stale() || userRequestedStop) return
@@ -349,7 +353,8 @@ class VoiceCaptureManager(private val context: Context) {
                     }
                     // The segment died before onResults, so its partial text is the only
                     // record of what was just said. Keep it.
-                    foldPendingPartial()
+                    transcript.endRecognizerSession()
+                    Log.d(TAG, "onError $error")
                     if (!readySinceStart) failedStartsInARow++
 
                     if (recoverable && !userRequestedStop && failedStartsInARow < MAX_FAILED_STARTS) {
@@ -379,15 +384,11 @@ class VoiceCaptureManager(private val context: Context) {
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
-                    // Buffer this segment's text. The final result replaces the partial; if
-                    // the engine sent an empty final, the partial is the best there is.
-                    if (text != null) {
-                        pendingPartial = null
-                        if (accumulatedText.isNotEmpty()) accumulatedText.append(" ")
-                        accumulatedText.append(text)
-                    } else {
-                        foldPendingPartial()
-                    }
+                    // The final result confirms the segment being spoken. It must not wipe
+                    // out earlier segments of the same recognizer session, and if the
+                    // engine sent an empty final the partial is the best there is.
+                    logHeard("onResults", text)
+                    transcript.onFinal(text)
                     if (userRequestedStop) {
                         finishSession(emptyMessage = "Didn't catch that")
                     } else {
@@ -412,7 +413,10 @@ class VoiceCaptureManager(private val context: Context) {
                         ?.takeIf { it.isNotEmpty() }
                     // An empty partial does not erase words already heard in this segment.
                     if (partial != null) {
-                        pendingPartial = partial
+                        // Google marks the last partial of a segment with this extra.
+                        val segmentFinal = partialResults?.getBoolean(EXTRA_FINAL_RESULT, false) == true
+                        logHeard("onPartialResults", partial, "segmentFinal=$segmentFinal")
+                        transcript.onPartial(partial, segmentFinal)
                         // Track speech activity for idle timeout
                         lastSpeechTimestamp = System.currentTimeMillis()
                     }
@@ -478,8 +482,7 @@ class VoiceCaptureManager(private val context: Context) {
         speechRecognizer?.destroy()
         speechRecognizer = null
         activeListener = null
-        accumulatedText.clear()
-        pendingPartial = null
+        transcript.clear()
         _state.value = VoiceInputState.Idle
     }
 
