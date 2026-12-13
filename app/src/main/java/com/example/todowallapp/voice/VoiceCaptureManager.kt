@@ -65,6 +65,10 @@ class VoiceCaptureManager(private val context: Context) {
         const val IDLE_TIMEOUT_MS = 60_000L
         const val IDLE_CHECK_INTERVAL_MS = 5_000L
         const val IDLE_RMS_THRESHOLD = 0.05f
+        const val SILENCE_LENGTH_MS = 59_000
+        // Pause before restarting after a recognizer error, so the old recognition
+        // service has finished tearing down and the new one doesn't hit it mid-shutdown.
+        const val ERROR_RESTART_DELAY_MS = 250L
     }
 
     private val timeoutRunnable = Runnable {
@@ -126,8 +130,11 @@ class VoiceCaptureManager(private val context: Context) {
             // Set silence thresholds very high so Android never triggers end-of-speech
             // before our own idle timeout. The app controls when to stop via tap-to-stop
             // or the 60-second idle check.
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 59_000L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 59_000L)
+            // These must be Int, not Long: Google's recognizer reads them with getInt(),
+            // so a Long is silently dropped and its short default applies instead.
+            // Some engines cap or ignore them anyway; the segment restart covers that.
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_LENGTH_MS)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_LENGTH_MS)
         }
     }
 
@@ -177,12 +184,32 @@ class VoiceCaptureManager(private val context: Context) {
         // perceives it as being cut off. Unmute only when listening truly ends
         // (stopListening / cancel / deliverAccumulatedText / destroy).
         muteBeep()
-        val newRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
-        newRecognizer.setRecognitionListener(activeListener ?: return)
+        val listener = activeListener ?: return
+        // Destroy the old recognizer before creating the new one. Creating first and
+        // destroying after makes Google's recognizer disconnect the new session with
+        // ERROR_SERVER_DISCONNECTED (11), which used to end listening mid-thought.
         speechRecognizer?.destroy()
+        val newRecognizer = SpeechRecognizer.createSpeechRecognizer(context)
+        newRecognizer.setRecognitionListener(listener)
         speechRecognizer = newRecognizer
         newRecognizer.startListening(buildSpeechIntent())
         mainHandler.postDelayed(timeoutRunnable, LISTENING_TIMEOUT_MS)
+    }
+
+    /**
+     * Restart after a recoverable error, after a short pause so the failed recognition
+     * service has finished shutting down. Skipped if the session was cancelled or the
+     * user tapped stop in the meantime.
+     */
+    private fun restartRecognizerAfterError() {
+        val capturedSessionId = sessionId
+        speechRecognizer?.destroy()
+        speechRecognizer = null
+        mainHandler.postDelayed({
+            if (sessionId == capturedSessionId && !userRequestedStop && activeListener != null) {
+                restartRecognizer()
+            }
+        }, ERROR_RESTART_DELAY_MS)
     }
 
     fun startListening() {
@@ -262,11 +289,17 @@ class VoiceCaptureManager(private val context: Context) {
                         SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
                         SpeechRecognizer.ERROR_SERVER,
                         SpeechRecognizer.ERROR_CLIENT,
-                        SpeechRecognizer.ERROR_AUDIO -> true
+                        SpeechRecognizer.ERROR_AUDIO,
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+                        // API 31 constants; compile-time ints, so safe to reference on older devices.
+                        SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
+                        SpeechRecognizer.ERROR_SERVER_DISCONNECTED -> true
                         else -> false
                     }
                     if (recoverable && !userRequestedStop) {
-                        restartRecognizer()
+                        // A recognizer that keeps failing is still bounded: with no speech
+                        // coming through, the 60 s idle check ends the session.
+                        restartRecognizerAfterError()
                         return
                     }
 
