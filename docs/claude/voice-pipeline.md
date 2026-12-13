@@ -35,6 +35,7 @@ One plain `HttpURLConnection` POST to `https://api.anthropic.com/v1/messages` (`
 
 - Structured replies use `output_config.format = {type: "json_schema", schema}`. The three schemas are in `ClaudeCaptureRepository`, and every object in them sets `additionalProperties: false`. Claude rejects recursive schemas and numeric or length limits, so photo capture nests subtasks exactly two levels deep. The first call with a new schema is slow while Claude compiles it.
 - The system prompt goes in the top-level `system` field. Multi-turn day plan adjustments use the roles `user` and `assistant`.
+- Only day plan calls (the first plan, the answer to its question and each adjustment) send top-level `cache_control: {type: "ephemeral"}`, set by `ClaudeCallSettings.promptCaching`. Voice and photo calls never do.
 - A photo is an `image` content block (base64 JPEG) placed before the text.
 - The reply text is every `text` block joined together; `thinking` blocks are skipped. Any `stop_reason` other than `end_turn` (notably `max_tokens` and `refusal`) throws `ClaudeError.BadResponse`. Haiku 5.5 has no server-side refusal fallback.
 - The web lookup (`fetchGroundingContext`) uses Claude's server-side web search tool, type `web_search_20260318` with `max_uses: 2`, in a single request. It returns plain text and fails silently to null.

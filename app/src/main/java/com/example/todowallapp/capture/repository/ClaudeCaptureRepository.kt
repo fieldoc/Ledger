@@ -93,6 +93,7 @@ class ClaudeCaptureRepository(
             {
               "type": "object",
               "properties": {
+                "question": { "type": ["string", "null"] },
                 "targetDate": { "type": "string" },
                 "confidence": { "type": "number" },
                 "warning": { "type": ["string", "null"] },
@@ -119,7 +120,7 @@ class ClaudeCaptureRepository(
                   }
                 }
               },
-              "required": ["targetDate", "confidence", "summary", "blocks"],
+              "required": ["question", "targetDate", "confidence", "summary", "blocks"],
               "additionalProperties": false
             }
             """.trimIndent()).asJsonObject
@@ -483,6 +484,28 @@ class ClaudeCaptureRepository(
             confidence = confidence,
             warning = warning
         ).validated()
+    }
+
+    /**
+     * Reads a day plan reply that may be a clarifying question instead of a plan.
+     *
+     * It is a [DayPlanReply.Question] only when [allowQuestion] is true, the reply's `question` is
+     * not blank and it has no blocks. Anything else is read as a plan by [parseDayPlanResponse],
+     * so a question on a turn where none is allowed (the answer turn, an adjustment) is ignored.
+     */
+    fun parseDayPlanReply(
+        responseJson: String,
+        targetDate: LocalDate,
+        knownTasks: List<ExistingTaskRef>,
+        allowQuestion: Boolean
+    ): DayPlanReply {
+        if (allowQuestion) {
+            val root = JsonParser.parseString(responseJson).asJsonObject
+            val question = root.stringValue("question")?.trim()?.takeIf { it.isNotEmpty() }
+            val blockCount = root.get("blocks")?.takeIf { it.isJsonArray }?.asJsonArray?.size() ?: 0
+            if (question != null && blockCount == 0) return DayPlanReply.Question(question)
+        }
+        return DayPlanReply.Plan(parseDayPlanResponse(responseJson, targetDate, knownTasks))
     }
 
     /**

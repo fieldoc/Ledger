@@ -163,6 +163,8 @@ internal fun TaskWallScreen(
     dayOrganizerState: DayOrganizerState = DayOrganizerState.Idle,
     onAcceptDayPlan: () -> Unit = {},
     onAdjustDayPlan: () -> Unit = {},
+    onAnswerDayPlanQuestion: () -> Unit = {},
+    onPlanDayWithoutAnswer: () -> Unit = {},
     onCancelDayOrganizer: () -> Unit = {},
     onRetryDayOrganizer: () -> Unit = {},
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit = {},
@@ -988,10 +990,42 @@ internal fun TaskWallScreen(
                 }
                 // Day organizer key handling — consume all keys when day planner is active
                 if (dayOrganizerState !is DayOrganizerState.Idle) {
+                    // The planner sits over the voice overlay here, so a click while the answer
+                    // or adjustment is being heard stops listening and does nothing else.
+                    if (isClickDown && voiceState is VoiceInputState.Listening) {
+                        onStopVoice()
+                        return@onKeyEvent true
+                    }
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         when (dayOrganizerState) {
                             is DayOrganizerState.Processing -> {
                                 // Processing: spinner only, no key actions
+                            }
+                            is DayOrganizerState.AwaitingAnswer -> {
+                                // Claude's question: Answer, Just plan it, Cancel. Rotate moves
+                                // focus, click acts. A click while the answer is being heard was
+                                // already taken above to stop listening.
+                                val fi = dayOrganizerState.focusedIndex
+                                when (keyEvent.key) {
+                                    Key.DirectionDown, Key.DirectionRight -> {
+                                        onDayOrganizerFocusChange(fi + 1)
+                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                    }
+                                    Key.DirectionUp, Key.DirectionLeft -> {
+                                        onDayOrganizerFocusChange(fi - 1)
+                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                    }
+                                    Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                        when (fi) {
+                                            DayOrganizerState.AwaitingAnswer.ROW_ANSWER -> onAnswerDayPlanQuestion()
+                                            DayOrganizerState.AwaitingAnswer.ROW_JUST_PLAN -> onPlanDayWithoutAnswer()
+                                            else -> onCancelDayOrganizer()
+                                        }
+                                        performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+                                    }
+                                    Key.Escape, Key.Back -> onCancelDayOrganizer()
+                                    else -> Unit
+                                }
                             }
                             is DayOrganizerState.PlanReady -> {
                                 // Same model as CalendarScreen: rows are the plan blocks, then
@@ -1715,7 +1749,10 @@ internal fun TaskWallScreen(
             onRetryFailed = onRetryFailedDayPlanBlocks,
             onSetPendingRemove = onSetPendingRemoveBlock,
             onConfirmRemoveBlock = onConfirmRemoveBlock,
-            taskNameById = taskNameById
+            taskNameById = taskNameById,
+            onAnswerQuestion = onAnswerDayPlanQuestion,
+            onPlanWithoutAnswer = onPlanDayWithoutAnswer,
+            isListening = voiceState is VoiceInputState.Listening
         )
 
         // Bottom toasts — stacked in one column so they never sit on top of each other.

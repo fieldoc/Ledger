@@ -115,6 +115,8 @@ internal fun CalendarOverlayLayer(
     dayOrganizerState: DayOrganizerState,
     onAcceptDayPlan: () -> Unit,
     onAdjustDayPlan: () -> Unit,
+    onAnswerDayPlanQuestion: () -> Unit,
+    onPlanDayWithoutAnswer: () -> Unit,
     onCancelDayOrganizer: () -> Unit,
     onRetryDayOrganizer: () -> Unit,
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit,
@@ -209,7 +211,10 @@ internal fun CalendarOverlayLayer(
         onRetryFailed = onRetryFailedDayPlanBlocks,
         onSetPendingRemove = onSetPendingRemoveBlock,
         onConfirmRemoveBlock = onConfirmRemoveBlock,
-        taskNameById = taskNameById
+        taskNameById = taskNameById,
+        onAnswerQuestion = onAnswerDayPlanQuestion,
+        onPlanWithoutAnswer = onPlanDayWithoutAnswer,
+        isListening = voiceState is VoiceInputState.Listening
     )
 
     CalendarVoiceOverlay(

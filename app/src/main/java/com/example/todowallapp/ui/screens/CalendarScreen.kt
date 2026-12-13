@@ -154,6 +154,8 @@ fun CalendarScreen(
     onStartDayOrganizer: () -> Unit = {},
     onAcceptDayPlan: () -> Unit = {},
     onAdjustDayPlan: () -> Unit = {},
+    onAnswerDayPlanQuestion: () -> Unit = {},
+    onPlanDayWithoutAnswer: () -> Unit = {},
     onCancelDayOrganizer: () -> Unit = {},
     onRetryDayOrganizer: () -> Unit = {},
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit = {},
@@ -439,6 +441,13 @@ fun CalendarScreen(
                     if (keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar)) {
                         when (orgState) {
                             is DayOrganizerState.Processing -> { /* spinner only, no key actions */ }
+                            is DayOrganizerState.AwaitingAnswer -> {
+                                when (orgState.focusedIndex) {
+                                    DayOrganizerState.AwaitingAnswer.ROW_ANSWER -> onAnswerDayPlanQuestion()
+                                    DayOrganizerState.AwaitingAnswer.ROW_JUST_PLAN -> onPlanDayWithoutAnswer()
+                                    else -> onCancelDayOrganizer()
+                                }
+                            }
                             is DayOrganizerState.PlanReady -> {
                                 val blockCount = orgState.plan.blocks.size
                                 val fi = orgState.focusedIndex
@@ -474,10 +483,12 @@ fun CalendarScreen(
                                 onDayOrganizerFocusChange(next)
                             }
                             is DayOrganizerState.PartialSuccess -> onCancelDayOrganizer()
+                            is DayOrganizerState.AwaitingAnswer -> onDayOrganizerFocusChange(orgState.focusedIndex + 1)
                             else -> {}
                         }
                     } else if (keyEvent.key in listOf(Key.DirectionLeft, Key.DirectionUp)) {
                         when (orgState) {
+                            is DayOrganizerState.AwaitingAnswer -> onDayOrganizerFocusChange(orgState.focusedIndex - 1)
                             is DayOrganizerState.PlanReady -> {
                                 onSetPendingRemoveBlock(null)
                                 val prev = (orgState.focusedIndex - 1).coerceAtLeast(0)
@@ -1033,6 +1044,8 @@ fun CalendarScreen(
         dayOrganizerState = dayOrganizerState,
         onAcceptDayPlan = onAcceptDayPlan,
         onAdjustDayPlan = onAdjustDayPlan,
+        onAnswerDayPlanQuestion = onAnswerDayPlanQuestion,
+        onPlanDayWithoutAnswer = onPlanDayWithoutAnswer,
         onCancelDayOrganizer = onCancelDayOrganizer,
         onRetryDayOrganizer = onRetryDayOrganizer,
         onRetryFailedDayPlanBlocks = onRetryFailedDayPlanBlocks,

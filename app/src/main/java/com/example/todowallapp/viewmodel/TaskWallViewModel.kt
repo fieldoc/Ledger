@@ -125,8 +125,7 @@ data class UndoState(
 /**
  * ViewModel for the Task Wall screen.
  *
- * Everything it depends on is passed in, so it holds no Context. [calendarRepository] is still
- * the concrete Google class because [DayOrganizerCoordinator] takes that type.
+ * Everything it depends on is passed in, so it holds no Context.
  * This ViewModel owns [voiceCaptureManager] and [connectivityMonitor] and releases both in
  * [onCleared].
  */
@@ -1281,17 +1280,36 @@ class TaskWallViewModel(
     }
 
     fun startDayOrganizerAdjustment() {
+        listenForDayPlannerReply { rawText -> dayOrganizerCoordinator.adjustPlan(rawText) }
+    }
+
+    /** Starts a voice capture whose words answer the day planner's clarifying question. */
+    fun answerDayPlanQuestion() {
+        if (dayOrganizerCoordinator.state.value !is DayOrganizerState.AwaitingAnswer) return
+        listenForDayPlannerReply { rawText -> dayOrganizerCoordinator.answerQuestion(rawText) }
+    }
+
+    /** "Just plan it": skips the clarifying question and lets Claude plan on its best guess. */
+    fun planDayWithoutAnswer() {
+        dayOrganizerCoordinator.planWithoutAnswer()
+    }
+
+    /**
+     * Listens once and hands the words to [onText] instead of the voice parser, then puts the
+     * normal voice callback back. Used for a plan adjustment and for the answer to the question.
+     */
+    private fun listenForDayPlannerReply(onText: (String) -> Unit) {
         val vs = voiceCaptureManager.state.value
         if (vs is VoiceInputState.Listening || vs is VoiceInputState.Processing) return
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
 
-        // Temporarily replace the callback to route to adjustment
+        // Temporarily replace the callback to route to the day planner
         val originalCallback = voiceCaptureManager.rawResultCallback
         voiceCaptureManager.rawResultCallback = { rawText ->
             voiceCaptureManager.rawResultCallback = originalCallback
             voiceCaptureManager.resetToIdle()
-            dayOrganizerCoordinator.adjustPlan(rawText)
+            onText(rawText)
         }
         voiceCaptureManager.startListening()
     }

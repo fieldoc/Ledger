@@ -6,10 +6,11 @@ import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.ClaudeCallSettings
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
 import com.example.todowallapp.capture.repository.ClaudePrompt
+import com.example.todowallapp.capture.repository.DayPlanReply
 import com.example.todowallapp.data.model.DayPlan
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
-import com.example.todowallapp.data.repository.GoogleCalendarRepository
+import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.security.ClaudeKeyStore
 import com.example.todowallapp.util.suspendRunCatching
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,25 @@ private const val TAG = "DayOrganizerCoordinator"
 sealed class DayOrganizerState {
     object Idle : DayOrganizerState()
     data class Processing(val isAdjustment: Boolean = false) : DayOrganizerState()
+
+    /**
+     * Claude asked one clarifying question before planning. The answer goes in through
+     * [DayOrganizerCoordinator.answerQuestion], or [DayOrganizerCoordinator.planWithoutAnswer]
+     * plans on a best guess. [focusedIndex] is for encoder screens: one of the ROW_ constants.
+     */
+    data class AwaitingAnswer(
+        val question: String,
+        val focusedIndex: Int = ROW_ANSWER
+    ) : DayOrganizerState() {
+        companion object {
+            /** Answer by voice. */
+            const val ROW_ANSWER = 0
+            /** Plan on a best guess, with no answer. */
+            const val ROW_JUST_PLAN = 1
+            const val ROW_CANCEL = 2
+            const val ROW_COUNT = 3
+        }
+    }
     data class PlanReady(
         val plan: DayPlan,
         val focusedIndex: Int = 0,
@@ -54,7 +74,7 @@ sealed class DayOrganizerState {
 class DayOrganizerCoordinator(
     private val claudeCaptureRepository: ClaudeCaptureRepository,
     private val claudeKeyStore: ClaudeKeyStore,
-    private val calendarRepository: GoogleCalendarRepository
+    private val calendarRepository: CalendarRepository
 ) {
     private val _state = MutableStateFlow<DayOrganizerState>(DayOrganizerState.Idle)
     val state: StateFlow<DayOrganizerState> = _state.asStateFlow()
@@ -81,6 +101,15 @@ class DayOrganizerCoordinator(
     /** The real tasks the plan was built from; a block's sourceTaskId must be one of these. */
     private var planKnownTasks: List<ExistingTaskRef> = emptyList()
 
+    /**
+     * True once Claude has asked its one question in this conversation. Every later reply is read
+     * as a plan, whatever it says, so there is never a second question.
+     */
+    private var questionAsked = false
+
+    /** The day being planned, kept for reading the replies after the first. */
+    private var planTargetDate: LocalDate? = null
+
     /** Tracks the number of adjustment attempts for the current plan to prevent infinite loops. */
     private var adjustmentAttempts = 0
 
@@ -93,7 +122,7 @@ class DayOrganizerCoordinator(
     private var eventsProvider: (suspend () -> List<String>)? = null
     private var weatherProvider: (suspend () -> String?)? = null
     private var groundingContextProvider: (suspend () -> String?)? = null
-    private var selectedCalendarId: String = GoogleCalendarRepository.PRIMARY_CALENDAR_ID
+    private var selectedCalendarId: String = CalendarRepository.PRIMARY_CALENDAR_ID
     private var wakeHour: Int = 7
     private var sleepHour: Int = 23
     private var focusedListTitle: String? = null
@@ -102,6 +131,13 @@ class DayOrganizerCoordinator(
     companion object {
         private const val CLAUDE_TIMEOUT_MS = 60_000L
         private const val MAX_ADJUSTMENT_ATTEMPTS = 10
+
+        /** The answer "Just plan it" sends. */
+        const val NO_PREFERENCE_ANSWER = "No preference, use your best guess."
+
+        /** The user turn that carries the answer. Claude must plan now, not ask again. */
+        internal fun answerTurnText(answer: String): String =
+            "My answer: $answer\nPlan the day now. Do not ask another question."
     }
 
     // ---------------------------------------------------------------------------
@@ -114,7 +150,7 @@ class DayOrganizerCoordinator(
         listProvider: () -> List<ExistingListRef>,
         taskProvider: () -> List<ExistingTaskRef>,
         eventsProvider: suspend () -> List<String>,
-        selectedCalendarId: String = GoogleCalendarRepository.PRIMARY_CALENDAR_ID,
+        selectedCalendarId: String = CalendarRepository.PRIMARY_CALENDAR_ID,
         weatherProvider: (suspend () -> String?)? = null,
         wakeHour: Int = 7,
         sleepHour: Int = 23,
@@ -143,6 +179,24 @@ class DayOrganizerCoordinator(
         if (currentState !is DayOrganizerState.PlanReady) return
         handleAdjustmentTranscription(adjustmentText, currentState.plan)
     }
+
+    /**
+     * Sends the user's answer to Claude's question as the next turn of the same conversation and
+     * plans. Does nothing unless the coordinator is waiting for an answer.
+     */
+    fun answerQuestion(answerText: String) {
+        val currentState = _state.value
+        if (currentState !is DayOrganizerState.AwaitingAnswer) return
+        val trimmed = answerText.trim()
+        if (trimmed.isEmpty()) {
+            _adjustmentErrors.tryEmit("Couldn't hear the answer. Try again, or choose Just plan it.")
+            return
+        }
+        handleAnswer(trimmed)
+    }
+
+    /** "Just plan it": answers the question with no preference, so Claude plans on its best guess. */
+    fun planWithoutAnswer() = answerQuestion(NO_PREFERENCE_ANSWER)
 
     suspend fun acceptPlan(): Result<Int> {
         val plan = currentPlan ?: return Result.failure(IllegalStateException("No plan available"))
@@ -260,6 +314,8 @@ class DayOrganizerCoordinator(
         currentPlan = null
         lastTranscription = null
         conversationTurns.clear()
+        questionAsked = false
+        planTargetDate = null
         planSystemInstruction = null
         planCallSettings = null
         planKnownTasks = emptyList()
@@ -279,9 +335,12 @@ class DayOrganizerCoordinator(
     }
 
     fun setFocusedIndex(index: Int) {
-        val s = _state.value
-        if (s is DayOrganizerState.PlanReady) {
-            _state.value = s.copy(focusedIndex = index)
+        when (val s = _state.value) {
+            is DayOrganizerState.PlanReady -> _state.value = s.copy(focusedIndex = index)
+            is DayOrganizerState.AwaitingAnswer -> _state.value = s.copy(
+                focusedIndex = index.coerceIn(0, DayOrganizerState.AwaitingAnswer.ROW_COUNT - 1)
+            )
+            else -> Unit
         }
     }
 
@@ -324,6 +383,7 @@ class DayOrganizerCoordinator(
 
         lastTranscription = trimmed
         adjustmentAttempts = 0  // new plan resets the adjustment counter
+        questionAsked = false
         _state.value = DayOrganizerState.Processing()
 
         parseJob = scope?.launch {
@@ -362,6 +422,7 @@ class DayOrganizerCoordinator(
                     planSystemInstruction = prompt.systemInstruction
                     planCallSettings = prompt.settings
                     planKnownTasks = tasks
+                    planTargetDate = targetDate
 
                     val responseJson = withContext(Dispatchers.IO) {
                         withTimeout(CLAUDE_TIMEOUT_MS) {
@@ -376,9 +437,19 @@ class DayOrganizerCoordinator(
                     conversationTurns.add("user" to prompt.userContent)
                     conversationTurns.add("assistant" to responseJson)
 
-                    val plan = claudeCaptureRepository.parseDayPlanResponse(responseJson, targetDate, tasks)
-                    currentPlan = plan
-                    _state.value = DayOrganizerState.PlanReady(plan = plan)
+                    val reply = claudeCaptureRepository.parseDayPlanReply(
+                        responseJson, targetDate, tasks, allowQuestion = !questionAsked
+                    )
+                    when (reply) {
+                        is DayPlanReply.Question -> {
+                            questionAsked = true
+                            _state.value = DayOrganizerState.AwaitingAnswer(question = reply.text)
+                        }
+                        is DayPlanReply.Plan -> {
+                            currentPlan = reply.plan
+                            _state.value = DayOrganizerState.PlanReady(plan = reply.plan)
+                        }
+                    }
                 }.onFailure { e ->
                     if (_state.value is DayOrganizerState.Idle) return@launch
                     _state.value = DayOrganizerState.Error(
@@ -470,6 +541,77 @@ class DayOrganizerCoordinator(
                 Log.w(TAG, "Adjustment Claude call timed out after ${CLAUDE_TIMEOUT_MS}ms")
                 _adjustmentErrors.tryEmit("Adjustment timed out. Try again.")
                 _state.value = DayOrganizerState.PlanReady(plan = previousPlan)
+            }
+        }
+    }
+
+    /**
+     * The answer turn. Any question in this reply is ignored (one question per plan), and a reply
+     * with no blocks is a retryable error rather than an empty plan.
+     */
+    private fun handleAnswer(answer: String) {
+        _state.value = DayOrganizerState.Processing()
+        val userTurn = "user" to answerTurnText(answer)
+        conversationTurns.add(userTurn)
+
+        parseJob = scope?.launch {
+            try {
+                suspendRunCatching {
+                    val apiKey = claudeKeyStore.getApiKey()
+                    if (apiKey == null) {
+                        conversationTurns.removeLastOrNull()
+                        if (_state.value is DayOrganizerState.Idle) return@launch
+                        _state.value = DayOrganizerState.Error("Claude API key not configured.", canRetry = false)
+                        return@launch
+                    }
+                    val sysInstruction = planSystemInstruction
+                        ?: error("Missing system instruction from initial plan request.")
+
+                    val responseJson = withContext(Dispatchers.IO) {
+                        withTimeout(CLAUDE_TIMEOUT_MS) {
+                            claudeCaptureRepository.callClaudeForDayPlanMultiTurn(
+                                apiKey = apiKey,
+                                systemInstruction = sysInstruction,
+                                turns = conversationTurns.toList(),
+                                settings = planCallSettings
+                            )
+                        }
+                    }
+
+                    if (_state.value is DayOrganizerState.Idle) return@launch
+                    conversationTurns.add("assistant" to responseJson)
+
+                    // allowQuestion = false: a second question is read as a plan, never shown.
+                    val plan = claudeCaptureRepository.parseDayPlanResponse(
+                        responseJson,
+                        planTargetDate ?: LocalDate.now(),
+                        planKnownTasks
+                    )
+                    if (plan.blocks.isEmpty()) {
+                        _state.value = DayOrganizerState.Error(
+                            message = "Claude didn't send a plan. Try again.",
+                            canRetry = true
+                        )
+                        return@launch
+                    }
+                    currentPlan = plan
+                    _state.value = DayOrganizerState.PlanReady(plan = plan)
+                }.onFailure { e ->
+                    if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
+                    if (_state.value is DayOrganizerState.Idle) return@launch
+                    _state.value = DayOrganizerState.Error(
+                        message = e.message ?: "Planning failed. Try again.",
+                        canRetry = true
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
+                if (_state.value is DayOrganizerState.Idle) return@launch
+                Log.w(TAG, "Answer turn Claude call timed out after ${CLAUDE_TIMEOUT_MS}ms")
+                _state.value = DayOrganizerState.Error(
+                    message = "Request timed out. Try again.",
+                    canRetry = true
+                )
             }
         }
     }

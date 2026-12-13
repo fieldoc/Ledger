@@ -17,6 +17,9 @@ import com.google.gson.JsonParser
  *
  * Sonnet 5.5 (the overload fallback) rejects `thinking: disabled`, so a request for that model
  * always sends `between_tools` instead.
+ *
+ * When [ClaudeCallSettings.promptCaching] is set, the body carries top-level automatic caching,
+ * `"cache_control": {"type": "ephemeral"}`, which puts the cache point on the last block.
  */
 internal fun buildClaudeRequestBody(
     model: String,
@@ -81,6 +84,9 @@ internal fun buildClaudeRequestBody(
             }
         })
         tools?.let { add("tools", it) }
+        if (settings.promptCaching) {
+            add("cache_control", JsonObject().apply { addProperty("type", "ephemeral") })
+        }
     }
 }
 

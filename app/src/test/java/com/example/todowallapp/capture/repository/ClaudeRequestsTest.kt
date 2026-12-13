@@ -242,4 +242,36 @@ class ClaudeRequestsTest {
             }
         }
     }
+
+    // ── Prompt caching ────────────────────────────────────────────────
+
+    @Test
+    fun `caching flag adds top-level ephemeral cache_control`() {
+        val b = body(settings = voiceSettings.copy(promptCaching = true))
+        val cache = b.getAsJsonObject("cache_control")
+        assertEquals("ephemeral", cache.get("type").asString)
+        assertEquals(1, cache.size())
+        b.getAsJsonArray("messages").forEach { m ->
+            assertTrue("cache_control is top-level only", m.asJsonObject.get("content").isJsonPrimitive)
+        }
+    }
+
+    @Test
+    fun `without the caching flag there is no cache_control`() {
+        assertFalse(body(settings = voiceSettings.copy(promptCaching = false)).has("cache_control"))
+    }
+
+    @Test
+    fun `day plan calls cache and voice and photo calls do not`() {
+        assertTrue(body(settings = DAY_PLAN_SETTINGS).has("cache_control"))
+        assertTrue(
+            "the answer and adjustment turns reuse the day plan settings",
+            body(
+                settings = DAY_PLAN_SETTINGS,
+                turns = listOf("user" to "plan", "assistant" to "{}", "user" to "My answer: a wash")
+            ).has("cache_control")
+        )
+        assertFalse(body(settings = VOICE_SETTINGS).has("cache_control"))
+        assertFalse(body(settings = CAPTURE_SETTINGS, image = "abc").has("cache_control"))
+    }
 }

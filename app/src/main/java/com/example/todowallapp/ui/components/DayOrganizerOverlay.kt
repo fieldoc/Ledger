@@ -57,7 +57,11 @@ fun DayOrganizerOverlay(
     onRetryFailed: (List<PlanBlock>) -> Unit = {},
     onSetPendingRemove: (Int?) -> Unit = {},
     onConfirmRemoveBlock: (Int) -> Unit = {},
-    taskNameById: Map<String, String> = emptyMap()
+    taskNameById: Map<String, String> = emptyMap(),
+    onAnswerQuestion: () -> Unit = {},
+    onPlanWithoutAnswer: () -> Unit = {},
+    /** True while the voice capture for an answer or an adjustment is listening. */
+    isListening: Boolean = false
 ) {
     val view = LocalView.current
     val context = LocalContext.current
@@ -72,6 +76,8 @@ fun DayOrganizerOverlay(
                 performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
             state is DayOrganizerState.PlanReady && prev !is DayOrganizerState.PlanReady ->
                 performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+            state is DayOrganizerState.AwaitingAnswer && prev !is DayOrganizerState.AwaitingAnswer ->
+                performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
             state is DayOrganizerState.Error ->
                 performAppHaptic(view, context, AppHapticPattern.ERROR)
             state is DayOrganizerState.Idle && prev is DayOrganizerState.Confirming ->
@@ -94,6 +100,16 @@ fun DayOrganizerOverlay(
             when (state) {
                 is DayOrganizerState.Processing -> {
                     ProcessingContent(isAdjustment = state.isAdjustment)
+                }
+                is DayOrganizerState.AwaitingAnswer -> {
+                    QuestionContent(
+                        question = state.question,
+                        focusedIndex = state.focusedIndex,
+                        isListening = isListening,
+                        onAnswer = onAnswerQuestion,
+                        onPlanWithoutAnswer = onPlanWithoutAnswer,
+                        onCancel = onCancel
+                    )
                 }
                 is DayOrganizerState.PlanReady -> {
                     PlanPreviewContent(
@@ -281,51 +297,142 @@ private fun PlanPreviewContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val actions = listOf("Accept" to onAccept, "Adjust" to onAdjust, "Cancel" to onCancel)
-            val buttonShape = MaterialTheme.shapes.medium
             actions.forEachIndexed { index, (label, action) ->
-                val actionIndex = blockCount + index
-                val isFocused = actionIndex == focusedIndex
-                val isAccept = index == 0
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(buttonShape)
-                        .background(
-                            when {
-                                isAccept -> colors.accentPrimary
-                                isFocused -> colors.accentPrimary.copy(alpha = 0.14f)
-                                else -> Color.Transparent
-                            }
-                        )
-                        .border(
-                            width = if (isAccept && isFocused) 2.dp else 1.dp,
-                            color = when {
-                                isAccept && isFocused -> colors.textPrimary
-                                isAccept -> Color.Transparent
-                                isFocused -> colors.accentPrimary
-                                else -> colors.borderColor
-                            },
-                            shape = buttonShape
-                        )
-                        .clickable(onClick = action)
-                        .padding(horizontal = Spacing.xl, vertical = Spacing.s),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = when {
-                            isAccept -> colors.onAccent
-                            isFocused -> colors.textPrimary
-                            else -> colors.textSecondary
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isFocused || isAccept) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                OverlayActionButton(
+                    label = label,
+                    isPrimary = index == 0,
+                    isFocused = blockCount + index == focusedIndex,
+                    onClick = action
+                )
             }
         }
+    }
+}
+
+/**
+ * Claude's one clarifying question. Three rows in a line: Answer (the main action, starts a voice
+ * answer), Just plan it and Cancel. Rotate moves between them, click acts; while the answer is
+ * being heard a click stops listening.
+ */
+@Composable
+private fun QuestionContent(
+    question: String,
+    focusedIndex: Int,
+    isListening: Boolean,
+    onAnswer: () -> Unit,
+    onPlanWithoutAnswer: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val colors = LocalWallColors.current
+    val cardShape = MaterialTheme.shapes.extraLarge
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.65f)
+            .clip(cardShape)
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.borderColor, cardShape)
+            .padding(Spacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "One question first",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(Spacing.s))
+        Text(
+            text = question,
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+            maxLines = 5,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(Spacing.m))
+        Text(
+            text = if (isListening) "Listening. Click when you're done." else "Answer by voice, or let Claude guess.",
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(Spacing.l))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val rows = listOf(
+                DayOrganizerState.AwaitingAnswer.ROW_ANSWER to ("Answer" to onAnswer),
+                DayOrganizerState.AwaitingAnswer.ROW_JUST_PLAN to ("Just plan it" to onPlanWithoutAnswer),
+                DayOrganizerState.AwaitingAnswer.ROW_CANCEL to ("Cancel" to onCancel)
+            )
+            rows.forEach { (row, labelAndAction) ->
+                OverlayActionButton(
+                    label = labelAndAction.first,
+                    isPrimary = row == DayOrganizerState.AwaitingAnswer.ROW_ANSWER,
+                    isFocused = row == focusedIndex,
+                    onClick = labelAndAction.second
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A button in a day planner action row. The primary one is the screen's one coral fill, and its
+ * focus shows as a ring so it stays visible on the fill. The others are outlined and take the row
+ * focus style.
+ */
+@Composable
+private fun OverlayActionButton(
+    label: String,
+    isPrimary: Boolean,
+    isFocused: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalWallColors.current
+    val buttonShape = MaterialTheme.shapes.medium
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(buttonShape)
+            .background(
+                when {
+                    isPrimary -> colors.accentPrimary
+                    isFocused -> colors.accentPrimary.copy(alpha = 0.14f)
+                    else -> Color.Transparent
+                }
+            )
+            .border(
+                width = if (isPrimary && isFocused) 2.dp else 1.dp,
+                color = when {
+                    isPrimary && isFocused -> colors.textPrimary
+                    isPrimary -> Color.Transparent
+                    isFocused -> colors.accentPrimary
+                    else -> colors.borderColor
+                },
+                shape = buttonShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = Spacing.xl, vertical = Spacing.s),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = when {
+                isPrimary -> colors.onAccent
+                isFocused -> colors.textPrimary
+                else -> colors.textSecondary
+            },
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (isFocused || isPrimary) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

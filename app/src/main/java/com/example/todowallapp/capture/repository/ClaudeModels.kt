@@ -1,5 +1,6 @@
 package com.example.todowallapp.capture.repository
 
+import com.example.todowallapp.data.model.DayPlan
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskPriority
 import com.google.gson.JsonObject
@@ -116,7 +117,13 @@ data class ClaudeCallSettings(
     val maxTokens: Int,
     /** JSON Schema Claude must answer in. Null for plain-text answers (the web lookup). */
     val outputSchema: JsonObject? = null,
-    val effort: String = "low"
+    val effort: String = "low",
+    /**
+     * Sends top-level automatic prompt caching (`cache_control: {type: "ephemeral"}`, 5-minute
+     * TTL). Only the day plan conversation sets it: its answer and adjustment turns follow within
+     * minutes and read the cached prefix. Voice and photo calls are too far apart to repay a write.
+     */
+    val promptCaching: Boolean = false
 )
 
 /**
@@ -146,4 +153,10 @@ interface ClaudeApiClient {
         requestBody: JsonObject,
         config: ClaudeRequestConfig = ClaudeRequestConfig()
     ): String
+}
+
+/** A day plan reply: either the plan, or the one clarifying question Claude asks first. */
+sealed class DayPlanReply {
+    data class Question(val text: String) : DayPlanReply()
+    data class Plan(val plan: DayPlan) : DayPlanReply()
 }

@@ -32,11 +32,15 @@ internal val CAPTURE_SETTINGS = ClaudeCallSettings(
     outputSchema = LIST_CAPTURE_SCHEMA
 )
 
-/** Day plan and every adjustment of it. */
+/**
+ * Day plan, the answer to its question and every adjustment of it. These turns follow within
+ * minutes of each other, so they cache the prompt prefix (the only calls that do).
+ */
 internal val DAY_PLAN_SETTINGS = ClaudeCallSettings(
     thinking = ClaudeThinking.ADAPTIVE,
     maxTokens = 8000,
-    outputSchema = DAY_PLAN_SCHEMA
+    outputSchema = DAY_PLAN_SCHEMA,
+    promptCaching = true
 )
 
 internal fun createDayPlanClaudePrompt(
@@ -110,8 +114,12 @@ RULES:
 11. The summary should be concise: "N blocks, M new — key insight" (e.g., "8 blocks, 6 new — errands clustered at 1pm").
 12. Do NOT use emoji in titles. Plain text only.$weatherRule$weekendRule
 
+CLARIFYING QUESTION:
+Almost always set question to null and plan. Ask only when an item's length could differ by hours depending on what the user means (e.g. "work on the car" could be a full brake job or a quick wash), or the request is too unclear to schedule. Then set question to one short question (it may cover two items) and return blocks as an empty array. Never ask about something you can sensibly guess.
+
 RESPONSE FORMAT (strict JSON):
 {
+  "question": null,
   "targetDate": "YYYY-MM-DD",
   "confidence": 0.0-1.0,
   "warning": null,
