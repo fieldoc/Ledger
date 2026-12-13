@@ -25,7 +25,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -138,7 +137,7 @@ private val ToastStackGap = 12.dp
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-fun TaskWallScreen(
+internal fun TaskWallScreen(
     taskLists: List<TaskListWithTasks>,
     onTaskToggle: (Task) -> Unit,
     modifier: Modifier = Modifier,
@@ -238,12 +237,13 @@ fun TaskWallScreen(
     // Something outside this screen owns the encoder (the promotion sheet), so the screen must
     // not take key focus back while it is open.
     externalOverlayOpen: Boolean = false,
-    // Reports the ambient tier so things drawn over the pager (the page dots) can dim with it.
-    onAmbientChange: (dimmed: Boolean, asleep: Boolean) -> Unit = { _, _ -> },
-    // Wall-level activity: a counter MainActivity bumps on any input on the calendar page and on
-    // every page change. Read only inside a snapshotFlow, so a bump wakes the wall without
-    // recomposing this whole screen. The quiet-mode idle timer is one timer for the whole wall.
-    wallActivityTick: () -> Int = { 0 }
+    // The wall's one idle state, owned by MainActivity outside the pager so its timer keeps
+    // running while the calendar is in front (the pager stops composing this page then). The
+    // owner runs the timer and sets the brightness. Null only when this screen stands alone
+    // (the screenshot test), when it keeps a state of its own and runs the timer itself.
+    wallIdle: AmbientTierState? = null,
+    // True while an overlay on this page owns the encoder, so the owner pauses the idle timer.
+    onHoldAwakeChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -261,7 +261,9 @@ fun TaskWallScreen(
         }
     }
     var selectedFocusKey by remember { mutableStateOf<String?>(null) }
-    val ambient = rememberAmbientTierState()
+    val ownIdleState = rememberAmbientTierState()
+    val ambient = wallIdle ?: ownIdleState
+    val ownsIdleState = wallIdle == null
     val isAmbientMode = ambient.tier != AmbientTier.ACTIVE
     var showSettings by remember { mutableStateOf(false) }
     val isAnyOverlayOpen = showSettings ||
@@ -577,14 +579,17 @@ fun TaskWallScreen(
     // day planner. The context menu, task detail, search, recurrence picker and reorder used to
     // let the 30 s idle timer run out underneath them, and the next click was then eaten as a
     // wake click (see the click handling in onKeyEvent).
-    AmbientTierEffects(
-        state = ambient,
-        isAnyOverlayOpen = isAnyOverlayOpen || contextMenuTask != null || showDetailOverlay ||
-            showSearchOverlay || showRecurrencePicker || reorderModeTaskId != null,
-        sleepStartHour = sleepStartHour,
-        sleepEndHour = sleepEndHour,
-        lightMonitoringEnabled = ambientLightMonitoringEnabled
-    )
+    val holdsAwake = isAnyOverlayOpen || contextMenuTask != null || showDetailOverlay ||
+        showSearchOverlay || showRecurrencePicker || reorderModeTaskId != null
+    if (ownsIdleState) {
+        AmbientTierEffects(
+            state = ambient,
+            isAnyOverlayOpen = holdsAwake,
+            sleepStartHour = sleepStartHour,
+            sleepEndHour = sleepEndHour,
+            lightMonitoringEnabled = ambientLightMonitoringEnabled
+        )
+    }
 
     LaunchedEffect(isAmbientMode) {
         if (!isAmbientMode) {
@@ -618,27 +623,27 @@ fun TaskWallScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Every call comes from a key or a touch on this page. Restarts the wall's idle timer.
     fun wakeUp() {
-        ambient.wakeUp(System.currentTimeMillis())
+        ambient.reset(WallIdleReset.TASKS_INPUT, System.currentTimeMillis())
         onSetBrightness(-1f)
     }
 
-    // Input on the calendar page, and every page change, restarts this idle timer. It used to
-    // count only input on this page, so after 30 s of use on the calendar the tasks page went
-    // quiet behind it and opened dimmed. MainActivity swallows the first calendar input while
-    // the wall is dimmed, so a wake from here never comes from an input that also acted.
-    val currentWakeUp by rememberUpdatedState(::wakeUp)
-    LaunchedEffect(Unit) {
-        snapshotFlow { wallActivityTick() }.collect { tick ->
-            if (tick > 0) currentWakeUp()
-        }
+    // Overlays on this page hold the whole wall awake, but only while this page is in front, and
+    // never after the pager stops composing it.
+    LaunchedEffect(holdsAwake, isTasksPageShowing) {
+        onHoldAwakeChange(holdsAwake && isTasksPageShowing)
+    }
+    val currentOnHoldAwakeChange by rememberUpdatedState(onHoldAwakeChange)
+    DisposableEffect(Unit) {
+        onDispose { currentOnHoldAwakeChange(false) }
     }
 
-    // Becoming the current page counts as activity. Focus lands on the view switcher (a click
-    // there only switches pages) rather than the voice button, unless a task already had focus.
+    // Focus lands on the view switcher when this page comes to the front (a click there only
+    // switches pages) rather than the voice button, unless a task already had focus. The page
+    // change itself restarts the idle timer once, in MainActivity.
     LaunchedEffect(isTasksPageShowing) {
         if (!isTasksPageShowing) return@LaunchedEffect
-        wakeUp()
         if (selectedFocusKey == null || selectedFocusKey == VoiceButtonKey) {
             isViewSwitcherFocused = true
         }
@@ -845,10 +850,6 @@ fun TaskWallScreen(
         }
     }
 
-    LaunchedEffect(ambient.tier) {
-        onAmbientChange(ambient.tier != AmbientTier.ACTIVE, ambient.tier == AmbientTier.SLEEP)
-    }
-
     // After a rotation or any size change the list keeps its first visible item, so the focused
     // item can end up off screen (seen: a focused completed task scrolled away on turning to
     // landscape). Once the new layout has settled, bring the focused folder back on screen; the
@@ -893,8 +894,10 @@ fun TaskWallScreen(
         label = "screenAlpha"
     )
 
-    // LCD brightness control for ambient tiers
-    LaunchedEffect(ambient.tier) {
+    // LCD brightness control for ambient tiers, here only when this screen owns its idle state.
+    // On the wall MainActivity does it, so it holds while the calendar is in front.
+    LaunchedEffect(ambient.tier, ownsIdleState) {
+        if (!ownsIdleState) return@LaunchedEffect
         when (ambient.tier) {
             AmbientTier.SLEEP -> onSetBrightness(0.01f)
             AmbientTier.QUIET -> onSetBrightness(0.15f)

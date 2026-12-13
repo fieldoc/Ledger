@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
@@ -70,7 +71,14 @@ import com.example.todowallapp.ui.screens.ParsedCapturePreviewScreen
 import com.example.todowallapp.ui.screens.PhoneRoot
 import com.example.todowallapp.ui.screens.PhoneSettingsScreen
 import com.example.todowallapp.ui.screens.SignInScreen
+import com.example.todowallapp.ui.screens.AmbientTier
+import com.example.todowallapp.ui.screens.AmbientTierEffects
 import com.example.todowallapp.ui.screens.TaskWallScreen
+import com.example.todowallapp.ui.screens.WALL_IDLE_LOG_TAG
+import com.example.todowallapp.ui.screens.WallIdleReset
+import com.example.todowallapp.ui.screens.WallIdleRules
+import com.example.todowallapp.ui.screens.WallKeyDecision
+import com.example.todowallapp.ui.screens.rememberAmbientTierState
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.viewmodel.PhoneCaptureUiState
@@ -414,28 +422,51 @@ private fun WallModeContent(
     var promotionFocusRow by remember { mutableIntStateOf(0) }
     var promotionIsAdjusting by remember { mutableStateOf(false) }
     var calendarSlotAnchor by remember { mutableStateOf<LocalDateTime?>(null) }
-    // The task wall's ambient tier, reported by TaskWallScreen, so the page dots dim with it.
-    var wallAmbientDimmed by remember { mutableStateOf(false) }
-    var wallAsleep by remember { mutableStateOf(false) }
-    // Quiet mode is one wall-level state. Its idle timer lives in TaskWallScreen, so input on the
-    // calendar page and every page change are fed to it through this counter. Without it the
-    // tasks page went quiet behind the calendar and opened dimmed.
-    var wallActivityTick by remember { mutableIntStateOf(0) }
+    // The wall's one idle state (quiet and sleep tiers), for both pages. It lives here, outside
+    // the pager, because the pager only composes the page in front: it used to live inside the
+    // tasks page, so its timer stopped whenever the calendar was in front and the calendar never
+    // dimmed. Real input on either page and a page change restart it, and nothing else does.
+    val wallIdle = rememberAmbientTierState()
+    val wallAmbientDimmed = WallIdleRules.isDimmed(wallIdle.tier)
+    val wallAsleep = wallIdle.tier == AmbientTier.SLEEP
+    // Overlays on either page that own the encoder pause the timer, as voice, the day planner and
+    // the promotion sheet do from here.
+    var tasksPageHoldsAwake by remember { mutableStateOf(false) }
+    var calendarPageHoldsAwake by remember { mutableStateOf(false) }
+    val wallHoldsAwake = tasksPageHoldsAwake || calendarPageHoldsAwake ||
+        voiceState !is VoiceInputState.Idle ||
+        dayOrganizerState !is DayOrganizerState.Idle ||
+        uiState.promotionDraft != null
+    LaunchedEffect(wallHoldsAwake) {
+        Log.d(WALL_IDLE_LOG_TAG, "hold awake $wallHoldsAwake")
+    }
+    AmbientTierEffects(
+        state = wallIdle,
+        isAnyOverlayOpen = wallHoldsAwake,
+        sleepStartHour = sleepStartHour,
+        sleepEndHour = sleepEndHour,
+        lightMonitoringEnabled = true
+    )
+    // Screen brightness follows the tier on both pages.
+    LaunchedEffect(wallIdle.tier) {
+        when (wallIdle.tier) {
+            AmbientTier.SLEEP -> onSetBrightness(0.01f)
+            AmbientTier.QUIET -> onSetBrightness(0.15f)
+            AmbientTier.ACTIVE -> onSetBrightness(-1f)
+        }
+    }
     // While the wall is dimmed, the first calendar input only wakes it (as on the tasks page):
     // its key-up is swallowed, and so is any key-down in the rest of the same gesture.
     var swallowCalendarKeyUp by remember { mutableStateOf(false) }
     var calendarWakeGuardUntilMs by remember { mutableStateOf(0L) }
 
-    fun wakeWall() {
-        wallActivityTick++
-        wallAmbientDimmed = false
-        wallAsleep = false
-        onSetBrightness(-1f)
+    fun resetWallIdle(reason: WallIdleReset) {
+        wallIdle.reset(reason, System.currentTimeMillis())
     }
 
-    // Becoming the current page counts as activity, in both directions.
+    // A page change restarts the idle timer once (the first composition is not a change).
     LaunchedEffect(pagerState.currentPage) {
-        wakeWall()
+        wallIdle.onPageShown(pagerState.currentPage, System.currentTimeMillis())
     }
 
     LaunchedEffect(uiState.promotionDraft?.task?.id) {
@@ -608,18 +639,15 @@ private fun WallModeContent(
                         onConfirmRemoveBlock = { viewModel.confirmRemoveBlock(it) },
                         taskNameById = viewModel.taskNameById.collectAsStateWithLifecycle().value,
                         externalOverlayOpen = uiState.promotionDraft != null,
-                        onAmbientChange = { dimmed, asleep ->
-                            wallAmbientDimmed = dimmed
-                            wallAsleep = asleep
-                        },
-                        wallActivityTick = { wallActivityTick },
+                        wallIdle = wallIdle,
+                        onHoldAwakeChange = { tasksPageHoldsAwake = it },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
 
                 // The wrapper sees every key and touch on the calendar page before the calendar
-                // does, and counts it as wall activity. It never consumes input unless the wall
-                // is dimmed, when the first input only wakes it.
+                // does, and restarts the wall's idle timer with it. It never consumes input unless
+                // the wall is dimmed (veil drawn), when the first input only wakes it.
                 1 -> Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -627,18 +655,17 @@ private fun WallModeContent(
                             val eventTimeMs = event.nativeKeyEvent.eventTime
                             when (event.type) {
                                 KeyEventType.KeyDown -> {
-                                    if (wallAmbientDimmed || eventTimeMs < calendarWakeGuardUntilMs) {
-                                        if (wallAmbientDimmed) {
-                                            calendarWakeGuardUntilMs = eventTimeMs + CALENDAR_WAKE_GUARD_MS
-                                        }
-                                        swallowCalendarKeyUp = true
-                                        wakeWall()
-                                        true
-                                    } else {
-                                        swallowCalendarKeyUp = false
-                                        wallActivityTick++
-                                        false
+                                    val decision = WallIdleRules.keyDown(
+                                        tier = wallIdle.tier,
+                                        eventTimeMs = eventTimeMs,
+                                        wakeGuardUntilMs = calendarWakeGuardUntilMs
+                                    )
+                                    if (decision == WallKeyDecision.WAKE_ONLY) {
+                                        calendarWakeGuardUntilMs = eventTimeMs + CALENDAR_WAKE_GUARD_MS
                                     }
+                                    swallowCalendarKeyUp = decision != WallKeyDecision.ACT
+                                    resetWallIdle(WallIdleReset.CALENDAR_KEY)
+                                    decision != WallKeyDecision.ACT
                                 }
                                 KeyEventType.KeyUp -> {
                                     if (swallowCalendarKeyUp) {
@@ -653,7 +680,9 @@ private fun WallModeContent(
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    if (event.type == PointerEventType.Press) wallActivityTick++
+                                    if (event.type == PointerEventType.Press) {
+                                        resetWallIdle(WallIdleReset.CALENDAR_TOUCH)
+                                    }
                                 }
                             }
                         }
@@ -750,6 +779,7 @@ private fun WallModeContent(
                         // Energy profile for SettingsPanel
                         energyProfile = energyProfile,
                         onEnergyProfileChange = { viewModel.setEnergyProfile(it) },
+                        onHoldAwakeChange = { calendarPageHoldsAwake = it },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -798,9 +828,10 @@ private fun WallModeContent(
             animationSpec = tween(durationMillis = 1000),
             label = "calendarVeilColor"
         )
+        val calendarVeilShown = WallIdleRules.showsCalendarVeil(wallIdle.tier, pagerState.currentPage)
         val calendarVeilAlpha by animateFloatAsState(
             targetValue = when {
-                !wallAmbientDimmed || pagerState.currentPage != 1 -> 0f
+                !calendarVeilShown -> 0f
                 wallAsleep -> 1f
                 LocalWallColors.current.isDark -> 0.58f
                 else -> 0.2f
@@ -820,7 +851,7 @@ private fun WallModeContent(
         // only wakes, as on the tasks page (which has its own overlay). Keys are handled by the
         // wrapper around CalendarScreen, under the same condition, so input is swallowed only
         // while the veil above shows it.
-        if (wallAmbientDimmed && pagerState.currentPage == 1) {
+        if (calendarVeilShown) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -829,7 +860,9 @@ private fun WallModeContent(
                             while (true) {
                                 val event = awaitPointerEvent()
                                 event.changes.forEach { it.consume() }
-                                if (event.type == PointerEventType.Press) wakeWall()
+                                if (event.type == PointerEventType.Press) {
+                                    resetWallIdle(WallIdleReset.CALENDAR_TOUCH)
+                                }
                             }
                         }
                     }

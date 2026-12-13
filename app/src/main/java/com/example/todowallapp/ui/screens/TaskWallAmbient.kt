@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -90,22 +91,99 @@ internal fun idleAmbientTier(
 internal fun nextLowLightStart(lux: Float, lowLightStartMs: Long?, nowMs: Long): Long? =
     if (lux < AMBIENT_LOW_LIGHT_LUX) lowLightStartMs ?: nowMs else null
 
+/** Logcat tag for the wall's idle timer: one line per tier change and per timer restart. */
+internal const val WALL_IDLE_LOG_TAG = "WallIdle"
+
+/** Pager index of the calendar page in WALL mode. */
+internal const val WALL_CALENDAR_PAGE = 1
+
 /**
- * Ambient state shared by the screen and [AmbientTierEffects]. It is a holder rather than
- * parameters because the light-sensor listener runs outside composition and has to read the
- * latest values the moment an event arrives.
+ * Why the wall's idle timer restarted. Real input on either page and a page change are the only
+ * reasons. A focus request, a recomposition, a sync, the clock or the calendar loading are not
+ * input and have no reason here, so they cannot restart it.
+ */
+internal enum class WallIdleReset { TASKS_INPUT, CALENDAR_KEY, CALENDAR_TOUCH, PAGE_CHANGE }
+
+/** What a key-down on the calendar page does. */
+internal enum class WallKeyDecision {
+    /** The wall is dimmed: the key only wakes it. */
+    WAKE_ONLY,
+    /** The rest of the gesture that just woke the wall (the second click of a double-click). */
+    SWALLOW_TAIL,
+    /** The wall is awake: the calendar gets the key. */
+    ACT
+}
+
+/** The wall-level rules for dimming and waking, kept free of Compose so they can be tested. */
+internal object WallIdleRules {
+    /** QUIET and SLEEP are both dimmed: the page in front fades and the first input only wakes. */
+    fun isDimmed(tier: AmbientTier): Boolean = tier != AmbientTier.ACTIVE
+
+    /** The calendar draws its veil, and swallows a wake input, only while it is the page in front. */
+    fun showsCalendarVeil(tier: AmbientTier, currentPage: Int): Boolean =
+        isDimmed(tier) && currentPage == WALL_CALENDAR_PAGE
+
+    fun keyDown(tier: AmbientTier, eventTimeMs: Long, wakeGuardUntilMs: Long): WallKeyDecision = when {
+        isDimmed(tier) -> WallKeyDecision.WAKE_ONLY
+        eventTimeMs < wakeGuardUntilMs -> WallKeyDecision.SWALLOW_TAIL
+        else -> WallKeyDecision.ACT
+    }
+}
+
+/**
+ * The wall's one idle state, shared by both pages. MainActivity owns it, outside the pager, so it
+ * keeps running whichever page is in front. (It used to live inside the tasks page, which the
+ * pager stops composing while the calendar is in front, taking the timer with it.)
+ *
+ * It is a holder rather than parameters because the light-sensor listener runs outside
+ * composition and has to read the latest values the moment an event arrives.
  */
 @Stable
 internal class AmbientTierState(nowMs: Long) {
-    var tier by mutableStateOf(AmbientTier.ACTIVE)
+    private var tierValue by mutableStateOf(AmbientTier.ACTIVE)
+    var tier: AmbientTier
+        get() = tierValue
+        set(value) {
+            if (value != tierValue) Log.d(WALL_IDLE_LOG_TAG, "tier ${tierValue.name} -> ${value.name}")
+            tierValue = value
+        }
     var lastInteractionMs by mutableLongStateOf(nowMs)
     var lowLightStartMs by mutableStateOf<Long?>(null)
+    private var shownPage: Int? = null
 
     /** Back to ACTIVE, with the idle clock and the dark spell both restarted. */
     fun wakeUp(nowMs: Long) {
         tier = AmbientTier.ACTIVE
         lastInteractionMs = nowMs
         lowLightStartMs = null
+    }
+
+    /** Real input, or a page change: logs the reason and restarts the idle clock. */
+    fun reset(reason: WallIdleReset, nowMs: Long) {
+        Log.d(WALL_IDLE_LOG_TAG, "reset ${reason.name} (tier was ${tier.name})")
+        wakeUp(nowMs)
+    }
+
+    /**
+     * [page] is the page in front. Restarts the clock once when the page really changed, and
+     * returns whether it did. The first report, and repeats of the same page, change nothing.
+     */
+    fun onPageShown(page: Int, nowMs: Long): Boolean {
+        val changed = shownPage != null && shownPage != page
+        shownPage = page
+        if (changed) reset(WallIdleReset.PAGE_CHANGE, nowMs)
+        return changed
+    }
+
+    /**
+     * The idle timer's check: after [AMBIENT_MODE_THRESHOLD_MS] with no reset the wall goes QUIET,
+     * or SLEEP inside the schedule. Nothing moves while [holdAwake] (an overlay owns the encoder),
+     * and this never wakes a dimmed wall. Which page is in front plays no part.
+     */
+    fun onIdleCheck(nowMs: Long, holdAwake: Boolean, inSleepSchedule: Boolean) {
+        if (holdAwake || tier != AmbientTier.ACTIVE) return
+        val next = idleAmbientTier(nowMs, lastInteractionMs, inSleepSchedule)
+        if (next != AmbientTier.ACTIVE) tier = next
     }
 }
 
@@ -116,7 +194,7 @@ internal fun rememberAmbientTierState(): AmbientTierState =
 /**
  * Moves [state] from ACTIVE to QUIET or SLEEP, from three triggers: the idle timer, the sleep
  * schedule (checked once a minute while QUIET) and, if [lightMonitoringEnabled], the light sensor.
- * Waking up is the screen's job, because it also touches the display brightness.
+ * Waking up is the job of the input handlers, through [AmbientTierState.reset].
  *
  * Both the idle timer and the schedule check stay paused while an overlay is open.
  */
@@ -135,12 +213,11 @@ internal fun AmbientTierEffects(
     LaunchedEffect(state.lastInteractionMs, isAnyOverlayOpen) {
         if (isAnyOverlayOpen) return@LaunchedEffect
         delay(AMBIENT_MODE_THRESHOLD_MS)
-        val next = idleAmbientTier(
+        state.onIdleCheck(
             nowMs = System.currentTimeMillis(),
-            lastInteractionMs = state.lastInteractionMs,
+            holdAwake = false,
             inSleepSchedule = isInSleepSchedule(sleepStartHour, sleepEndHour)
         )
-        if (next != AmbientTier.ACTIVE) state.tier = next
     }
 
     // Periodic sleep schedule check, skipped while an overlay is open.

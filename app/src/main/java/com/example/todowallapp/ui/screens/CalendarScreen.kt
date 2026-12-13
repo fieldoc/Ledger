@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -175,7 +176,10 @@ fun CalendarScreen(
     recentlyCreatedEventIds: Set<String> = emptySet(),
     // Energy profile for SettingsPanel
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
-    onEnergyProfileChange: (EnergyProfile) -> Unit = {}
+    onEnergyProfileChange: (EnergyProfile) -> Unit = {},
+    // True while an overlay on this page owns the encoder, so the wall's idle timer pauses, as it
+    // does for the tasks page's overlays.
+    onHoldAwakeChange: (Boolean) -> Unit = {}
 ) {
     val startDayOrganizerWithPermission = rememberMicPermissionAction(
         onGranted = onStartDayOrganizer,
@@ -332,6 +336,15 @@ fun CalendarScreen(
         taskPickerSlotTime = time
         taskPickerFocusIndex = 0
         taskPickerExpandedList = 0
+    }
+
+    // Settings, the task picker and the event actions hold the wall awake while this page is in
+    // front. (Voice, the day planner and the promotion sheet are held awake by MainActivity.)
+    val holdsAwake = isCalendarPageShowing && (showSettings || showTaskPicker || showEventAction)
+    LaunchedEffect(holdsAwake) { onHoldAwakeChange(holdsAwake) }
+    val currentOnHoldAwakeChange by rememberUpdatedState(onHoldAwakeChange)
+    DisposableEffect(Unit) {
+        onDispose { currentOnHoldAwakeChange(false) }
     }
 
     // Only the element that has encoder focus shows the coral ring. While focus is in the
