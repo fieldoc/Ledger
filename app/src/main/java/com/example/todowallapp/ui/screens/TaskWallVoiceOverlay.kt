@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.capture.subtaskFlags
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.ui.components.WaveformVisualizer
 import com.example.todowallapp.ui.theme.LocalWallColors
@@ -172,83 +173,96 @@ internal fun TaskWallVoiceOverlay(
                                     .weight(1f, fill = false)
                                     .verticalScroll(rememberScrollState())
                             ) {
+                                val subtaskFlags = response.subtaskFlags()
                                 response.tasks.forEachIndexed { index, task ->
+                                    val isSubtask = subtaskFlags.getOrElse(index) { false }
                                     if (index > 0) {
                                         Spacer(modifier = Modifier.height(Spacing.m))
-                                        HorizontalDivider(color = colors.dividerColor)
-                                        Spacer(modifier = Modifier.height(Spacing.m))
-                                    }
-                                    Text(
-                                        task.title.ifBlank { response.rawTranscript },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = colors.textPrimary
-                                    )
-                                    if (task.dueDate != null || task.preferredTime != null || task.startTime != null) {
-                                        Spacer(modifier = Modifier.height(Spacing.xs))
-                                        val dueParts = buildList {
-                                            // A clock time means it is headed for the calendar.
-                                            task.timeLabel()?.let { add("$it \u00B7 calendar") }
-                                            task.dueDate?.let { add(if (task.startTime != null) "$it" else "Due: $it") }
-                                            if (task.startTime == null) task.preferredTime?.let { add(it.name.lowercase()) }
-                                        }
-                                        Text(
-                                            dueParts.joinToString(" \u00B7 "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.textSecondary
-                                        )
-                                    }
-                                    if (task.duplicateOf != null) {
-                                        Spacer(modifier = Modifier.height(Spacing.xs))
-                                        Text(
-                                            "Similar task already exists",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colors.textSecondary
-                                        )
-                                    }
-                                    // Priority pip for HIGH priority draft tasks
-                                    if (response.intent == VoiceIntent.ADD &&
-                                        task.priority == TaskPriority.HIGH) {
-                                        Spacer(modifier = Modifier.height(Spacing.xs))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(Spacing.s)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .background(
-                                                        color = colors.urgencyOverdue,
-                                                        shape = CircleShape
-                                                    )
-                                            )
-                                            Text(
-                                                "High priority",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                        // A subtask hangs under its parent with no divider between.
+                                        if (!isSubtask) {
+                                            HorizontalDivider(color = colors.dividerColor)
+                                            Spacer(modifier = Modifier.height(Spacing.m))
                                         }
                                     }
-                                    // Recurrence badge for recurring draft tasks
-                                    if (response.intent == VoiceIntent.ADD &&
-                                        task.recurrenceRule != null) {
-                                        Spacer(modifier = Modifier.height(Spacing.xs))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Repeat,
-                                                contentDescription = null,
-                                                tint = colors.textSecondary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(Spacing.xs))
+                                    Column(
+                                        modifier = Modifier.padding(start = if (isSubtask) Spacing.xl else 0.dp)
+                                    ) {
+                                        Text(
+                                            task.title.ifBlank { response.rawTranscript },
+                                            style = if (isSubtask) {
+                                                MaterialTheme.typography.bodyLarge
+                                            } else {
+                                                MaterialTheme.typography.titleMedium
+                                            },
+                                            color = colors.textPrimary
+                                        )
+                                        if (task.dueDate != null || task.preferredTime != null || task.startTime != null) {
+                                            Spacer(modifier = Modifier.height(Spacing.xs))
+                                            val dueParts = buildList {
+                                                // A clock time means it is headed for the calendar.
+                                                task.timeLabel()?.let { add("$it \u00B7 calendar") }
+                                                task.dueDate?.let { add(if (task.startTime != null) "$it" else "Due: $it") }
+                                                if (task.startTime == null) task.preferredTime?.let { add(it.name.lowercase()) }
+                                            }
                                             Text(
-                                                task.recurrenceRule.toHumanReadable(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colors.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                dueParts.joinToString(" \u00B7 "),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.textSecondary
                                             )
+                                        }
+                                        if (task.duplicateOf != null) {
+                                            Spacer(modifier = Modifier.height(Spacing.xs))
+                                            Text(
+                                                "Similar task already exists",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.textSecondary
+                                            )
+                                        }
+                                        // Priority pip for HIGH priority draft tasks
+                                        if (response.intent == VoiceIntent.ADD &&
+                                            task.priority == TaskPriority.HIGH) {
+                                            Spacer(modifier = Modifier.height(Spacing.xs))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(Spacing.s)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .background(
+                                                            color = colors.urgencyOverdue,
+                                                            shape = CircleShape
+                                                        )
+                                                )
+                                                Text(
+                                                    "High priority",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        // Recurrence badge for recurring draft tasks
+                                        if (response.intent == VoiceIntent.ADD &&
+                                            task.recurrenceRule != null) {
+                                            Spacer(modifier = Modifier.height(Spacing.xs))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Repeat,
+                                                    contentDescription = null,
+                                                    tint = colors.textSecondary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(Spacing.xs))
+                                                Text(
+                                                    task.recurrenceRule.toHumanReadable(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }

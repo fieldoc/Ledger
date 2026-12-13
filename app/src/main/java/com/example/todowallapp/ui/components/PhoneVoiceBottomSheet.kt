@@ -19,10 +19,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.capture.subtaskFlags
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
 
@@ -130,17 +132,20 @@ fun PhoneVoiceBottomSheet(
                                             style = MaterialTheme.typography.titleMedium,
                                             textAlign = TextAlign.Center
                                         )
-                                        Text(
-                                            text = "\"${previewSummary(voiceState)}\"",
+                                        DraftTaskLines(
+                                            preview = voiceState,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            fontStyle = FontStyle.Italic,
-                                            textAlign = TextAlign.Center
+                                            childStyle = MaterialTheme.typography.bodyMedium,
+                                            italic = true,
+                                            quoted = true
                                         )
                                     } else {
-                                        Text(
-                                            text = previewSummary(voiceState),
+                                        DraftTaskLines(
+                                            preview = voiceState,
                                             style = MaterialTheme.typography.titleLarge,
-                                            textAlign = TextAlign.Center
+                                            childStyle = MaterialTheme.typography.titleMedium,
+                                            italic = false,
+                                            quoted = false
                                         )
                                     }
                                 }
@@ -216,16 +221,59 @@ fun PhoneVoiceBottomSheet(
     }
 }
 
+/** One line of the draft: the words to show, and whether it is a subtask of the line above it. */
+private data class DraftLine(val text: String, val isSubtask: Boolean)
+
+private fun previewLines(preview: VoiceInputState.Preview): List<DraftLine> {
+    val flags = preview.response.subtaskFlags()
+    val lines = preview.response.tasks.mapIndexedNotNull { index, task ->
+        if (task.title.isBlank()) return@mapIndexedNotNull null
+        // The time leads, so it is never the part a long title pushes off the line.
+        val text = task.timeLabel()?.let { "$it \u00B7 ${task.title}" } ?: task.title
+        DraftLine(text, flags[index])
+    }
+    return lines.ifEmpty { listOf(DraftLine(preview.response.rawTranscript, isSubtask = false)) }
+}
+
 /**
  * Every task the command covers, one per line. Showing only the first hid the rest of a
- * multi-task capture until after it was saved.
+ * multi-task capture until after it was saved. Subtasks sit indented under their parent; with
+ * none, the lines stay centred as a plain block.
  */
-private fun previewSummary(preview: VoiceInputState.Preview): String {
-    val titles = preview.response.tasks
-        .filter { it.title.isNotBlank() }
-        // The time leads, so it is never the part a long title pushes off the line.
-        .map { task -> task.timeLabel()?.let { "$it \u00B7 ${task.title}" } ?: task.title }
-    return if (titles.isEmpty()) preview.response.rawTranscript else titles.joinToString("\n")
+@Composable
+private fun DraftTaskLines(
+    preview: VoiceInputState.Preview,
+    style: TextStyle,
+    childStyle: TextStyle,
+    italic: Boolean,
+    quoted: Boolean,
+) {
+    val lines = previewLines(preview)
+    val fontStyle = if (italic) FontStyle.Italic else null
+    if (lines.none { it.isSubtask }) {
+        val joined = lines.joinToString("\n") { it.text }
+        Text(
+            text = if (quoted) "\"$joined\"" else joined,
+            style = style,
+            fontStyle = fontStyle,
+            textAlign = TextAlign.Center
+        )
+        return
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+    ) {
+        lines.forEach { line ->
+            Text(
+                text = line.text,
+                style = if (line.isSubtask) childStyle else style,
+                fontStyle = fontStyle,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.padding(start = if (line.isSubtask) Spacing.l else 0.dp)
+            )
+        }
+    }
 }
 
 /** True when an add command holds at least one item that was given a clock time. */

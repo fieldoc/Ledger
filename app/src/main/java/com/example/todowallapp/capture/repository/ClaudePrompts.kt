@@ -291,19 +291,8 @@ internal fun buildVoiceClaudePrompt(
     weatherSummary: String? = null,
     wakeHour: Int = 7,
     sleepHour: Int = 23,
-    dayPlanAvailable: Boolean = true,
-    subtasksAvailable: Boolean = true
+    dayPlanAvailable: Boolean = true
 ): ClaudePrompt {
-    // The phone saves every item as its own task and ignores sharedParentName, so a trip
-    // and what to get there would land as two unrelated tasks.
-    val flatTasksRule = if (subtasksAvailable) "" else """
-
-   THIS DEVICE HAS NO SUBTASKS. Ignore the SUBTASK GROUPING rules below: never set
-   sharedParentName and never return a separate parent task. Fold a trip and what happens
-   there into ONE task that names both: "go to the hardware store and get wood screws" →
-   "Buy wood screws at hardware store"; "go to the grocery store and buy bananas and
-   apples" → "Buy bananas and apples at grocery store"."""
-
     // The phone has no day planner, so there a spoken run of things to do must come back
     // as tasks. Offering "day_plan" would turn the whole capture into a dead end.
     val dayPlanIntent = if (dayPlanAvailable) """
@@ -351,7 +340,7 @@ INSTRUCTIONS:
    - An unfamiliar name is most likely a real place, business or person. Keep it as
      spoken; do not replace it with a generic word and do not ask what it is.
    - If a phrase is repeated word for word, it was heard twice: return it once.
-   - For non-add intents, there is typically only 1 task (the target of the action).$flatTasksRule
+   - For non-add intents, there is typically only 1 task (the target of the action).
 
    SUBTASK GROUPING: When the user describes a main activity with sub-items, use
    sharedParentName to group them as parent + children instead of flat sibling tasks.

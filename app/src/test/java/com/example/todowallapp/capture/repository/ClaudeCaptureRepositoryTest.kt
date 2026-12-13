@@ -184,6 +184,38 @@ class ClaudeCaptureRepositoryTest {
     }
 
     @Test
+    fun `voice parsing drops a parentTaskId that is not one of the tasks Claude was shown`() = runBlocking {
+        fun child(title: String, parentId: String) = """
+            {
+              "title": "$title", "dueDate": null, "preferredTime": null, "targetListId": null,
+              "newListName": null, "parentTaskId": "$parentId", "sharedParentName": "Packing",
+              "confidence": 0.9, "duplicateOf": null, "recurrence": null, "priority": "normal"
+            }
+        """.trimIndent()
+        val claudeResponse = claudeTextResponse(
+            """{"intent": "add", "tasks": [${child("Socks", "real-1")}, ${child("Shirts", "made-up")}], "clarification": null}"""
+        )
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String = claudeResponse
+            }
+        )
+
+        val result = repository.parseVoiceInputV2(
+            apiKey = "test-key",
+            rawText = "pack socks and shirts",
+            existingLists = listOf(ExistingListRef("list1", "Home")),
+            existingTasks = listOf(ExistingTaskRef("real-1", "Packing", "list1")),
+            todayDate = LocalDate.parse("2026-04-02"),
+            currentTime = LocalTime.of(10, 0)
+        ).getOrThrow()
+
+        assertEquals("real-1", result.tasks[0].parentTaskId)
+        assertNull(result.tasks[1].parentTaskId)
+        assertEquals("Packing", result.tasks[1].sharedParentName)
+    }
+
+    @Test
     fun `voice parsing keeps independent tasks without sharedParentName`() = runBlocking {
         // "Buy milk and call the dentist" should remain independent
         val claudeResponse = claudeTextResponse(

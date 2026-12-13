@@ -7,11 +7,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.todowallapp.TodoWallApplication
-import com.example.todowallapp.capture.VoiceAddOptions
+import com.example.todowallapp.capture.buildVoiceAddOptions
+import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.capture.VoiceCommandExecutor
 import com.example.todowallapp.data.repository.CalendarRepository
-import com.example.todowallapp.capture.MAX_VOICE_TASK_REFS
 import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.model.CaptureCommitSummary
@@ -21,7 +21,6 @@ import com.example.todowallapp.capture.model.ParsedListDraft
 import com.example.todowallapp.capture.model.ParsedTaskDraft
 import com.example.todowallapp.capture.repository.CaptureCommitOrchestrator
 import com.example.todowallapp.capture.repository.ExistingListRef
-import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
@@ -135,17 +134,10 @@ class PhoneCaptureViewModel(
                     ExistingListRef(id = listWithTasks.taskList.id, title = listWithTasks.taskList.title)
                 }
             },
-            taskProvider = {
-                _uiState.value.taskLists.flatMap { list ->
-                    list.tasks.filter { it.parentId == null && !it.isCompleted }.map {
-                        ExistingTaskRef(id = it.id, title = it.title, listId = list.taskList.id)
-                    }
-                }.take(MAX_VOICE_TASK_REFS)
-            },
+            taskProvider = { openVoiceTaskRefs(_uiState.value.taskLists) },
             listIdValidator = ::resolveKnownTaskListId
         )
         voiceParsingCoordinator.dayPlanAvailable = false
-        voiceParsingCoordinator.subtasksAvailable = false
         voiceParsingCoordinator.configureDayPlanningContext(
             calendarEventsProvider = { emptyList() },
             weatherSummaryProvider = null,
@@ -341,11 +333,10 @@ class PhoneCaptureViewModel(
     fun confirmVoiceTasks(overrideListId: String? = null) {
         val voicePreview = voiceCaptureManager.state.value as? VoiceInputState.Preview ?: return
         val response = voicePreview.response
-        val defaultListId = _uiState.value.taskLists.firstOrNull()?.taskList?.id
-        val addOptions = VoiceAddOptions(
+        val addOptions = buildVoiceAddOptions(
+            lists = _uiState.value.taskLists,
+            onScreenListId = null,
             overrideListId = overrideListId,
-            defaultListId = defaultListId,
-            resolveKnownListId = ::resolveKnownTaskListId,
             // Read at confirm time: access may have been granted from the draft itself.
             calendarAvailable = authManager.hasCalendarScope()
         )

@@ -1,6 +1,7 @@
 package com.example.todowallapp.capture
 
 import android.accounts.Account
+import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
@@ -54,15 +55,15 @@ class VoiceCommandExecutorTest {
         override: String? = null,
         default: String? = "default",
         known: Set<String> = setOf("work", "default"),
-        findOpenParentId: ((String, String) -> String?)? = null,
-        encodeMetadata: Boolean = false,
+        openTasks: List<ExistingTaskRef> = emptyList(),
     ) = VoiceAddOptions(
         overrideListId = override,
         defaultListId = default,
         resolveKnownListId = { id -> id?.takeIf { it in known } },
-        findOpenParentId = findOpenParentId,
-        encodeMetadata = encodeMetadata
+        openTasks = openTasks
     )
+
+    private fun open(id: String, title: String, listId: String) = ExistingTaskRef(id, title, listId)
 
     @Test
     fun `add to an existing list creates no list`() = runTest {
@@ -183,25 +184,14 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
-    fun `add ignores sharedParentName in phone mode`() = runTest {
-        executor.add(
-            response(VoiceIntent.ADD, item("Socks", targetListId = "work", sharedParentName = "Packing")),
-            options()
-        )
-
-        assertEquals(listOf("Socks"), tasks.createdTasks.map { it.title })
-        assertNull(tasks.createdTasks.single().parentId)
-    }
-
-    @Test
-    fun `add groups shared-parent tasks under one new parent in wall mode`() = runTest {
+    fun `add groups shared-parent tasks under one new parent`() = runTest {
         executor.add(
             response(
                 VoiceIntent.ADD,
                 item("Socks", targetListId = "work", sharedParentName = "Packing"),
                 item("Shirts", targetListId = "work", sharedParentName = "Packing"),
             ),
-            options(findOpenParentId = { _, _ -> null })
+            options()
         )
 
         assertEquals(listOf("Packing", "Socks", "Shirts"), tasks.createdTasks.map { it.title })
@@ -209,12 +199,29 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
-    fun `add reuses an existing open parent in wall mode`() = runTest {
+    fun `add puts children under the parent entry Claude returned instead of making a second one`() = runTest {
         executor.add(
-            response(VoiceIntent.ADD, item("Socks", targetListId = "work", sharedParentName = "Packing")),
-            options(findOpenParentId = { listId, title ->
-                "existing".takeIf { listId == "work" && title == "Packing" }
-            })
+            response(
+                VoiceIntent.ADD,
+                item("Buy bananas", targetListId = "work", sharedParentName = "Go to grocery store"),
+                item("Go to grocery store", targetListId = "work"),
+                item("Buy apples", targetListId = "work", sharedParentName = "go to grocery store!"),
+            ),
+            options()
+        )
+
+        assertEquals(
+            listOf("Go to grocery store", "Buy bananas", "Buy apples"),
+            tasks.createdTasks.map { it.title }
+        )
+        assertEquals(listOf(null, "task-1", "task-1"), tasks.createdTasks.map { it.parentId })
+    }
+
+    @Test
+    fun `parent lookup 1 - an exact title match reuses the open task`() = runTest {
+        executor.add(
+            response(VoiceIntent.ADD, item("Socks", targetListId = "work", sharedParentName = "packing")),
+            options(openTasks = listOf(open("existing", "Packing", "work")))
         )
 
         assertEquals(listOf("Socks"), tasks.createdTasks.map { it.title })
@@ -222,16 +229,67 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
-    fun `add writes metadata notes only when asked`() = runTest {
-        val high = response(
-            VoiceIntent.ADD, item("Call", targetListId = "work", priority = TaskPriority.HIGH)
+    fun `parent lookup 2 - a title that contains the name matches when only one does`() = runTest {
+        executor.add(
+            response(VoiceIntent.ADD, item("Socks", targetListId = "work", sharedParentName = "Packing")),
+            options(openTasks = listOf(
+                open("trip", "Packing for the cabin trip", "work"),
+                open("other", "Call the dentist", "work"),
+            ))
         )
 
-        executor.add(high, options())
-        executor.add(high, options(encodeMetadata = true))
+        assertEquals(listOf("Socks"), tasks.createdTasks.map { it.title })
+        assertEquals("trip", tasks.createdTasks.single().parentId)
+    }
 
-        assertNull(tasks.createdTasks[0].notes)
-        assertEquals("||PRIORITY:high||", tasks.createdTasks[1].notes)
+    @Test
+    fun `parent lookup 3 - two titles that both contain the name match nothing, so the parent is made`() = runTest {
+        executor.add(
+            response(VoiceIntent.ADD, item("Socks", targetListId = "work", sharedParentName = "Packing")),
+            options(openTasks = listOf(
+                open("a", "Packing for the cabin", "work"),
+                open("b", "Packing for the move", "default"),
+            ))
+        )
+
+        assertEquals(listOf("Packing", "Socks"), tasks.createdTasks.map { it.title })
+        assertEquals(listOf(null, "task-1"), tasks.createdTasks.map { it.parentId })
+    }
+
+    @Test
+    fun `parent lookup 4 - a parent in another list takes the child into that list`() = runTest {
+        executor.add(
+            response(VoiceIntent.ADD, item("Socks", targetListId = "work", sharedParentName = "Packing")),
+            options(openTasks = listOf(open("existing", "Packing", "default")))
+        )
+
+        val saved = tasks.createdTasks.single()
+        assertEquals("existing", saved.parentId)
+        assertEquals("default", saved.listId)
+    }
+
+    @Test
+    fun `parent lookup - the id Claude gave moves the child into that task's list too`() = runTest {
+        executor.add(
+            response(VoiceIntent.ADD, item("Socks", targetListId = "work", parentTaskId = "existing")),
+            options(openTasks = listOf(open("existing", "Packing", "default")))
+        )
+
+        val saved = tasks.createdTasks.single()
+        assertEquals("existing", saved.parentId)
+        assertEquals("default", saved.listId)
+    }
+
+    @Test
+    fun `add always writes metadata notes`() = runTest {
+        executor.add(
+            response(
+                VoiceIntent.ADD, item("Call", targetListId = "work", priority = TaskPriority.HIGH)
+            ),
+            options()
+        )
+
+        assertEquals("||PRIORITY:high||", tasks.createdTasks.single().notes)
     }
 
     @Test

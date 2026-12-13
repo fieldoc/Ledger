@@ -1,7 +1,10 @@
 package com.example.todowallapp.capture
 
+import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
+import com.example.todowallapp.capture.repository.normalizeForMatching
+import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
@@ -36,17 +39,16 @@ sealed interface VoiceOutcome {
 data class VoiceTarget(val taskId: String, val taskListId: String)
 
 /**
- * How an ADD or AMEND command picks lists and builds each task. The wall and the phone differ
- * only here, so the executor stays free of either ViewModel's state.
+ * How an ADD or AMEND command picks lists and builds each task. The wall and the phone build
+ * it the same way, through [buildVoiceAddOptions], so the executor stays free of either
+ * ViewModel's state.
  *
  * @property overrideListId a list the user picked on screen, tried before anything Claude chose.
  * @property defaultListId the list to fall back to when nothing else resolves.
  * @property resolveKnownListId returns the id back if the list exists on screen, otherwise null.
  *   Called for every task, so it may read live state.
- * @property findOpenParentId looks up an unfinished task called the given title in the given
- *   list, for tasks that share a parent. Null turns shared-parent grouping off (phone mode).
- * @property encodeMetadata writes recurrence, priority and preferred time into the task's notes
- *   (wall mode). Phone mode leaves the notes empty.
+ * @property openTasks the unfinished top-level tasks in every list, which a spoken subtask can
+ *   be saved under (see [findVoiceParent]).
  * @property calendarAvailable true when the signed-in account lets the app write calendar
  *   events. An item with a clock time is then saved as an event; without it the item is saved
  *   as a task with the time on the end of its title.
@@ -55,8 +57,7 @@ data class VoiceAddOptions(
     val overrideListId: String?,
     val defaultListId: String?,
     val resolveKnownListId: (String?) -> String?,
-    val findOpenParentId: ((listId: String, title: String) -> String?)? = null,
-    val encodeMetadata: Boolean = false,
+    val openTasks: List<ExistingTaskRef> = emptyList(),
     val calendarAvailable: Boolean = false,
 )
 
@@ -113,12 +114,13 @@ class VoiceCommandExecutor(
 
         // Newly created lists: newListName -> created list id
         val createdLists = mutableMapOf<String, String>()
-        // Parent tasks created for sharedParentName: name -> created task id
-        val createdParents = mutableMapOf<String, String>()
+        // Parents made or found for this capture: normalized name -> parent. A task saved
+        // earlier in this capture is also entered here, so a child finds it by its title.
+        val createdParents = mutableMapOf<String, VoiceParent>()
         val unsaved = mutableListOf<ParsedVoiceTaskItem>()
         var savedCount = 0
 
-        for (task in response.tasks) {
+        for (task in parentsFirst(response.tasks)) {
             if (task.title.isBlank()) continue
 
             // A clock time makes it an appointment, which belongs on the calendar and in
@@ -139,7 +141,7 @@ class VoiceCommandExecutor(
                 continue
             }
 
-            val listId = options.resolveKnownListId(options.overrideListId)
+            val chosenListId = options.resolveKnownListId(options.overrideListId)
                 ?: options.resolveKnownListId(task.targetListId)
                 ?: task.newListName?.let { name ->
                     createdLists[name] ?: tasks.createTaskList(name).fold(
@@ -156,32 +158,37 @@ class VoiceCommandExecutor(
                 ?: options.defaultListId
                 ?: continue
 
-            val parentId = task.parentTaskId
-                ?: options.findOpenParentId?.let { findOpenParentId ->
-                    task.sharedParentName?.let { parentName ->
-                        createdParents[parentName] ?: run {
-                            val existingId = findOpenParentId(listId, parentName)
-                            if (existingId != null) {
-                                createdParents[parentName] = existingId
-                                existingId
-                            } else {
-                                tasks.createTask(taskListId = listId, title = parentName).fold(
-                                    onSuccess = { created ->
-                                        createdParents[parentName] = created.id
-                                        created.id
-                                    },
-                                    onFailure = {
-                                        recordFailure(it)
-                                        null
-                                    }
-                                )
-                            }
-                        }
+            val parentKey = task.sharedParentName?.let(::normalizeForMatching)?.takeIf { it.isNotEmpty() }
+            var parent = if (task.parentTaskId == null && parentKey != null) createdParents[parentKey] else null
+            if (parent == null) {
+                parent = findVoiceParent(task.parentTaskId, task.sharedParentName, chosenListId, options.openTasks)
+            }
+            if (parent == null && parentKey != null) {
+                // No such task yet: make it once, in the list chosen for the child.
+                parent = tasks.createTask(taskListId = chosenListId, title = task.sharedParentName.orEmpty().trim()).fold(
+                    onSuccess = { created -> VoiceParent(created.id, chosenListId) },
+                    onFailure = {
+                        recordFailure(it)
+                        null
+                    }
+                )
+            }
+            if (parent != null && parentKey != null) createdParents[parentKey] = parent
+            // A subtask must be in its parent's list, whatever list was chosen for it.
+            val listId = parent?.listId ?: chosenListId
+            val parentId = parent?.id
+
+            createTask(listId, task, parentId)
+                .onSuccess { created ->
+                    savedCount++
+                    if (parentId == null) {
+                        // Later children that name this task as their parent reuse it.
+                        createdParents.putIfAbsent(
+                            normalizeForMatching(created.title.ifBlank { task.title }),
+                            VoiceParent(created.id, listId)
+                        )
                     }
                 }
-
-            createTask(listId, task, parentId, options.encodeMetadata)
-                .onSuccess { savedCount++ }
                 .onFailure {
                     recordFailure(it)
                     // Pin the list and parent already worked out, so a retry neither makes
@@ -214,22 +221,19 @@ class VoiceCommandExecutor(
             ?: task.newListName?.let { name -> tasks.createTaskList(name).getOrNull()?.id }
             ?: options.defaultListId
             ?: return VoiceOutcome.NothingToDo
-        return createTask(listId, task, task.parentTaskId, options.encodeMetadata).toOutcome()
+        return createTask(listId, task, task.parentTaskId).toOutcome()
     }
 
     private suspend fun createTask(
         listId: String,
         task: ParsedVoiceTaskItem,
         parentId: String?,
-        encodeMetadata: Boolean,
-    ): Result<*> {
-        val notes = if (encodeMetadata) {
-            TaskMetadata.encode(
-                null, task.recurrenceRule, task.priority, task.preferredTime?.name
-            ).ifEmpty { null }
-        } else {
-            null
-        }
+    ): Result<Task> {
+        // Recurrence, priority and preferred time ride in the notes, which both modes strip
+        // again when they read a task back.
+        val notes = TaskMetadata.encode(
+            null, task.recurrenceRule, task.priority, task.preferredTime?.name
+        ).ifEmpty { null }
         return tasks.createTask(
             taskListId = listId,
             // Reached with a clock time only when the calendar cannot be written. A task
@@ -239,6 +243,22 @@ class VoiceCommandExecutor(
             parentId = parentId,
             notes = notes
         )
+    }
+
+    /**
+     * Puts a task that other tasks name as their parent ahead of them, so the children find it
+     * instead of making a second copy. Everything else keeps its order.
+     */
+    private fun parentsFirst(items: List<ParsedVoiceTaskItem>): List<ParsedVoiceTaskItem> {
+        val parentNames = items.mapNotNull { it.sharedParentName?.let(::normalizeForMatching) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (parentNames.isEmpty()) return items
+        return items.sortedBy { item ->
+            val isParent = item.sharedParentName.isNullOrBlank() &&
+                normalizeForMatching(item.title) in parentNames
+            if (isParent) 0 else 1
+        }
     }
 
     private companion object {

@@ -14,9 +14,9 @@ import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.RescheduleRetryContext
-import com.example.todowallapp.capture.VoiceAddOptions
+import com.example.todowallapp.capture.buildVoiceAddOptions
+import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.capture.VoiceCommandExecutor
-import com.example.todowallapp.capture.MAX_VOICE_TASK_REFS
 import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.repository.ExistingListRef
@@ -349,12 +349,7 @@ class TaskWallViewModel(
      * Open top-level tasks that Claude may match a spoken command against. The cap is high
      * on purpose: a task left out can never be completed, deleted or moved by voice.
      */
-    private fun openTaskRefs(): List<ExistingTaskRef> =
-        _uiState.value.allTaskLists.flatMap { list ->
-            list.tasks.filter { it.parentId == null && !it.isCompleted }.map {
-                ExistingTaskRef(id = it.id, title = it.title, listId = list.taskList.id)
-            }
-        }.take(MAX_VOICE_TASK_REFS)
+    private fun openTaskRefs(): List<ExistingTaskRef> = openVoiceTaskRefs(_uiState.value.allTaskLists)
 
     /**
      * Load saved settings from DataStore
@@ -955,19 +950,10 @@ class TaskWallViewModel(
         voiceCaptureManager.resetToIdle()
     }
 
-    private fun voiceAddOptions(overrideListId: String?) = VoiceAddOptions(
+    private fun voiceAddOptions(overrideListId: String?) = buildVoiceAddOptions(
+        lists = _uiState.value.allTaskLists,
+        onScreenListId = _uiState.value.selectedTaskListId,
         overrideListId = overrideListId,
-        defaultListId = _uiState.value.selectedTaskListId
-            ?: _uiState.value.taskLists.firstOrNull()?.id,
-        resolveKnownListId = ::resolveKnownTaskListId,
-        findOpenParentId = { listId, title ->
-            _uiState.value.allTaskLists
-                .firstOrNull { it.taskList.id == listId }
-                ?.tasks
-                ?.firstOrNull { it.title.equals(title, ignoreCase = true) && !it.isCompleted }
-                ?.id
-        },
-        encodeMetadata = true,
         calendarAvailable = _uiState.value.hasCalendarScope
     )
 

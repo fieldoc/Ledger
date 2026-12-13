@@ -308,8 +308,7 @@ class ClaudeCaptureRepository(
         weatherSummary: String? = null,
         wakeHour: Int = 7,
         sleepHour: Int = 23,
-        dayPlanAvailable: Boolean = true,
-        subtasksAvailable: Boolean = true
+        dayPlanAvailable: Boolean = true
     ): Result<ParsedVoiceResponse> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             withVoiceModelFallback { config ->
@@ -323,8 +322,7 @@ class ClaudeCaptureRepository(
                     weatherSummary = weatherSummary,
                     wakeHour = wakeHour,
                     sleepHour = sleepHour,
-                    dayPlanAvailable = dayPlanAvailable,
-                    subtasksAvailable = subtasksAvailable
+                    dayPlanAvailable = dayPlanAvailable
                 )
                 val responseText = sendPrompt(apiKey, prompt, config)
                 parseVoiceResponseJson(responseText, rawText, existingLists, existingTasks)

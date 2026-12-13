@@ -16,8 +16,7 @@ class ClaudeVoicePromptTest {
         existingTasks = emptyList(),
         todayDate = LocalDate.parse("2026-12-13"),
         currentTime = LocalTime.of(8, 55),
-        dayPlanAvailable = dayPlanAvailable,
-        subtasksAvailable = dayPlanAvailable
+        dayPlanAvailable = dayPlanAvailable
     ).systemInstruction
 
     @Test
@@ -35,9 +34,12 @@ class ClaudeVoicePromptTest {
     }
 
     @Test
-    fun `only the phone is told to fold a trip and its errand into one task`() {
-        assertTrue(prompt(dayPlanAvailable = false).contains("THIS DEVICE HAS NO SUBTASKS"))
-        assertFalse(prompt(dayPlanAvailable = true).contains("THIS DEVICE HAS NO SUBTASKS"))
+    fun `both modes get the subtask rules and neither is told to fold a trip into one task`() {
+        for (available in listOf(true, false)) {
+            val text = prompt(available)
+            assertTrue(text.contains("SUBTASK GROUPING"))
+            assertFalse(text.contains("THIS DEVICE HAS NO SUBTASKS"))
+        }
     }
 
     @Test
