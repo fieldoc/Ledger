@@ -78,7 +78,8 @@ internal fun countLabel(count: Int, one: String, many: String): String =
 /**
  * Phone mode's frame: three tabs (Today, Lists, Settings) under one snackbar host.
  *
- * Completing a task offers Undo in the snackbar for as long as the ViewModel keeps the undo open (5 s);
+ * Completing a task offers Undo in the snackbar for as long as the ViewModel keeps the undo open (5 s),
+ * and so does accepting a day plan (8 s);
  * info messages show there too.
  *
  * Each tab keeps its state while the app is open: an opened list stays open and every tab keeps its
@@ -97,10 +98,12 @@ fun PhoneRoot(
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
     onUndoCompletion: () -> Unit,
+    onUndoDayPlan: () -> Unit,
     onRetryPendingCapture: (String) -> Unit,
     onRemovePendingCapture: (String) -> Unit,
     onCameraClick: () -> Unit,
     onVoiceClick: () -> Unit,
+    onPlanDayClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSaveCaptureForRetry: () -> Unit,
     onDismissMessage: () -> Unit,
@@ -133,6 +136,22 @@ fun PhoneRoot(
                 duration = SnackbarDuration.Indefinite,
             )
             if (result == SnackbarResult.ActionPerformed) currentUndo()
+        }
+    }
+
+    // An accepted day plan offers Undo for as long as the ViewModel keeps it open (8 s).
+    // Undo deletes the events the plan wrote.
+    val currentUndoPlan by rememberUpdatedState(onUndoDayPlan)
+    val planUndoCount = uiState.planUndoCount
+    LaunchedEffect(planUndoCount) {
+        if (planUndoCount != null) {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(
+                message = "Added ${countLabel(planUndoCount, "block", "blocks")} to your calendar",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Indefinite,
+            )
+            if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
         }
     }
 
@@ -231,6 +250,7 @@ fun PhoneRoot(
                                     onRemovePendingCapture = onRemovePendingCapture,
                                     onCameraClick = onCameraClick,
                                     onVoiceClick = onVoiceClick,
+                                    onPlanDayClick = onPlanDayClick,
                                     onRefreshClick = onRefreshClick,
                                     onSaveCaptureForRetry = onSaveCaptureForRetry,
                                     onDismissMessage = onDismissMessage,

@@ -1,5 +1,13 @@
 package com.example.todowallapp.ui.screens
 
+import java.time.format.DateTimeFormatter
+import java.time.LocalDateTime
+import com.example.todowallapp.ui.components.rememberPhoneTimeFormat
+import com.example.todowallapp.capture.todayScheduleEntries
+import com.example.todowallapp.capture.ScheduleEntry
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -125,6 +133,7 @@ fun PhoneTodayScreen(
     onRemovePendingCapture: (String) -> Unit,
     onCameraClick: () -> Unit,
     onVoiceClick: () -> Unit,
+    onPlanDayClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSaveCaptureForRetry: () -> Unit,
     onDismissMessage: () -> Unit,
@@ -148,6 +157,9 @@ fun PhoneTodayScreen(
         )
     }
     val hasNoTasks = uiState.taskLists.all { it.tasks.isEmpty() }
+    // Today's remaining events. The list is empty without calendar access, so the section hides.
+    val schedule = remember(uiState.todayEvents, now) { todayScheduleEntries(uiState.todayEvents, LocalDateTime.now()) }
+    val timeFormat = rememberPhoneTimeFormat()
     val busy = uiState.isLoading || uiState.isSyncing || uiState.isParsingCapture
 
     val date = DateUtils.formatDateTime(
@@ -181,7 +193,7 @@ fun PhoneTodayScreen(
         }
 
         item(key = "capture") {
-            PhoneGutter { CaptureCard(onVoiceClick = onVoiceClick, onCameraClick = onCameraClick) }
+            PhoneGutter { CaptureCard(onVoiceClick = onVoiceClick, onCameraClick = onCameraClick, onPlanDayClick = onPlanDayClick) }
         }
 
         val error = uiState.error
@@ -199,6 +211,15 @@ fun PhoneTodayScreen(
                             TextButton(onClick = onDismissMessage) { Text("Dismiss") }
                         }
                     }
+                }
+            }
+        }
+
+        if (schedule.isNotEmpty()) {
+            item(key = "schedule_header") { PhoneGutter { SectionHeader("Today's schedule") } }
+            itemsIndexed(schedule, key = { _, entry -> "schedule_${entry.eventId}" }) { index, entry ->
+                GroupedRow(index = index, count = schedule.size, dividerInset = Spacing.l) {
+                    ScheduleRow(entry, timeFormat)
                 }
             }
         }
@@ -289,7 +310,7 @@ private fun LazyListScope.taskSection(
 
 /** Speak or scan: the card's one filled button is Speak, Scan sits beside it as a tonal button. */
 @Composable
-private fun CaptureCard(onVoiceClick: () -> Unit, onCameraClick: () -> Unit) {
+private fun CaptureCard(onVoiceClick: () -> Unit, onCameraClick: () -> Unit, onPlanDayClick: () -> Unit) {
     AppCard {
         Text("Add something", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -308,6 +329,37 @@ private fun CaptureCard(onVoiceClick: () -> Unit, onCameraClick: () -> Unit) {
                 Text("Scan")
             }
         }
+        QuietActions {
+            TextButton(onClick = onPlanDayClick) {
+                ButtonIcon(Icons.Outlined.EventAvailable)
+                Text("Plan my day")
+            }
+        }
+    }
+}
+
+/** One event of today's schedule: its start time (or "All day") and its title. */
+@Composable
+private fun ScheduleRow(entry: ScheduleEntry, timeFormat: DateTimeFormatter) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.l, vertical = Spacing.m),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.m),
+    ) {
+        Text(
+            text = entry.start?.format(timeFormat) ?: "All day",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(Spacing.xxl * 2),
+        )
+        Text(
+            text = entry.title,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

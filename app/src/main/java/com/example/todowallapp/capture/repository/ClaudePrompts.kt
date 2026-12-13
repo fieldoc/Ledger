@@ -298,15 +298,10 @@ internal fun buildVoiceClaudePrompt(
     calendarEvents: List<String> = emptyList(),
     weatherSummary: String? = null,
     wakeHour: Int = 7,
-    sleepHour: Int = 23,
-    dayPlanAvailable: Boolean = true
+    sleepHour: Int = 23
 ): ClaudePrompt {
-    // The phone has no day planner, so there a spoken run of things to do must come back
-    // as tasks. Offering "day_plan" would turn the whole capture into a dead end.
-    val dayPlanIntent = if (dayPlanAvailable) """
+    val dayPlanIntent = """
    - "day_plan" — the user wants to plan, organize, or schedule their day/morning/afternoon/evening. They are describing what they need to do and want you to help arrange it. Examples: "what should I do today", "I need to exercise, have a meeting at 2, and do groceries", "organize my afternoon"."""
-    else """
-   - "day_plan" is NOT available on this device. Never return it. When the user lists things they want or need to do ("today I need to exercise, have a meeting at 2, and do groceries"), the intent is "add" with one task per item."""
 
     val systemInstruction = """
 You are an expert voice-to-task assistant. You convert natural, conversational speech into structured task operations. Users speak casually and verbosely — your job is to extract precise, actionable intent.

@@ -116,7 +116,7 @@ fun PhoneVoiceBottomSheet(
                     is VoiceInputState.Preview -> {
                         if (isDayPlan) {
                             Text(
-                                text = "Day planning is only on the wall display.",
+                                text = "Handing this to the day planner.",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = cs.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -193,7 +193,7 @@ fun PhoneVoiceBottomSheet(
 
                     is VoiceInputState.Preview -> {
                         if (isDayPlan) {
-                            SheetMainButton("Close", onDismiss)
+                            SheetMainButton("Plan my day") { onConfirm(null) }
                         } else {
                             // Items with a clock time go on the calendar. Say so, and say
                             // what happens instead when the app may not write to it.
@@ -300,7 +300,7 @@ private fun confirmLabel(preview: VoiceInputState.Preview): String = when (previ
     VoiceIntent.DELETE -> "Delete task"
     VoiceIntent.RESCHEDULE -> "Reschedule"
     VoiceIntent.QUERY -> "Close"
-    VoiceIntent.DAY_PLAN -> "Close"
+    VoiceIntent.DAY_PLAN -> "Plan my day"
 }
 
 /**

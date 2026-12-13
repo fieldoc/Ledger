@@ -8,7 +8,7 @@ The test for any new feature: *does it remove a specific kind of mental overhead
 
 Two modes are chosen at first launch (`ModeSelectorScreen`, saved by `ModePreferenceRepository`):
 - **WALL**: immersive kiosk driven by a rotary encoder (`TaskWallScreen`).
-- **PHONE**: touch-first UI with three tabs, Today, Lists and Settings (`PhoneRoot`), in a bottom bar or a side rail in landscape. It has no calendar and no day planner. Its Auto theme follows the phone's dark mode, not the wall's light hours.
+- **PHONE**: touch-first UI with three tabs, Today, Lists and Settings (`PhoneRoot`), in a bottom bar or a side rail in landscape. It has no calendar view, but the Today tab lists today's remaining events (only with calendar access) and has a Plan my day button that runs the shared day planner in a sheet (`PhoneDayPlanSheet`). Its Auto theme follows the phone's dark mode, not the wall's light hours.
 
 ## Hard constraint: the encoder has three inputs
 
@@ -36,6 +36,7 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 
 - `TaskWallUiState` is the single source of truth, with separate flows for voice input, the day organizer, undo, settings and online status.
 - Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion and 8 s for an accepted day plan. On the phone, undo is a snackbar.
+- Both modes get the same voice prompt and the same day planner (`DayOrganizerCoordinator`); the phone builds its own through `AppContainer` repositories.
 - Phone mode's screens are `PhoneTodayScreen`, `PhoneListsScreen` and `PhoneSettingsScreen` under `PhoneRoot`. They are built from the shared components in `ui/components/Shared.kt` (`AppCard`, `GroupedRow`, `SectionHeader` and so on).
 - Sync runs every 5 min. `getTasks` pages through every result, so there is no 100-task cap.
 - Calendar has three views: `MONTH` (default), `WEEK` and `THREE_DAY`. `CalendarScreen` is called from `MainActivity.kt`, not from `TaskWallScreen.kt`.

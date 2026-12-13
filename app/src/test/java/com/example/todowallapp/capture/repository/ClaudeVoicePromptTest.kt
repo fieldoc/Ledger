@@ -10,33 +10,25 @@ import java.time.LocalTime
 
 class ClaudeVoicePromptTest {
 
-    private fun prompt(dayPlanAvailable: Boolean) = buildVoiceClaudePrompt(
+    private fun prompt() = buildVoiceClaudePrompt(
         rawText = "today I want to do laundry call mom go to Driftwood bar with Austin and Nathan at 4",
         existingLists = emptyList(),
         existingTasks = emptyList(),
         todayDate = LocalDate.parse("2026-12-13"),
-        currentTime = LocalTime.of(8, 55),
-        dayPlanAvailable = dayPlanAvailable
+        currentTime = LocalTime.of(8, 55)
     ).systemInstruction
 
     @Test
-    fun `the wall still offers day planning`() {
-        val text = prompt(dayPlanAvailable = true)
+    fun `both modes are offered day planning with the same prompt`() {
+        val text = prompt()
         assertTrue(text.contains("\"day_plan\" — the user wants to plan"))
         assertFalse(text.contains("NOT available on this device"))
     }
 
     @Test
-    fun `the phone is told to turn a spoken list into tasks, not a day plan`() {
-        val text = prompt(dayPlanAvailable = false)
-        assertTrue(text.contains("\"day_plan\" is NOT available on this device. Never return it."))
-        assertFalse(text.contains("\"day_plan\" — the user wants to plan"))
-    }
-
-    @Test
     fun `both modes get the subtask rules and neither is told to fold a trip into one task`() {
-        for (available in listOf(true, false)) {
-            val text = prompt(available)
+        run {
+            val text = prompt()
             assertTrue(text.contains("SUBTASK GROUPING"))
             assertFalse(text.contains("THIS DEVICE HAS NO SUBTASKS"))
         }
@@ -44,8 +36,8 @@ class ClaudeVoicePromptTest {
 
     @Test
     fun `a long spoken list must come back as one task per item`() {
-        for (available in listOf(true, false)) {
-            val text = prompt(available)
+        run {
+            val text = prompt()
             assertTrue(text.contains("LONG SPOKEN LISTS"))
             assertTrue(text.contains("Return EVERY item as its own task."))
             assertTrue(text.contains("A clarification never replaces tasks."))
@@ -54,7 +46,7 @@ class ClaudeVoicePromptTest {
 
     @Test
     fun `a spoken clock time goes in startTime and the item is headed for the calendar`() {
-        val text = prompt(dayPlanAvailable = false)
+        val text = prompt()
         assertTrue(text.contains("put it\n   in startTime as 24-hour \"HH:mm\" and leave it OUT of the title"))
         assertTrue(text.contains("\"startTime\": \"HH:mm|null\""))
         assertTrue(text.contains("title \"Book ferry for Friday\""))
@@ -90,8 +82,8 @@ class ClaudeVoicePromptTest {
 
     @Test
     fun `both modes get the short suggested list rule and the field in the reply format`() {
-        for (available in listOf(true, false)) {
-            val text = prompt(available)
+        run {
+            val text = prompt()
             assertTrue(text.contains("SUGGESTED LIST: set suggestedListName only"))
             assertTrue(text.contains("at least two other tasks in this request"))
             assertTrue(text.contains("\"suggestedListName\": \"string|null\""))

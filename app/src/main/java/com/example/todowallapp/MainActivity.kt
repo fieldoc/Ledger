@@ -1,5 +1,6 @@
 package com.example.todowallapp
 
+import com.example.todowallapp.ui.components.PhoneDayPlanSheet
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -964,6 +965,24 @@ private fun PhoneModeContent(
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
+    val planPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            phoneViewModel.openDayPlanner()
+        } else {
+            Toast.makeText(context, "Microphone permission required for day planning", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val onPlanDayClickWithPermission: () -> Unit = {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            phoneViewModel.openDayPlanner()
+        } else {
+            planPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    // Loads today's schedule, and picks up a day plan that was waiting for calendar access.
+    LaunchedEffect(calendarAvailable) { phoneViewModel.onCalendarAccessChanged(calendarAvailable) }
 
     val parsedCapture = phoneUiState.parsedCapture
     if (parsedCapture != null) {
@@ -1006,10 +1025,12 @@ private fun PhoneModeContent(
             onTaskToggle = phoneViewModel::toggleTaskCompletion,
             onDeleteTask = phoneViewModel::deleteTask,
             onUndoCompletion = phoneViewModel::undoCompletion,
+            onUndoDayPlan = phoneViewModel::undoDayPlan,
             onRetryPendingCapture = phoneViewModel::retryPendingCapture,
             onRemovePendingCapture = phoneViewModel::removePendingCapture,
             onCameraClick = onCameraClick,
             onVoiceClick = onVoiceClickWithPermission,
+            onPlanDayClick = onPlanDayClickWithPermission,
             onRefreshClick = phoneViewModel::refreshTaskListsWithIndicator,
             onSaveCaptureForRetry = phoneViewModel::saveLastCaptureForRetry,
             onDismissMessage = phoneViewModel::clearMessage,
@@ -1053,5 +1074,26 @@ private fun PhoneModeContent(
         onRequestCalendarAccess = onRequestCalendarAccess,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f,
         onToggleNewList = phoneViewModel::toggleVoiceNewListOffer
+    )
+
+    val dayPlanState by phoneViewModel.dayOrganizerState.collectAsStateWithLifecycle()
+    PhoneDayPlanSheet(
+        visible = phoneUiState.showDayPlanSheet,
+        organizerState = dayPlanState,
+        voiceState = phoneVoiceState,
+        needsCalendarAccess = phoneUiState.dayPlanNeedsCalendar,
+        notice = phoneUiState.dayPlanNotice,
+        onRequestCalendarAccess = onRequestCalendarAccess,
+        onListenAgain = phoneViewModel::listenAgainForDayPlan,
+        onStopListening = phoneViewModel::stopVoiceInput,
+        onAnswer = phoneViewModel::answerDayPlanQuestion,
+        onJustPlan = phoneViewModel::planDayWithoutAnswer,
+        onAdjust = phoneViewModel::adjustDayPlan,
+        onTapBlock = phoneViewModel::tapDayPlanBlock,
+        onAccept = phoneViewModel::acceptDayPlan,
+        onRetryFailed = phoneViewModel::retryFailedDayPlanBlocks,
+        onStartOver = phoneViewModel::startDayPlanOver,
+        onCancel = phoneViewModel::cancelDayPlan,
+        amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
     )
 }

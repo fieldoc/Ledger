@@ -5,7 +5,7 @@ Load when touching `DayOrganizerCoordinator`, `DayOrganizerOverlay`, `DayPlan`, 
 ## Architecture
 
 - **`DayOrganizerCoordinator`** runs a 7-state planning state machine: `Idle → Processing → (AwaitingAnswer → Processing) → PlanReady → Confirming → PartialSuccess / Error`.
-- **Constructor**: `DayOrganizerCoordinator(claudeCaptureRepository, claudeKeyStore, calendarRepository, tasksRepository)` — **no `VoiceCaptureManager`**. The coordinator receives text; it does NOT own voice capture.
+- **Constructor**: `DayOrganizerCoordinator(claudeCaptureRepository, claudeKeyStore, calendarRepository)` — **no `VoiceCaptureManager`**. The coordinator receives text; it does NOT own voice capture.
 - **Entry points**: `generatePlan(transcription, scope, ...)`, `answerQuestion(answerText)`, `planWithoutAnswer()` and `adjustPlan(adjustmentText)`. None of them knows which mode called it, so the phone can drive the same states.
 - **Model**: `DayPlan` = list of `PlanBlock`s with 12 categories, per-block confidence + flexibility, `EnergyProfile` setting.
 - **Claude calls**: the plan and every adjustment use thinking `adaptive` at effort low, `max_tokens` 8000 (settings in `ClaudePrompts.kt`). The coordinator keeps the first plan's system prompt and call settings, and the `user`/`assistant` turns, for adjustments. Details of the call shape are in `voice-pipeline.md`.
@@ -21,3 +21,14 @@ Load when touching `DayOrganizerCoordinator`, `DayOrganizerOverlay`, `DayPlan`, 
 - Accepted plans write events to Google Calendar via `GoogleCalendarRepository`.
 - Plan acceptance: **8-second undo** (`PlanUndoState`) and sets `isDayOrganized` sparkle badge on `ClockHeader`.
 - `recentlyCreatedEventIds` StateFlow drives a 3-second highlight on freshly-written events.
+
+## On the phone
+
+The phone drives the same coordinator as the wall, built in `PhoneCaptureViewModel` from the `AppContainer` repositories. Both modes get the same voice prompt, so "plan my day" works in either.
+
+- **Two ways in.** Saying "plan my day ..." into the voice sheet goes straight to the planner as soon as Claude reads it as a day plan, with no draft to confirm. The Plan my day button on the Today tab listens and sends the words straight to the planner, with no voice parse in between.
+- **Context.** Today's events from the primary calendar, and wake and sleep hours from `WallSettingsRepository`. No weather and no web lookup.
+- **The sheet** (`PhoneDayPlanSheet`) shows each step in turn. First it shows Thinking, then Claude's question if there is one, with a mic to answer, Just plan it and Cancel. Then it shows the plan as a timeline, with existing events greyed and planned blocks highlighted. The first tap on a planned block marks it and a second tap removes it. A mic button changes the plan, and Accept and Cancel sit below. Without calendar access the sheet asks for it first, and the plan carries on once access is granted.
+- **Listening.** Answers and changes borrow the recognizer the same way the wall does. The words go to `answerQuestion` or `adjustPlan` instead of the voice parser, and the parser gets the recognizer back after each one and on Cancel.
+- **Accept** writes the events to the primary calendar and closes the sheet. A snackbar then offers Undo for 8 seconds, and Undo deletes those events. A partial failure keeps the sheet open with "Try those again".
+- **Today's schedule.** The Today tab lists today's remaining events, at most five with all-day events first (`todayScheduleEntries` in `capture/DayPlanTimeline.kt`). It shows only with calendar access and when there are events.

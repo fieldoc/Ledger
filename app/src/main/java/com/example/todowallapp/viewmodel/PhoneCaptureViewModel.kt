@@ -10,7 +10,12 @@ import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.buildVoiceAddOptions
 import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.auth.AuthManager
+import com.example.todowallapp.capture.DayOrganizerCoordinator
+import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.capture.plannerEventLines
+import com.example.todowallapp.data.model.CalendarEvent
+import com.example.todowallapp.data.repository.WallSettingsRepository
 import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
@@ -65,7 +70,17 @@ data class PhoneCaptureUiState(
     val infoMessage: String? = null,
     val undoTask: Task? = null,
     /** When the task lists last loaded successfully (epoch ms), or null before the first sync. */
-    val lastSyncedAtMillis: Long? = null
+    val lastSyncedAtMillis: Long? = null,
+    /** The day planner's sheet is open. */
+    val showDayPlanSheet: Boolean = false,
+    /** The planner sheet is asking for calendar access before it can plan. */
+    val dayPlanNeedsCalendar: Boolean = false,
+    /** A short message from the planner, such as an answer it could not hear. */
+    val dayPlanNotice: String? = null,
+    /** Today's events from the primary calendar; empty without calendar access. */
+    val todayEvents: List<CalendarEvent> = emptyList(),
+    /** How many events an accepted day plan wrote, while its 8-second undo is open. */
+    val planUndoCount: Int? = null
 )
 
 class PhoneCaptureViewModel(
@@ -77,6 +92,7 @@ class PhoneCaptureViewModel(
     private val connectivityMonitor: ConnectivityMonitor,
     private val calendarRepository: CalendarRepository,
     private val authManager: AuthManager,
+    private val wallSettingsRepository: WallSettingsRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -98,6 +114,25 @@ class PhoneCaptureViewModel(
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
         voiceCaptureManager, claudeRepository, claudeKeyStore
     )
+
+    /** The shared day planner, the same one the wall drives. */
+    private val dayOrganizerCoordinator = DayOrganizerCoordinator(
+        claudeCaptureRepository = claudeRepository,
+        claudeKeyStore = claudeKeyStore,
+        calendarRepository = calendarRepository
+    )
+    val dayOrganizerState: StateFlow<DayOrganizerState> = dayOrganizerCoordinator.state
+
+    /** Words that asked for a plan before calendar access was granted, planned once it is. */
+    private var pendingPlanTranscript: String? = null
+
+    private data class PhonePlanUndo(val eventIds: List<String>, val calendarId: String)
+    private var planUndo: PhonePlanUndo? = null
+    private var planUndoTimeoutJob: Job? = null
+
+    /** Wake and sleep hours from the shared settings; the wall's defaults until they load. */
+    private var wakeHour = 7
+    private var sleepHour = 23
 
     private data class PhoneUndoState(val task: Task, val taskListId: String)
     private val _undoState = MutableStateFlow<PhoneUndoState?>(null)
@@ -127,6 +162,46 @@ class PhoneCaptureViewModel(
 
     init {
         loadPendingCaptures()
+        configureVoiceParsing()
+        // The voice parse gets the same context as the wall's, minus weather. It reads the
+        // schedule already loaded for the Today tab rather than fetching the calendar again.
+        voiceParsingCoordinator.configureDayPlanningContext(
+            calendarEventsProvider = { plannerEventLines(_uiState.value.todayEvents) },
+            weatherSummaryProvider = null,
+            wakeHour = wakeHour,
+            sleepHour = sleepHour
+        )
+        viewModelScope.launch {
+            suspendRunCatching { wallSettingsRepository.load() }.onSuccess { settings ->
+                wakeHour = settings.sleepEndHour
+                sleepHour = settings.sleepStartHour
+                voiceParsingCoordinator.wakeHour = wakeHour
+                voiceParsingCoordinator.sleepHour = sleepHour
+            }
+        }
+        // "Plan my day ..." said into the voice sheet goes straight to the planner, with no
+        // draft to confirm first.
+        viewModelScope.launch {
+            voiceCaptureManager.state.collect { state ->
+                if (state is VoiceInputState.Preview &&
+                    state.response.intent == VoiceIntent.DAY_PLAN &&
+                    _uiState.value.showVoiceSheet
+                ) {
+                    val transcript = state.response.rawTranscript
+                    closeVoiceSheet()
+                    startPlanFromTranscript(transcript)
+                }
+            }
+        }
+        viewModelScope.launch {
+            dayOrganizerCoordinator.adjustmentErrors.collect { message ->
+                _uiState.update { it.copy(dayPlanNotice = message) }
+            }
+        }
+    }
+
+    /** Points the recognizer's result at the voice parser. The day planner borrows it while it listens. */
+    private fun configureVoiceParsing() {
         voiceParsingCoordinator.configure(
             scope = viewModelScope,
             listProvider = {
@@ -136,13 +211,6 @@ class PhoneCaptureViewModel(
             },
             taskProvider = { openVoiceTaskRefs(_uiState.value.taskLists) },
             listIdValidator = ::resolveKnownTaskListId
-        )
-        voiceParsingCoordinator.dayPlanAvailable = false
-        voiceParsingCoordinator.configureDayPlanningContext(
-            calendarEventsProvider = { emptyList() },
-            weatherSummaryProvider = null,
-            wakeHour = 7,
-            sleepHour = 23
         )
     }
 
@@ -162,6 +230,7 @@ class PhoneCaptureViewModel(
 
     fun refreshTaskLists() {
         if (!_uiState.value.sessionReady) return
+        refreshTodaySchedule()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
             val result = loadTaskLists()
@@ -188,6 +257,7 @@ class PhoneCaptureViewModel(
 
     fun refreshTaskListsWithIndicator() {
         if (!_uiState.value.sessionReady) return
+        refreshTodaySchedule()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSyncing = true, error = null)
             val result = loadTaskLists()
@@ -418,13 +488,225 @@ class PhoneCaptureViewModel(
                 }
 
                 VoiceIntent.DAY_PLAN -> {
-                    // Day planning is only available in wall mode. Surface a message instead
-                    // of silently dropping the user's utterance.
-                    voiceCaptureManager.setError(
-                        "Day planning is only available in wall mode. Open the wall display to plan your day."
-                    )
+                    // Normally handed to the planner as soon as the parse returns (see init);
+                    // this covers a confirm that gets here first.
+                    val transcript = response.rawTranscript
+                    closeVoiceSheet()
+                    startPlanFromTranscript(transcript)
                 }
             }
+        }
+    }
+
+    // ── Day planner ────────────────────────────────────────────────────
+
+    /** "Plan my day" on the Today tab: opens the planner sheet and listens for what to fit in. */
+    fun openDayPlanner() {
+        if (!isOnline.value) {
+            _uiState.update { it.copy(error = "No internet connection — day planning requires network access.") }
+            return
+        }
+        _uiState.update { it.copy(showDayPlanSheet = true, dayPlanNotice = null) }
+        if (dayOrganizerCoordinator.state.value !is DayOrganizerState.Idle) return
+        pendingPlanTranscript = null
+        if (!authManager.hasCalendarScope()) {
+            _uiState.update { it.copy(dayPlanNeedsCalendar = true) }
+            return
+        }
+        listenForPlanRequest()
+    }
+
+    private fun listenForPlanRequest() {
+        listenForDayPlannerReply { text -> startPlanFromTranscript(text) }
+    }
+
+    /** Hands spoken words to the shared planner, or first asks for calendar access. */
+    private fun startPlanFromTranscript(transcript: String) {
+        _uiState.update { it.copy(showDayPlanSheet = true, dayPlanNotice = null) }
+        if (!authManager.hasCalendarScope()) {
+            pendingPlanTranscript = transcript
+            _uiState.update { it.copy(dayPlanNeedsCalendar = true) }
+            return
+        }
+        pendingPlanTranscript = null
+        _uiState.update { it.copy(dayPlanNeedsCalendar = false) }
+        dayOrganizerCoordinator.generatePlan(
+            transcription = transcript,
+            scope = viewModelScope,
+            listProvider = {
+                _uiState.value.taskLists.map { ExistingListRef(id = it.taskList.id, title = it.taskList.title) }
+            },
+            taskProvider = { openVoiceTaskRefs(_uiState.value.taskLists).take(PLAN_TASK_REF_LIMIT) },
+            eventsProvider = { plannerEventLines(fetchTodayEvents().getOrElse { emptyList() }) },
+            weatherProvider = null,
+            wakeHour = wakeHour,
+            sleepHour = sleepHour
+        )
+    }
+
+    /**
+     * Called with the current calendar access, and again when it changes. Loads or clears the
+     * Today tab's schedule, and picks up a plan that was waiting for access.
+     */
+    fun onCalendarAccessChanged(available: Boolean) {
+        if (!available) {
+            _uiState.update { it.copy(todayEvents = emptyList()) }
+            return
+        }
+        refreshTodaySchedule()
+        val state = _uiState.value
+        if (state.showDayPlanSheet && state.dayPlanNeedsCalendar) {
+            _uiState.update { it.copy(dayPlanNeedsCalendar = false) }
+            val waiting = pendingPlanTranscript
+            if (waiting != null) startPlanFromTranscript(waiting) else listenForPlanRequest()
+        }
+    }
+
+    /** Listens again for whatever the planner is waiting on: the request, the answer or a change. */
+    fun listenAgainForDayPlan() {
+        if (voiceCaptureManager.state.value is VoiceInputState.Error) voiceCaptureManager.resetToIdle()
+        when (dayOrganizerCoordinator.state.value) {
+            is DayOrganizerState.AwaitingAnswer -> answerDayPlanQuestion()
+            is DayOrganizerState.PlanReady -> adjustDayPlan()
+            DayOrganizerState.Idle -> listenForPlanRequest()
+            else -> Unit
+        }
+    }
+
+    /** Mic on the question: the spoken answer goes to the planner. */
+    fun answerDayPlanQuestion() {
+        if (dayOrganizerCoordinator.state.value !is DayOrganizerState.AwaitingAnswer) return
+        listenForDayPlannerReply { text -> dayOrganizerCoordinator.answerQuestion(text) }
+    }
+
+    /** "Just plan it": skips the question and lets Claude plan on its best guess. */
+    fun planDayWithoutAnswer() {
+        _uiState.update { it.copy(dayPlanNotice = null) }
+        dayOrganizerCoordinator.planWithoutAnswer()
+    }
+
+    /** Mic on the plan: the spoken change goes to the planner as an adjustment. */
+    fun adjustDayPlan() {
+        if (dayOrganizerCoordinator.state.value !is DayOrganizerState.PlanReady) return
+        listenForDayPlannerReply { text -> dayOrganizerCoordinator.adjustPlan(text) }
+    }
+
+    /** The first tap on a planned block marks it; a second tap on the same block removes it. */
+    fun tapDayPlanBlock(index: Int) {
+        val state = dayOrganizerCoordinator.state.value as? DayOrganizerState.PlanReady ?: return
+        val block = state.plan.blocks.getOrNull(index) ?: return
+        if (block.isExistingEvent) return
+        if (state.pendingRemoveIndex == index) {
+            dayOrganizerCoordinator.confirmRemoveBlock(index)
+        } else {
+            dayOrganizerCoordinator.setPendingRemove(index)
+        }
+    }
+
+    /** Writes the planned blocks to the primary calendar, closes the sheet and offers Undo. */
+    fun acceptDayPlan() {
+        viewModelScope.launch {
+            dayOrganizerCoordinator.acceptPlan().onSuccess { offerPlanUndo() }
+            // A partial success stays on the sheet so the failed blocks can be tried again.
+            if (dayOrganizerCoordinator.state.value is DayOrganizerState.Idle) closeDayPlanSheet()
+            refreshTodaySchedule()
+        }
+    }
+
+    fun retryFailedDayPlanBlocks() {
+        val state = dayOrganizerCoordinator.state.value as? DayOrganizerState.PartialSuccess ?: return
+        viewModelScope.launch {
+            dayOrganizerCoordinator.retryFailedBlocks(state.failedBlocks).onSuccess { offerPlanUndo() }
+            if (dayOrganizerCoordinator.state.value is DayOrganizerState.Idle) closeDayPlanSheet()
+            refreshTodaySchedule()
+        }
+    }
+
+    /** Opens the 8-second undo for every event the plan wrote. */
+    private fun offerPlanUndo() {
+        val ids = dayOrganizerCoordinator.getLastCreatedEventIds()
+        if (ids.isEmpty()) return
+        planUndo = PhonePlanUndo(ids, dayOrganizerCoordinator.getTargetCalendarId())
+        _uiState.update { it.copy(planUndoCount = ids.size) }
+        planUndoTimeoutJob?.cancel()
+        planUndoTimeoutJob = viewModelScope.launch {
+            delay(PLAN_UNDO_TIMEOUT_MS)
+            planUndo = null
+            _uiState.update { it.copy(planUndoCount = null) }
+        }
+    }
+
+    /** Undo on the snackbar: deletes the events the accepted plan wrote. */
+    fun undoDayPlan() {
+        val undo = planUndo ?: return
+        planUndoTimeoutJob?.cancel()
+        planUndo = null
+        _uiState.update { it.copy(planUndoCount = null) }
+        viewModelScope.launch {
+            var deleted = 0
+            for (eventId in undo.eventIds) {
+                if (calendarRepository.deleteEvent(calendarId = undo.calendarId, eventId = eventId).isSuccess) deleted++
+            }
+            _uiState.update {
+                it.copy(infoMessage = "Removed $deleted event${if (deleted != 1) "s" else ""} from your calendar")
+            }
+            refreshTodaySchedule()
+        }
+    }
+
+    /** "Start over" after a planner error: forgets the conversation and listens again. */
+    fun startDayPlanOver() {
+        dayOrganizerCoordinator.cancel()
+        _uiState.update { it.copy(dayPlanNotice = null) }
+        listenAgainForDayPlan()
+    }
+
+    /** Cancel, Close or a swipe down: drops the plan and gives the recognizer back to the voice parser. */
+    fun cancelDayPlan() {
+        dayOrganizerCoordinator.cancel()
+        voiceCaptureManager.cancel()
+        configureVoiceParsing()
+        closeDayPlanSheet()
+    }
+
+    private fun closeDayPlanSheet() {
+        pendingPlanTranscript = null
+        _uiState.update { it.copy(showDayPlanSheet = false, dayPlanNeedsCalendar = false, dayPlanNotice = null) }
+    }
+
+    /**
+     * Listens once and hands the words to [onText] instead of the voice parser, then gives the
+     * recognizer back to the parser. The same hand-off the wall uses for answers and changes.
+     */
+    private fun listenForDayPlannerReply(onText: (String) -> Unit) {
+        if (!isOnline.value) {
+            _uiState.update { it.copy(dayPlanNotice = "No internet connection — try again when you're online.") }
+            return
+        }
+        val voice = voiceCaptureManager.state.value
+        if (voice is VoiceInputState.Listening || voice is VoiceInputState.Processing) return
+        _uiState.update { it.copy(dayPlanNotice = null) }
+        voiceParsingCoordinator.cancelParse()
+        voiceParsingCoordinator.clearMetadata()
+        voiceCaptureManager.rawResultCallback = { rawText ->
+            configureVoiceParsing()
+            voiceCaptureManager.resetToIdle()
+            onText(rawText)
+        }
+        voiceCaptureManager.startListening()
+    }
+
+    /** Today's events from the primary calendar, or an empty list without calendar access. */
+    private suspend fun fetchTodayEvents(): Result<List<CalendarEvent>> {
+        if (!authManager.hasCalendarScope()) return Result.success(emptyList())
+        val today = LocalDate.now()
+        return calendarRepository.getEventsForDateRange(today, today).map { it[today].orEmpty() }
+    }
+
+    /** Reloads the Today tab's schedule. A failed load keeps what is showing. */
+    fun refreshTodaySchedule() {
+        viewModelScope.launch {
+            fetchTodayEvents().onSuccess { events -> _uiState.update { it.copy(todayEvents = events) } }
         }
     }
 
@@ -716,12 +998,19 @@ class PhoneCaptureViewModel(
     }
 
     override fun onCleared() {
+        dayOrganizerCoordinator.cancel()
         voiceParsingCoordinator.destroy()
         voiceCaptureManager.destroy()
         connectivityMonitor.destroy()
     }
 
     companion object {
+        /** How long Undo stays open after a day plan is accepted. */
+        private const val PLAN_UNDO_TIMEOUT_MS = 8_000L
+
+        /** The most open tasks the planner is shown, the same cap as the wall's. */
+        private const val PLAN_TASK_REF_LIMIT = 40
+
         /** Builds the ViewModel from the app-wide [com.example.todowallapp.di.AppContainer]. */
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -734,7 +1023,8 @@ class PhoneCaptureViewModel(
                     voiceCaptureManager = container.createVoiceCaptureManager(),
                     connectivityMonitor = container.createConnectivityMonitor(),
                     calendarRepository = container.calendarRepository,
-                    authManager = container.authManager
+                    authManager = container.authManager,
+                    wallSettingsRepository = container.wallSettingsRepository
                 )
             }
         }
