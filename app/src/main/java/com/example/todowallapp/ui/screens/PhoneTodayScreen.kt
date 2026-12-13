@@ -7,6 +7,7 @@ import com.example.todowallapp.capture.todayScheduleEntries
 import com.example.todowallapp.capture.ScheduleEntry
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
@@ -351,7 +352,10 @@ private fun ScheduleRow(entry: ScheduleEntry, timeFormat: DateTimeFormatter) {
             text = entry.start?.format(timeFormat) ?: "All day",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(Spacing.xxl * 2),
+            // Grows to fit "10:30 p.m." (Canadian style) instead of wrapping onto two lines.
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.widthIn(min = Spacing.xxl * 2),
         )
         Text(
             text = entry.title,
