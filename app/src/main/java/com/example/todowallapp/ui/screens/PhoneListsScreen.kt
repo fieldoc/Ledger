@@ -1,0 +1,292 @@
+package com.example.todowallapp.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.TaskListWithTasks
+import com.example.todowallapp.ui.components.CollapsibleSection
+import com.example.todowallapp.ui.components.EmptyState
+import com.example.todowallapp.ui.components.GroupDivider
+import com.example.todowallapp.ui.components.GroupedRow
+import com.example.todowallapp.ui.components.ListDot
+import com.example.todowallapp.ui.components.PhoneTaskItem
+import com.example.todowallapp.ui.components.ScreenTitle
+import com.example.todowallapp.ui.components.taskDividerInset
+import com.example.todowallapp.ui.theme.Spacing
+
+private val ListDotSize = 10.dp
+private val ListRowMinHeight = 64.dp
+/** The divider under a list row starts past the colour dot, in line with the title. */
+private val ListRowDividerInset = Spacing.l + ListDotSize + Spacing.m
+
+/** One task in a list page, with how deep it sits under its parents. */
+internal data class TaskRow(val task: Task, val depth: Int)
+
+/**
+ * Lays a list's tasks out as a tree, keeping the order they arrive in (the ViewModel sorts them).
+ * Returns the open part (open top-level tasks with all their subtasks, open subtasks first) and the
+ * completed part (completed top-level tasks with their subtasks). A subtask whose parent is missing
+ * is treated as top-level.
+ */
+internal fun buildTaskTree(tasks: List<Task>): Pair<List<TaskRow>, List<TaskRow>> {
+    val ids = tasks.mapTo(HashSet()) { it.id }
+    val childrenOf = tasks.filter { it.parentId != null && it.parentId in ids }.groupBy { it.parentId }
+    val roots = tasks.filter { it.parentId == null || it.parentId !in ids }
+    val seen = HashSet<String>()
+
+    fun walk(task: Task, depth: Int, out: MutableList<TaskRow>) {
+        if (!seen.add(task.id)) return
+        out += TaskRow(task, depth)
+        val kids = childrenOf[task.id].orEmpty()
+        (kids.filter { !it.isCompleted } + kids.filter { it.isCompleted }).forEach { walk(it, depth + 1, out) }
+    }
+
+    val open = mutableListOf<TaskRow>()
+    val done = mutableListOf<TaskRow>()
+    roots.filter { !it.isCompleted }.forEach { walk(it, 0, open) }
+    roots.filter { it.isCompleted }.forEach { walk(it, 0, done) }
+    return open to done
+}
+
+/**
+ * The Lists tab: every list as a row, or, when [openList] is set, that list's own page.
+ * Back and the tab bar close the page; [PhoneRoot] owns that state.
+ */
+@Composable
+fun PhoneListsScreen(
+    taskLists: List<TaskListWithTasks>,
+    openList: TaskListWithTasks?,
+    onOpenList: (String) -> Unit,
+    onCloseList: () -> Unit,
+    onTaskToggle: (Task) -> Unit,
+    onDeleteTask: (Task) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (openList != null) {
+        ListPage(
+            list = openList,
+            onBack = onCloseList,
+            onTaskToggle = onTaskToggle,
+            onDeleteTask = onDeleteTask,
+            modifier = modifier,
+        )
+    } else {
+        ListsOverview(taskLists = taskLists, onOpenList = onOpenList, modifier = modifier)
+    }
+}
+
+@Composable
+private fun ListsOverview(
+    taskLists: List<TaskListWithTasks>,
+    onOpenList: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val openTotal = taskLists.sumOf { list -> list.tasks.count { !it.isCompleted } }
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = PhoneBottomClearance),
+    ) {
+        item(key = "title") {
+            PhoneGutter { ScreenTitle("Lists", subtitle = countLabel(openTotal, "open task", "open tasks")) }
+        }
+        if (taskLists.isEmpty()) {
+            item(key = "empty") {
+                PhoneGutter {
+                    EmptyState(
+                        title = "No lists yet",
+                        body = "Your Google Tasks lists show up here.",
+                        icon = Icons.Outlined.Checklist,
+                    )
+                }
+            }
+        } else {
+            item(key = "gap") { Spacer(Modifier.height(Spacing.s)) }
+            itemsIndexed(taskLists, key = { _, list -> list.taskList.id }) { index, list ->
+                GroupedRow(index = index, count = taskLists.size, dividerInset = ListRowDividerInset) {
+                    ListRow(list = list, onClick = { onOpenList(list.taskList.id) })
+                }
+            }
+        }
+    }
+}
+
+/** A list: colour dot, title, a peek at its first open task, and how many are open. */
+@Composable
+private fun ListRow(list: TaskListWithTasks, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val open = list.tasks.filter { !it.isCompleted }
+    val peek = (open.firstOrNull { it.parentId == null } ?: open.firstOrNull())?.title ?: "All done"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = ListRowMinHeight)
+            .clickable(onClickLabel = "Open list", onClick = onClick)
+            .padding(start = Spacing.l, end = Spacing.s, top = Spacing.m, bottom = Spacing.m),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ListDot(list.taskList.title, size = ListDotSize)
+        Spacer(Modifier.width(Spacing.m))
+        Column(Modifier.weight(1f)) {
+            Text(
+                list.taskList.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                peek,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (open.isNotEmpty()) {
+            Spacer(Modifier.width(Spacing.s))
+            Text(open.size.toString(), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** One list's page: every open task with its whole tree showing, then the completed ones folded away. */
+@Composable
+private fun ListPage(
+    list: TaskListWithTasks,
+    onBack: () -> Unit,
+    onTaskToggle: (Task) -> Unit,
+    onDeleteTask: (Task) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val tree = remember(list.tasks) { buildTaskTree(list.tasks) }
+    val openRows = tree.first
+    val completedRows = tree.second
+    val openCount = list.tasks.count { !it.isCompleted }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = PhoneBottomClearance),
+    ) {
+        item(key = "title") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = Spacing.xs, end = Spacing.gutter, top = Spacing.s, bottom = Spacing.m),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Spacer(Modifier.width(Spacing.xs))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        list.taskList.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = scheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "$openCount open",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        if (list.tasks.isEmpty()) {
+            item(key = "empty") {
+                PhoneGutter {
+                    EmptyState(
+                        title = "Nothing here",
+                        body = "Tasks you add to this list show up here.",
+                        icon = Icons.Outlined.Checklist,
+                    )
+                }
+            }
+        } else if (openRows.isEmpty()) {
+            item(key = "all_done") {
+                PhoneGutter {
+                    EmptyState(title = "All done", body = "Nothing open in this list.", icon = Icons.Outlined.TaskAlt)
+                }
+            }
+        }
+
+        itemsIndexed(openRows, key = { _, row -> "open_${row.task.id}" }) { index, row ->
+            GroupedRow(index = index, count = openRows.size, dividerInset = taskDividerInset(row.depth)) {
+                PhoneTaskItem(
+                    task = row.task,
+                    onToggle = onTaskToggle,
+                    onDelete = onDeleteTask,
+                    depth = row.depth,
+                    showNotes = true,
+                )
+            }
+        }
+
+        if (completedRows.isNotEmpty()) {
+            item(key = "completed") {
+                CollapsibleSection(
+                    title = "Completed",
+                    summary = countLabel(completedRows.size, "task", "tasks"),
+                    modifier = Modifier.padding(start = Spacing.gutter, end = Spacing.gutter, top = Spacing.l),
+                ) {
+                    // A plain group here: CollapsibleSection already sits inside the gutter.
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(scheme.surfaceContainerLow),
+                    ) {
+                        completedRows.forEachIndexed { index, row ->
+                            key(row.task.id) {
+                                PhoneTaskItem(
+                                    task = row.task,
+                                    onToggle = onTaskToggle,
+                                    onDelete = onDeleteTask,
+                                    depth = row.depth,
+                                )
+                                if (index < completedRows.size - 1) GroupDivider(taskDividerInset(row.depth))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

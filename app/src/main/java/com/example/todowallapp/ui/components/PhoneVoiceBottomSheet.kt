@@ -1,36 +1,29 @@
 package com.example.todowallapp.ui.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
-import com.example.todowallapp.ui.components.WaveformVisualizer
-import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
 
 @Composable
@@ -50,60 +43,49 @@ fun PhoneVoiceBottomSheet(
 ) {
     if (!visible) return
 
-    val colors = LocalWallColors.current
+    val cs = MaterialTheme.colorScheme
+    val isDayPlan = voiceState is VoiceInputState.Preview &&
+        voiceState.response.intent == VoiceIntent.DAY_PLAN
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
-        containerColor = colors.surfaceBlack,
-        contentColor = colors.textPrimary,
-        scrimColor = Color.Black.copy(alpha = 0.85f),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(colors.borderColor.copy(alpha = 0.5f))
-            )
-        }
+        containerColor = cs.surfaceContainerLow
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(20.dp)
-                .padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .padding(horizontal = Spacing.xl)
+                .padding(bottom = Spacing.l),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = when (voiceState) {
-                    is VoiceInputState.Listening -> "Listening..."
-                    VoiceInputState.Processing -> "Thinking..."
-                    is VoiceInputState.Preview -> if (voiceState.response.intent == VoiceIntent.DAY_PLAN) "Day Plan" else "Is this right?"
+                    is VoiceInputState.Listening -> "Listening"
+                    VoiceInputState.Processing -> "Thinking"
+                    is VoiceInputState.Preview -> if (isDayPlan) "Day planning" else "Is this right?"
                     is VoiceInputState.Error -> "Something went wrong"
-                    else -> "Voice Capture"
+                    else -> "Voice capture"
                 },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (voiceState is VoiceInputState.Listening) colors.accentPrimary else colors.textPrimary
+                style = MaterialTheme.typography.titleLarge,
+                color = if (voiceState is VoiceInputState.Listening) cs.primary else cs.onSurface
             )
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp),
+                    .heightIn(min = 140.dp),
                 contentAlignment = Alignment.Center
             ) {
                 when (voiceState) {
                     VoiceInputState.Idle -> {
                         Text(
-                            text = "Speak naturally \u2014 tap Stop when done",
+                            text = "Tap Start listening, then speak naturally.",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = colors.textSecondary,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            color = cs.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
 
@@ -116,71 +98,47 @@ fun PhoneVoiceBottomSheet(
                     }
 
                     VoiceInputState.Processing -> {
-                        CircularProgressIndicator(color = colors.accentPrimary)
+                        CircularProgressIndicator(color = cs.primary)
                     }
 
                     is VoiceInputState.Preview -> {
-                        Surface(
-                            color = if (voiceState.response.intent == VoiceIntent.DAY_PLAN)
-                                colors.accentPrimary.copy(alpha = 0.08f)
-                            else if (voiceState.clarification != null)
-                                colors.urgencyDueSoon.copy(alpha = 0.1f)
-                            else colors.surfaceCard,
-                            shape = RoundedCornerShape(20.dp),
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (voiceState.response.intent == VoiceIntent.DAY_PLAN)
-                                    colors.accentPrimary.copy(alpha = 0.4f)
-                                else if (voiceState.clarification != null)
-                                    colors.urgencyDueSoon.copy(alpha = 0.4f)
-                                else colors.accentPrimary.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        if (isDayPlan) {
+                            Text(
+                                text = "Day planning is only on the wall display.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = cs.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            val clarificationText = voiceState.clarification
+                            Surface(
+                                color = if (clarificationText != null) cs.tertiaryContainer else cs.surfaceContainerHigh,
+                                contentColor = if (clarificationText != null) cs.onTertiaryContainer else cs.onSurface,
+                                shape = MaterialTheme.shapes.large,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                if (voiceState.response.intent == VoiceIntent.DAY_PLAN) {
-                                    Text(
-                                        text = "Day Planning",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = colors.accentPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "\"${voiceState.response.rawTranscript}\"",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.textSecondary,
-                                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                } else {
-                                    val clarificationText = voiceState.clarification
+                                Column(
+                                    modifier = Modifier.padding(Spacing.l),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(Spacing.s)
+                                ) {
                                     if (clarificationText != null) {
                                         Text(
                                             text = clarificationText,
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = colors.accentPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                            textAlign = TextAlign.Center
                                         )
                                         Text(
                                             text = "\"${voiceState.transcribedText}\"",
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = colors.textSecondary,
-                                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                            fontStyle = FontStyle.Italic,
+                                            textAlign = TextAlign.Center
                                         )
                                     } else {
                                         Text(
                                             text = voiceState.transcribedText,
                                             style = MaterialTheme.typography.titleLarge,
-                                            color = colors.textPrimary,
-                                            fontWeight = FontWeight.Medium,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                            textAlign = TextAlign.Center
                                         )
                                     }
                                 }
@@ -191,77 +149,45 @@ fun PhoneVoiceBottomSheet(
                     is VoiceInputState.Error -> {
                         Text(
                             text = voiceState.message,
-                            color = colors.urgencyOverdue,
                             style = MaterialTheme.typography.bodyMedium,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            color = cs.error,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             }
 
-            // High-end Action Pill Row
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 when (voiceState) {
                     VoiceInputState.Idle -> {
-                        ActionPill(
-                            label = "Start Listening",
-                            onClick = onStartListening,
-                            primary = true,
-                            modifier = Modifier.weight(1f)
-                        )
+                        SheetMainButton("Start listening", onStartListening)
                     }
 
                     is VoiceInputState.Listening -> {
-                        ActionPill(
-                            label = "Stop",
-                            onClick = onStopListening,
-                            primary = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ActionPill(
-                            label = "Cancel",
-                            onClick = onCancelListening,
-                            modifier = Modifier.weight(0.5f)
-                        )
+                        SheetMainButton("Stop", onStopListening)
+                        TextButton(onClick = onCancelListening) { Text("Cancel") }
                     }
 
                     VoiceInputState.Processing -> {
-                        ActionPill(
-                            label = "Cancel",
-                            onClick = onCancelListening,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        TextButton(onClick = onCancelListening) { Text("Cancel") }
                     }
 
                     is VoiceInputState.Preview -> {
-                        ActionPill(
-                            label = if (voiceState.response.intent == VoiceIntent.DAY_PLAN) "Start Planning" else "Add Task",
-                            onClick = { onConfirm(null) },
-                            primary = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ActionPill(
-                            label = "Retry",
-                            onClick = onStartListening,
-                            modifier = Modifier.weight(0.6f)
-                        )
+                        if (isDayPlan) {
+                            SheetMainButton("Close", onDismiss)
+                        } else {
+                            SheetMainButton("Add task") { onConfirm(null) }
+                            TextButton(onClick = onStartListening) { Text("Retry") }
+                        }
                     }
 
                     is VoiceInputState.Error -> {
-                        ActionPill(
-                            label = "Retry",
-                            onClick = if (voiceState.canRetry) onRetryParse else onStartListening,
-                            primary = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ActionPill(
-                            label = "Dismiss",
-                            onClick = onDismissError,
-                            modifier = Modifier.weight(0.6f)
-                        )
+                        SheetMainButton("Retry", if (voiceState.canRetry) onRetryParse else onStartListening)
+                        TextButton(onClick = onDismissError) { Text("Dismiss") }
                     }
                 }
             }
@@ -269,31 +195,10 @@ fun PhoneVoiceBottomSheet(
     }
 }
 
+/** The one filled button of a sheet state. */
 @Composable
-private fun ActionPill(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    primary: Boolean = false
-) {
-    val colors = LocalWallColors.current
-    Surface(
-        modifier = modifier
-            .height(56.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        color = if (primary) colors.accentPrimary else colors.surfaceCard,
-        shape = CircleShape,
-        border = if (primary) null else BorderStroke(1.dp, colors.borderColor.copy(alpha = 0.5f))
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (primary) colors.surfaceBlack else colors.textPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        }
+private fun SheetMainButton(label: String, onClick: () -> Unit) {
+    Button(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Text(label)
     }
 }
-

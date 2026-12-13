@@ -38,6 +38,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.theme.WallShapes
@@ -147,7 +148,12 @@ fun PromotionSheet(
                 Text(
                     text = state.taskTitle,
                     style = MaterialTheme.typography.titleLarge,
-                    color = colors.textPrimary
+                    color = colors.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp)
                 )
                 Text(
                     text = "Close",

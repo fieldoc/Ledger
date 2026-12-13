@@ -953,6 +953,7 @@ fun CalendarScreen(
         onConfirmRemoveBlock = onConfirmRemoveBlock,
         taskNameById = taskNameById,
         voiceState = voiceState,
+        voicePreviewFocus = voicePreviewFocus,
         voiceErrorFocus = voiceErrorFocus,
         onStopVoice = onStopVoice,
         onConfirmVoice = onConfirmVoice,

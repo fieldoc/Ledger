@@ -56,14 +56,191 @@ private fun buildQuickPatterns(taskDueDate: LocalDate?): List<QuickPattern> {
     )
 }
 
-private enum class PickerScreen { QUICK, CUSTOM }
+enum class RecurrencePickerScreen { QUICK, CUSTOM }
+
+/** Rows of the Custom screen, top to bottom. ANCHOR is absent for daily rules. */
+enum class RecurrenceCustomRow { FREQUENCY, INTERVAL, ANCHOR, SAVE, BACK }
+
+/**
+ * Picker state hoisted out of the overlay so the wall's key handler can drive it
+ * with the encoder's three inputs (rotate one way, rotate the other, click),
+ * while touch callbacks in the overlay mutate the same object.
+ *
+ * Quick screen rows: the quick patterns, then Custom, then Cancel.
+ * Custom screen rows: Repeat, Every, On (weekly and monthly only), Save, Back.
+ * Clicking a field row toggles "adjust" mode, where rotating changes its value.
+ */
+class RecurrencePickerState {
+    var screen by mutableStateOf(RecurrencePickerScreen.QUICK)
+        private set
+    var quickIndex by mutableIntStateOf(0)
+        private set
+    var customIndex by mutableIntStateOf(0)
+        private set
+    var adjusting by mutableStateOf(false)
+        private set
+
+    var frequency by mutableStateOf(RecurrenceFrequency.WEEKLY)
+        private set
+    var interval by mutableIntStateOf(1)
+        private set
+    var anchorDay by mutableStateOf(LocalDate.now().dayOfWeek)
+        private set
+    var anchorDayOfMonth by mutableIntStateOf(LocalDate.now().dayOfMonth)
+        private set
+
+    private var quickRules: List<RecurrenceRule> = buildQuickPatterns(null).map { it.rule }
+
+    /** Number of quick rows: patterns + Custom + Cancel. */
+    private val quickRowCount: Int get() = quickRules.size + 2
+
+    val customRows: List<RecurrenceCustomRow>
+        get() = if (frequency == RecurrenceFrequency.DAILY) {
+            listOf(
+                RecurrenceCustomRow.FREQUENCY,
+                RecurrenceCustomRow.INTERVAL,
+                RecurrenceCustomRow.SAVE,
+                RecurrenceCustomRow.BACK
+            )
+        } else {
+            RecurrenceCustomRow.entries.toList()
+        }
+
+    val focusedCustomRow: RecurrenceCustomRow
+        get() = customRows.getOrElse(customIndex) { RecurrenceCustomRow.BACK }
+
+    /** Call every time the picker opens, so it starts fresh for the chosen task. */
+    fun reset(currentRule: RecurrenceRule?, taskDueDate: LocalDate?) {
+        quickRules = buildQuickPatterns(taskDueDate).map { it.rule }
+        screen = RecurrencePickerScreen.QUICK
+        quickIndex = 0
+        customIndex = 0
+        adjusting = false
+        frequency = currentRule?.frequency ?: RecurrenceFrequency.WEEKLY
+        interval = currentRule?.interval ?: 1
+        anchorDay = currentRule?.anchor?.let { runCatching { DayOfWeek.valueOf(it) }.getOrNull() }
+            ?: LocalDate.now().dayOfWeek
+        anchorDayOfMonth = currentRule?.anchor?.toIntOrNull() ?: LocalDate.now().dayOfMonth
+    }
+
+    fun openCustom() {
+        screen = RecurrencePickerScreen.CUSTOM
+        customIndex = 0
+        adjusting = false
+    }
+
+    fun backToQuick() {
+        screen = RecurrencePickerScreen.QUICK
+        quickIndex = quickRules.size // land back on the Custom row
+        adjusting = false
+    }
+
+    /** Touch path: a tap on a field's arrows focuses that row and steps its value. */
+    fun stepField(row: RecurrenceCustomRow, delta: Int) {
+        val index = customRows.indexOf(row)
+        if (index >= 0) customIndex = index
+        adjusting = false
+        applyStep(row, delta)
+    }
+
+    fun buildCustomRule(): RecurrenceRule {
+        val anchor = when (frequency) {
+            RecurrenceFrequency.WEEKLY -> anchorDay.name
+            RecurrenceFrequency.MONTHLY -> anchorDayOfMonth.toString()
+            RecurrenceFrequency.DAILY -> null
+        }
+        return RecurrenceRule(frequency, interval, anchor)
+    }
+
+    /**
+     * Encoder rotation. [delta] is +1 for "next" (down the list) and -1 for "previous".
+     * In adjust mode it steps the focused field's value instead of moving focus.
+     */
+    fun rotate(delta: Int) {
+        when (screen) {
+            RecurrencePickerScreen.QUICK -> {
+                quickIndex = (quickIndex + delta).coerceIn(0, quickRowCount - 1)
+            }
+            RecurrencePickerScreen.CUSTOM -> {
+                if (adjusting) {
+                    applyStep(focusedCustomRow, delta)
+                } else {
+                    customIndex = (customIndex + delta).coerceIn(0, customRows.size - 1)
+                }
+            }
+        }
+    }
+
+    /** Encoder click: activates the focused row exactly as a tap would. */
+    fun click(onSelectRule: (RecurrenceRule) -> Unit, onDismiss: () -> Unit) {
+        when (screen) {
+            RecurrencePickerScreen.QUICK -> {
+                val rule = quickRules.getOrNull(quickIndex)
+                when {
+                    rule != null -> onSelectRule(rule)
+                    quickIndex == quickRules.size -> openCustom()
+                    else -> onDismiss() // Cancel
+                }
+            }
+            RecurrencePickerScreen.CUSTOM -> {
+                when (focusedCustomRow) {
+                    RecurrenceCustomRow.FREQUENCY,
+                    RecurrenceCustomRow.INTERVAL,
+                    RecurrenceCustomRow.ANCHOR -> adjusting = !adjusting
+                    RecurrenceCustomRow.SAVE -> onSelectRule(buildCustomRule())
+                    RecurrenceCustomRow.BACK -> backToQuick()
+                }
+            }
+        }
+    }
+
+    private fun applyStep(row: RecurrenceCustomRow, delta: Int) {
+        val up = delta > 0
+        when (row) {
+            RecurrenceCustomRow.FREQUENCY -> {
+                frequency = if (up) {
+                    when (frequency) {
+                        RecurrenceFrequency.DAILY -> RecurrenceFrequency.WEEKLY
+                        RecurrenceFrequency.WEEKLY -> RecurrenceFrequency.MONTHLY
+                        RecurrenceFrequency.MONTHLY -> RecurrenceFrequency.DAILY
+                    }
+                } else {
+                    when (frequency) {
+                        RecurrenceFrequency.DAILY -> RecurrenceFrequency.MONTHLY
+                        RecurrenceFrequency.WEEKLY -> RecurrenceFrequency.DAILY
+                        RecurrenceFrequency.MONTHLY -> RecurrenceFrequency.WEEKLY
+                    }
+                }
+            }
+            RecurrenceCustomRow.INTERVAL -> {
+                interval = if (up) (interval + 1).coerceAtMost(12) else (interval - 1).coerceAtLeast(1)
+            }
+            RecurrenceCustomRow.ANCHOR -> when (frequency) {
+                RecurrenceFrequency.WEEKLY -> {
+                    anchorDay = DayOfWeek.entries[(anchorDay.ordinal + if (up) 1 else 6) % 7]
+                }
+                RecurrenceFrequency.MONTHLY -> {
+                    anchorDayOfMonth = if (up) {
+                        (anchorDayOfMonth % 31) + 1
+                    } else {
+                        if (anchorDayOfMonth == 1) 31 else anchorDayOfMonth - 1
+                    }
+                }
+                RecurrenceFrequency.DAILY -> Unit
+            }
+            RecurrenceCustomRow.SAVE, RecurrenceCustomRow.BACK -> Unit
+        }
+        // A frequency change can drop the ANCHOR row; keep focus in range.
+        customIndex = customIndex.coerceIn(0, customRows.size - 1)
+    }
+}
 
 @Composable
 fun RecurrencePickerOverlay(
     visible: Boolean,
     currentRule: RecurrenceRule?,
     taskDueDate: LocalDate?,
-    selectedIndex: Int,
+    state: RecurrencePickerState,
     onSelectRule: (RecurrenceRule) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -72,7 +249,6 @@ fun RecurrencePickerOverlay(
 
     val colors = LocalWallColors.current
     val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
-    var screen by remember { mutableStateOf(PickerScreen.QUICK) }
 
     Box(
         modifier = Modifier
@@ -89,20 +265,18 @@ fun RecurrencePickerOverlay(
                 .padding(vertical = 8.dp)
                 .semantics { dialog() }
         ) {
-            when (screen) {
-                PickerScreen.QUICK -> QuickPickerContent(
+            when (state.screen) {
+                RecurrencePickerScreen.QUICK -> QuickPickerContent(
                     taskDueDate = taskDueDate,
                     currentRule = currentRule,
-                    selectedIndex = selectedIndex,
+                    selectedIndex = state.quickIndex,
                     onSelectRule = onSelectRule,
-                    onCustom = { screen = PickerScreen.CUSTOM },
+                    onCustom = { state.openCustom() },
                     onDismiss = onDismiss
                 )
-                PickerScreen.CUSTOM -> CustomPickerContent(
-                    currentRule = currentRule,
-                    onSelectRule = onSelectRule,
-                    onBack = { screen = PickerScreen.QUICK },
-                    onDismiss = onDismiss
+                RecurrencePickerScreen.CUSTOM -> CustomPickerContent(
+                    state = state,
+                    onSelectRule = onSelectRule
                 )
             }
         }
@@ -146,7 +320,7 @@ private fun QuickPickerContent(
     )
 
     PickerItem(
-        label = "Custom\u2026",
+        label = "Custom…",
         isSelected = selectedIndex == patterns.size,
         isCurrent = false,
         onClick = onCustom
@@ -167,29 +341,12 @@ private fun QuickPickerContent(
 
 @Composable
 private fun CustomPickerContent(
-    currentRule: RecurrenceRule?,
-    onSelectRule: (RecurrenceRule) -> Unit,
-    onBack: () -> Unit,
-    onDismiss: () -> Unit
+    state: RecurrencePickerState,
+    onSelectRule: (RecurrenceRule) -> Unit
 ) {
     val colors = LocalWallColors.current
-    var frequency by remember {
-        mutableStateOf(currentRule?.frequency ?: RecurrenceFrequency.WEEKLY)
-    }
-    var interval by remember {
-        mutableIntStateOf(currentRule?.interval ?: 1)
-    }
-    var anchorDay by remember {
-        mutableStateOf(
-            currentRule?.anchor?.let { runCatching { DayOfWeek.valueOf(it) }.getOrNull() }
-                ?: LocalDate.now().dayOfWeek
-        )
-    }
-    var anchorDayOfMonth by remember {
-        mutableIntStateOf(
-            currentRule?.anchor?.toIntOrNull() ?: LocalDate.now().dayOfMonth
-        )
-    }
+    val focused = state.focusedCustomRow
+    val frequency = state.frequency
 
     Text(
         text = "Custom Recurrence",
@@ -205,49 +362,42 @@ private fun CustomPickerContent(
     CustomField(
         label = "Repeat",
         value = frequency.name.lowercase().replaceFirstChar { it.uppercase() },
-        onCycleUp = {
-            frequency = when (frequency) {
-                RecurrenceFrequency.DAILY -> RecurrenceFrequency.WEEKLY
-                RecurrenceFrequency.WEEKLY -> RecurrenceFrequency.MONTHLY
-                RecurrenceFrequency.MONTHLY -> RecurrenceFrequency.DAILY
-            }
-        },
-        onCycleDown = {
-            frequency = when (frequency) {
-                RecurrenceFrequency.DAILY -> RecurrenceFrequency.MONTHLY
-                RecurrenceFrequency.WEEKLY -> RecurrenceFrequency.DAILY
-                RecurrenceFrequency.MONTHLY -> RecurrenceFrequency.WEEKLY
-            }
-        }
+        isSelected = focused == RecurrenceCustomRow.FREQUENCY,
+        isAdjusting = focused == RecurrenceCustomRow.FREQUENCY && state.adjusting,
+        onCycleUp = { state.stepField(RecurrenceCustomRow.FREQUENCY, 1) },
+        onCycleDown = { state.stepField(RecurrenceCustomRow.FREQUENCY, -1) }
     )
 
     // Interval selector
     CustomField(
         label = "Every",
-        value = "$interval ${frequencyUnit(frequency, interval)}",
-        onCycleUp = { interval = (interval + 1).coerceAtMost(12) },
-        onCycleDown = { interval = (interval - 1).coerceAtLeast(1) }
+        value = "${state.interval} ${frequencyUnit(frequency, state.interval)}",
+        isSelected = focused == RecurrenceCustomRow.INTERVAL,
+        isAdjusting = focused == RecurrenceCustomRow.INTERVAL && state.adjusting,
+        onCycleUp = { state.stepField(RecurrenceCustomRow.INTERVAL, 1) },
+        onCycleDown = { state.stepField(RecurrenceCustomRow.INTERVAL, -1) }
     )
 
     // Anchor selector (context-dependent)
-    when (frequency) {
-        RecurrenceFrequency.WEEKLY -> {
-            CustomField(
-                label = "On",
-                value = anchorDay.name.lowercase().replaceFirstChar { it.uppercase() },
-                onCycleUp = { anchorDay = DayOfWeek.entries[(anchorDay.ordinal + 1) % 7] },
-                onCycleDown = { anchorDay = DayOfWeek.entries[(anchorDay.ordinal + 6) % 7] }
-            )
+    val anchorLabel = when (frequency) {
+        RecurrenceFrequency.WEEKLY -> "On"
+        RecurrenceFrequency.MONTHLY -> "On day"
+        RecurrenceFrequency.DAILY -> null // no anchor needed
+    }
+    if (anchorLabel != null) {
+        val anchorValue = if (frequency == RecurrenceFrequency.WEEKLY) {
+            state.anchorDay.name.lowercase().replaceFirstChar { it.uppercase() }
+        } else {
+            "${state.anchorDayOfMonth}"
         }
-        RecurrenceFrequency.MONTHLY -> {
-            CustomField(
-                label = "On day",
-                value = "$anchorDayOfMonth",
-                onCycleUp = { anchorDayOfMonth = (anchorDayOfMonth % 31) + 1 },
-                onCycleDown = { anchorDayOfMonth = if (anchorDayOfMonth == 1) 31 else anchorDayOfMonth - 1 }
-            )
-        }
-        RecurrenceFrequency.DAILY -> { /* no anchor needed */ }
+        CustomField(
+            label = anchorLabel,
+            value = anchorValue,
+            isSelected = focused == RecurrenceCustomRow.ANCHOR,
+            isAdjusting = focused == RecurrenceCustomRow.ANCHOR && state.adjusting,
+            onCycleUp = { state.stepField(RecurrenceCustomRow.ANCHOR, 1) },
+            onCycleDown = { state.stepField(RecurrenceCustomRow.ANCHOR, -1) }
+        )
     }
 
     Spacer(modifier = Modifier.height(8.dp))
@@ -256,24 +406,17 @@ private fun CustomPickerContent(
     // Save
     PickerItem(
         label = "Save",
-        isSelected = false,
+        isSelected = focused == RecurrenceCustomRow.SAVE,
         isCurrent = false,
-        onClick = {
-            val anchor = when (frequency) {
-                RecurrenceFrequency.WEEKLY -> anchorDay.name
-                RecurrenceFrequency.MONTHLY -> anchorDayOfMonth.toString()
-                RecurrenceFrequency.DAILY -> null
-            }
-            onSelectRule(RecurrenceRule(frequency, interval, anchor))
-        }
+        onClick = { onSelectRule(state.buildCustomRule()) }
     )
 
     // Back
     PickerItem(
         label = "Back",
-        isSelected = false,
+        isSelected = focused == RecurrenceCustomRow.BACK,
         isCurrent = false,
-        onClick = onBack
+        onClick = { state.backToQuick() }
     )
 }
 
@@ -307,7 +450,7 @@ private fun PickerItem(
         )
         if (isCurrent) {
             Text(
-                text = "\u2713",
+                text = "✓",
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.accentPrimary
             )
@@ -315,17 +458,33 @@ private fun PickerItem(
     }
 }
 
+/**
+ * A stepper row. Focus uses the same tinted background as [PickerItem]; adjust mode
+ * paints the value and its arrows in the accent colour, so it is clear that rotating
+ * now changes the value rather than moving between rows.
+ */
 @Composable
 private fun CustomField(
     label: String,
     value: String,
+    isSelected: Boolean,
+    isAdjusting: Boolean,
     onCycleUp: () -> Unit,
     onCycleDown: () -> Unit
 ) {
     val colors = LocalWallColors.current
+    val rowBackground by animateColorAsState(
+        targetValue = if (isSelected) colors.accentPrimary.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(WallAnimations.SHORT),
+        label = "customFieldRow"
+    )
+    val valueColor = if (isAdjusting) colors.accentPrimary else colors.textPrimary
+    val arrowColor = if (isAdjusting) colors.accentPrimary else colors.textMuted
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .background(rowBackground)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -333,27 +492,27 @@ private fun CustomField(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium,
-            color = colors.textSecondary
+            color = if (isSelected) colors.textPrimary else colors.textSecondary
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "\u25C0",
+                text = "◀",
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.textMuted,
+                color = arrowColor,
                 modifier = Modifier.clickable(onClick = onCycleDown)
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodyLarge,
-                color = colors.textPrimary
+                color = valueColor
             )
             Text(
-                text = "\u25B6",
+                text = "▶",
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.textMuted,
+                color = arrowColor,
                 modifier = Modifier.clickable(onClick = onCycleUp)
             )
         }

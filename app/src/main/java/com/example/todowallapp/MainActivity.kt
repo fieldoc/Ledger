@@ -50,7 +50,6 @@ import com.example.todowallapp.data.repository.WeatherRepository
 import com.example.todowallapp.di.AppContainer
 import com.example.todowallapp.security.WeatherKeyStore
 import com.example.todowallapp.ui.components.PageIndicator
-import com.example.todowallapp.ui.components.PhoneSettingsSheet
 import com.example.todowallapp.ui.components.PhoneVoiceBottomSheet
 import com.example.todowallapp.ui.components.PromotionSheet
 import com.example.todowallapp.ui.components.PromotionSheetState
@@ -58,7 +57,8 @@ import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.ui.screens.CalendarScreen
 import com.example.todowallapp.ui.screens.ModeSelectorScreen
 import com.example.todowallapp.ui.screens.ParsedCapturePreviewScreen
-import com.example.todowallapp.ui.screens.PhoneHomeScreen
+import com.example.todowallapp.ui.screens.PhoneRoot
+import com.example.todowallapp.ui.screens.PhoneSettingsScreen
 import com.example.todowallapp.ui.screens.SignInScreen
 import com.example.todowallapp.ui.screens.TaskWallScreen
 import com.example.todowallapp.ui.theme.LocalWallColors
@@ -793,39 +793,64 @@ private fun PhoneModeContent(
             onAddAll = phoneViewModel::commitParsedCapture
         )
     } else {
-        PhoneHomeScreen(
+        // Settings is now a tab inside PhoneRoot, so showPhoneSettings and its two callbacks
+        // are no longer read here; they stay in the signature until the call site drops them.
+        val isOnline by phoneViewModel.isOnline.collectAsStateWithLifecycle()
+        val onCameraClick: () -> Unit = camera@{
+            if (activity == null) return@camera
+            val availability = scannerRepository.checkPlayServicesAvailability(activity)
+            if (!availability.isAvailable) {
+                if (availability.canResolveInUi) {
+                    scannerRepository.showPlayServicesResolutionDialog(activity)
+                } else {
+                    Toast.makeText(activity, availability.message ?: "Scanner unavailable", Toast.LENGTH_SHORT).show()
+                }
+                return@camera
+            }
+            scope.launch {
+                scannerRepository.createScanIntentSender(activity).fold(
+                    onSuccess = onLaunchScanner,
+                    onFailure = { error ->
+                        Toast.makeText(activity, "Scanner failed: ${error.message ?: "unknown error"}", Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
+        PhoneRoot(
             uiState = phoneUiState,
+            isOnline = isOnline,
             onTaskToggle = phoneViewModel::toggleTaskCompletion,
+            onDeleteTask = phoneViewModel::deleteTask,
+            onUndoCompletion = phoneViewModel::undoCompletion,
             onRetryPendingCapture = phoneViewModel::retryPendingCapture,
             onRemovePendingCapture = phoneViewModel::removePendingCapture,
-            onCameraClick = {
-                if (activity == null) return@PhoneHomeScreen
-                val availability = scannerRepository.checkPlayServicesAvailability(activity)
-                if (!availability.isAvailable) {
-                    if (availability.canResolveInUi) {
-                        scannerRepository.showPlayServicesResolutionDialog(activity)
-                    } else {
-                        Toast.makeText(activity, availability.message ?: "Scanner unavailable", Toast.LENGTH_SHORT).show()
-                    }
-                    return@PhoneHomeScreen
-                }
-                scope.launch {
-                    scannerRepository.createScanIntentSender(activity).fold(
-                        onSuccess = onLaunchScanner,
-                        onFailure = { error ->
-                            Toast.makeText(activity, "Scanner failed: ${error.message ?: "unknown error"}", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                }
-            },
+            onCameraClick = onCameraClick,
             onVoiceClick = onVoiceClickWithPermission,
             onRefreshClick = phoneViewModel::refreshTaskListsWithIndicator,
-            onSettingsClick = onShowPhoneSettings,
             onSaveCaptureForRetry = phoneViewModel::saveLastCaptureForRetry,
             onDismissMessage = phoneViewModel::clearMessage,
-            onToggleListExpanded = phoneViewModel::toggleListExpanded,
-            onDeleteTask = phoneViewModel::deleteTask,
-            onUndoCompletion = phoneViewModel::undoCompletion
+            settingsContent = { settingsModifier ->
+                PhoneSettingsScreen(
+                    themeMode = themeMode,
+                    syncIntervalMinutes = syncIntervalMinutes,
+                    claudeKeyPresent = phoneUiState.claudeKeyPresent,
+                    isValidatingKey = phoneUiState.isValidatingKey,
+                    error = phoneUiState.error,
+                    weatherLocation = weatherLocation,
+                    weatherApiKeyPresent = weatherApiKeyPresent,
+                    onThemeModeChange = onThemeModeChange,
+                    onSyncIntervalChange = onSyncIntervalChange,
+                    onSaveClaudeKey = phoneViewModel::validateAndSaveClaudeKey,
+                    onClearClaudeKey = phoneViewModel::clearClaudeKey,
+                    onSaveWeatherLocation = onSaveWeatherLocation,
+                    onSaveWeatherApiKey = onSaveWeatherApiKey,
+                    onClearWeatherApiKey = onClearWeatherApiKey,
+                    onSearchCities = onSearchCities,
+                    onSwitchMode = onSwitchMode,
+                    onSignOut = onSignOut,
+                    modifier = settingsModifier
+                )
+            }
         )
     }
 
@@ -840,33 +865,5 @@ private fun PhoneModeContent(
         onRetryParse = phoneViewModel::retryVoiceParse,
         onDismissError = phoneViewModel::dismissVoiceError,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
-    )
-
-    PhoneSettingsSheet(
-        visible = showPhoneSettings,
-        themeMode = themeMode,
-        syncIntervalMinutes = syncIntervalMinutes,
-        claudeKeyPresent = phoneUiState.claudeKeyPresent,
-        isValidatingKey = phoneUiState.isValidatingKey,
-        error = phoneUiState.error,
-        weatherLocation = weatherLocation,
-        weatherApiKeyPresent = weatherApiKeyPresent,
-        onDismiss = onHidePhoneSettings,
-        onThemeModeChange = onThemeModeChange,
-        onSyncIntervalChange = onSyncIntervalChange,
-        onSaveClaudeKey = phoneViewModel::validateAndSaveClaudeKey,
-        onClearClaudeKey = phoneViewModel::clearClaudeKey,
-        onSaveWeatherLocation = onSaveWeatherLocation,
-        onSaveWeatherApiKey = onSaveWeatherApiKey,
-        onClearWeatherApiKey = onClearWeatherApiKey,
-        onSearchCities = onSearchCities,
-        onSwitchMode = {
-            onHidePhoneSettings()
-            onSwitchMode()
-        },
-        onSignOut = {
-            onHidePhoneSettings()
-            onSignOut()
-        }
     )
 }

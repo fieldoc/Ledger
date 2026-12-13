@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -60,7 +62,10 @@ fun TaskPickerOverlay(
     if (!visible) return
 
     val shape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
+    val configuration = LocalConfiguration.current
+    // Landscape wall tablet is only about 600 dp tall, so give the list more of it.
+    val heightFraction = if (configuration.screenWidthDp > configuration.screenHeightDp) 0.85f else 0.6f
+    val maxHeight = (configuration.screenHeightDp * heightFraction).dp
 
     // Build accordion flat list: all headers visible, only expanded list's tasks shown
     val flatItems = remember(tasksByList, expandedListIndex) {
@@ -72,6 +77,14 @@ fun TaskPickerOverlay(
                     tasks.forEach { add(PickerItem.TaskRow(it)) }
                 }
             }
+        }
+    }
+
+    val listState = rememberLazyListState()
+    // flatItems index is the same as focusedIndex (headers and task rows share one list), so no mapping is needed.
+    LaunchedEffect(focusedIndex, flatItems.size) {
+        if (flatItems.isNotEmpty()) {
+            listState.animateScrollToItem(focusedIndex.coerceIn(0, flatItems.lastIndex))
         }
     }
 
@@ -112,6 +125,7 @@ fun TaskPickerOverlay(
             }
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false),

@@ -61,7 +61,9 @@ data class PhoneCaptureUiState(
     val showVoiceSheet: Boolean = false,
     val error: String? = null,
     val infoMessage: String? = null,
-    val undoTask: Task? = null
+    val undoTask: Task? = null,
+    /** When the task lists last loaded successfully (epoch ms), or null before the first sync. */
+    val lastSyncedAtMillis: Long? = null
 )
 
 class PhoneCaptureViewModel(
@@ -170,7 +172,8 @@ class PhoneCaptureViewModel(
                         taskLists = loaded,
                         isLoading = false,
                         isSyncing = false,
-                        claudeKeyPresent = claudeKeyStore.hasApiKey()
+                        claudeKeyPresent = claudeKeyStore.hasApiKey(),
+                        lastSyncedAtMillis = System.currentTimeMillis()
                     )
                 },
                 onFailure = { error ->
@@ -194,7 +197,8 @@ class PhoneCaptureViewModel(
                     _uiState.value = _uiState.value.copy(
                         taskLists = loaded,
                         isSyncing = false,
-                        claudeKeyPresent = claudeKeyStore.hasApiKey()
+                        claudeKeyPresent = claudeKeyStore.hasApiKey(),
+                        lastSyncedAtMillis = System.currentTimeMillis()
                     )
                 },
                 onFailure = { error ->

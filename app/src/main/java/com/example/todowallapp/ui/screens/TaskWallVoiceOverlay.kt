@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -74,7 +77,7 @@ internal fun TaskWallVoiceOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.75f))
+                .background(colors.scrim)
                 .then(
                     if (voiceState is VoiceInputState.Listening) {
                         Modifier.clickable(
@@ -101,7 +104,7 @@ internal fun TaskWallVoiceOverlay(
                             Spacer(Modifier.height(16.dp))
                             Text(
                                 text = "Speak naturally \u2014 click to finish",
-                                color = colors.textMuted.copy(alpha = 0.45f),
+                                color = colors.onScrimMuted,
                                 fontSize = 12.sp,
                                 textAlign = TextAlign.Center
                             )
@@ -119,7 +122,7 @@ internal fun TaskWallVoiceOverlay(
                         Text(
                             "Processing...",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = colors.textSecondary
+                            color = colors.onScrim
                         )
                     }
                 }
@@ -148,142 +151,116 @@ internal fun TaskWallVoiceOverlay(
                                 color = colors.textSecondary
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            response.tasks.forEachIndexed { index, task ->
-                                if (index > 0) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Box(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .height(0.5.dp)
-                                            .background(colors.textSecondary.copy(alpha = 0.2f))
-                                    )
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                }
-                                Text(
-                                    task.title.ifBlank { response.rawTranscript },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colors.textPrimary
-                                )
-                                if (task.dueDate != null || task.preferredTime != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    val dueParts = buildList {
-                                        task.dueDate?.let { add("Due: $it") }
-                                        task.preferredTime?.let { add(it.name.lowercase()) }
-                                    }
-                                    Text(
-                                        dueParts.joinToString(" \u00B7 "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.accentWarm
-                                    )
-                                }
-                                if (task.duplicateOf != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        "Similar task already exists",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary.copy(alpha = 0.7f)
-                                    )
-                                }
-                                // Priority pip for HIGH priority draft tasks
-                                if (response.intent == VoiceIntent.ADD &&
-                                    task.priority == TaskPriority.HIGH) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                response.tasks.forEachIndexed { index, task ->
+                                    if (index > 0) {
+                                        Spacer(modifier = Modifier.height(12.dp))
                                         Box(
-                                            modifier = Modifier
-                                                .size(5.dp)
-                                                .background(
-                                                    color = colors.accentPrimary.copy(alpha = 0.7f),
-                                                    shape = CircleShape
-                                                )
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(0.5.dp)
+                                                .background(colors.textSecondary.copy(alpha = 0.2f))
                                         )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                    }
+                                    Text(
+                                        task.title.ifBlank { response.rawTranscript },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = colors.textPrimary
+                                    )
+                                    if (task.dueDate != null || task.preferredTime != null) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        val dueParts = buildList {
+                                            task.dueDate?.let { add("Due: $it") }
+                                            task.preferredTime?.let { add(it.name.lowercase()) }
+                                        }
                                         Text(
-                                            "High priority",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.accentPrimary.copy(alpha = 0.7f)
+                                            dueParts.joinToString(" \u00B7 "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.accentWarm
                                         )
                                     }
-                                }
-                                // Recurrence badge for recurring draft tasks
-                                if (response.intent == VoiceIntent.ADD &&
-                                    task.recurrenceRule != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Repeat,
-                                            contentDescription = null,
-                                            tint = colors.textSecondary.copy(alpha = 0.6f),
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                    if (task.duplicateOf != null) {
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            task.recurrenceRule.toHumanReadable(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.textSecondary.copy(alpha = 0.6f)
+                                            "Similar task already exists",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary.copy(alpha = 0.7f)
                                         )
                                     }
+                                    // Priority pip for HIGH priority draft tasks
+                                    if (response.intent == VoiceIntent.ADD &&
+                                        task.priority == TaskPriority.HIGH) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .background(
+                                                        color = colors.accentPrimary.copy(alpha = 0.7f),
+                                                        shape = CircleShape
+                                                    )
+                                            )
+                                            Text(
+                                                "High priority",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.accentPrimary.copy(alpha = 0.7f)
+                                            )
+                                        }
+                                    }
+                                    // Recurrence badge for recurring draft tasks
+                                    if (response.intent == VoiceIntent.ADD &&
+                                        task.recurrenceRule != null) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Repeat,
+                                                contentDescription = null,
+                                                tint = colors.textSecondary.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                task.recurrenceRule.toHumanReadable(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colors.textSecondary.copy(alpha = 0.6f)
+                                            )
+                                        }
+                                    }
                                 }
-                            }
-                            val clarificationText = state.clarification
-                            if (clarificationText != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    clarificationText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary
-                                )
+                                val clarificationText = state.clarification
+                                if (clarificationText != null) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        clarificationText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(24.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                val confirmLabel = when (response.intent) {
-                                    VoiceIntent.ADD -> if (response.tasks.size > 1) "Add All" else "Confirm"
-                                    VoiceIntent.COMPLETE -> "Complete"
-                                    VoiceIntent.DELETE -> "Delete"
-                                    VoiceIntent.RESCHEDULE -> "Reschedule"
-                                    VoiceIntent.QUERY -> "Dismiss"
-                                    VoiceIntent.AMEND -> "Confirm"
-                                    VoiceIntent.DAY_PLAN -> "Start Planning"
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (voicePreviewFocus == 0) colors.accentPrimary
-                                            else colors.surfaceExpanded
-                                        )
-                                        .clickable { onConfirmVoice(state.targetListId) }
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        confirmLabel,
-                                        color = if (voicePreviewFocus == 0) Color.White
-                                                else colors.textPrimary
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (voicePreviewFocus == 1) colors.urgencyOverdue.copy(alpha = 0.3f)
-                                            else colors.surfaceExpanded
-                                        )
-                                        .clickable { onCancelVoice() }
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        "Cancel",
-                                        color = if (voicePreviewFocus == 1) colors.urgencyOverdue
-                                                else colors.textSecondary
-                                    )
-                                }
+                            val confirmLabel = when (response.intent) {
+                                VoiceIntent.ADD -> if (response.tasks.size > 1) "Add All" else "Confirm"
+                                VoiceIntent.COMPLETE -> "Complete"
+                                VoiceIntent.DELETE -> "Delete"
+                                VoiceIntent.RESCHEDULE -> "Reschedule"
+                                VoiceIntent.QUERY -> "Dismiss"
+                                VoiceIntent.AMEND -> "Confirm"
+                                VoiceIntent.DAY_PLAN -> "Start Planning"
                             }
+                            VoicePreviewActions(
+                                confirmLabel = confirmLabel,
+                                focus = voicePreviewFocus,
+                                onConfirm = { onConfirmVoice(state.targetListId) },
+                                onCancel = onCancelVoice
+                            )
                         }
                     }
                 }
@@ -367,6 +344,60 @@ internal fun TaskWallVoiceOverlay(
                 }
                 else -> {} // Idle handled by AnimatedVisibility
             }
+        }
+    }
+}
+
+/**
+ * The two draft-card actions, drawn the same way on the wall and the calendar. Focus 0 is the
+ * confirm box (coral fill when focused), focus 1 is Cancel (amber tint when focused). The
+ * unfocused box keeps a visible outline so it never disappears into the card.
+ */
+@Composable
+internal fun VoicePreviewActions(
+    confirmLabel: String,
+    focus: Int,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val colors = LocalWallColors.current
+    val shape = RoundedCornerShape(8.dp)
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .clip(shape)
+                .background(
+                    if (focus == 0) colors.accentPrimary
+                    else colors.surfaceExpanded
+                )
+                .border(1.dp, if (focus == 0) Color.Transparent else colors.borderColor, shape)
+                .clickable { onConfirm() }
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                confirmLabel,
+                color = if (focus == 0) colors.onAccent else colors.textSecondary
+            )
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .clip(shape)
+                .background(
+                    if (focus == 1) colors.urgencyOverdue.copy(alpha = 0.3f)
+                    else colors.surfaceExpanded
+                )
+                .border(1.dp, if (focus == 1) Color.Transparent else colors.borderColor, shape)
+                .clickable { onCancel() }
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "Cancel",
+                color = if (focus == 1) colors.urgencyOverdue else colors.textSecondary
+            )
         }
     }
 }

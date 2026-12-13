@@ -7,24 +7,22 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -122,6 +120,7 @@ internal fun CalendarOverlayLayer(
     taskNameById: Map<String, String>,
     // Unified voice
     voiceState: VoiceInputState,
+    voicePreviewFocus: Int,
     voiceErrorFocus: Int,
     onStopVoice: () -> Unit,
     onConfirmVoice: (targetListId: String?) -> Unit,
@@ -210,6 +209,7 @@ internal fun CalendarOverlayLayer(
 
     CalendarVoiceOverlay(
         voiceState = voiceState,
+        voicePreviewFocus = voicePreviewFocus,
         voiceErrorFocus = voiceErrorFocus,
         onStopVoice = onStopVoice,
         onConfirmVoice = onConfirmVoice,
@@ -223,6 +223,7 @@ internal fun CalendarOverlayLayer(
 @Composable
 private fun CalendarVoiceOverlay(
     voiceState: VoiceInputState,
+    voicePreviewFocus: Int,
     voiceErrorFocus: Int,
     onStopVoice: () -> Unit,
     onConfirmVoice: (targetListId: String?) -> Unit,
@@ -230,6 +231,7 @@ private fun CalendarVoiceOverlay(
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit
 ) {
+    val colors = LocalWallColors.current
     // Task voice overlay (when unified voice routes to task action)
     AnimatedVisibility(
         visible = voiceState !is VoiceInputState.Idle,
@@ -239,7 +241,7 @@ private fun CalendarVoiceOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.75f))
+                .background(colors.scrim)
                 .then(
                     if (voiceState is VoiceInputState.Listening) {
                         Modifier.clickable(
@@ -270,7 +272,7 @@ private fun CalendarVoiceOverlay(
                         ) {
                             Text(
                                 text = "add a task, or say \u201Cplan my day\u201D to schedule",
-                                color = LocalWallColors.current.textMuted.copy(alpha = 0.45f),
+                                color = colors.onScrimMuted,
                                 fontSize = 12.sp,
                                 textAlign = TextAlign.Center
                             )
@@ -284,7 +286,7 @@ private fun CalendarVoiceOverlay(
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(modifier = Modifier.height(16.dp))
-                        Text("Processing...", color = LocalWallColors.current.textSecondary)
+                        Text("Processing...", color = colors.onScrim)
                     }
                 }
                 is VoiceInputState.Preview -> {
@@ -300,43 +302,45 @@ private fun CalendarVoiceOverlay(
                     }
                     Card(
                         modifier = Modifier.fillMaxWidth(0.7f).padding(32.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = LocalWallColors.current.surfaceCard
-                        ),
+                        colors = CardDefaults.cardColors(containerColor = colors.surfaceCard),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Column(modifier = Modifier.padding(24.dp)) {
                             Text(
                                 intentLabel,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = LocalWallColors.current.textPrimary
+                                color = colors.textPrimary
                             )
                             Spacer(modifier = Modifier.height(12.dp))
-                            response.tasks.forEach { task ->
-                                Text(
-                                    task.title,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = LocalWallColors.current.textPrimary
-                                )
-                            }
-                            if (response.clarification != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    response.clarification,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = LocalWallColors.current.textMuted
-                                )
+                            // The task list scrolls so Confirm and Cancel stay on screen.
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                response.tasks.forEach { task ->
+                                    Text(
+                                        task.title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = colors.textPrimary
+                                    )
+                                }
+                                if (response.clarification != null) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        response.clarification,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textMuted
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.height(20.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(
-                                    onClick = { onConfirmVoice(state.targetListId) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = LocalWallColors.current.accentPrimary
-                                    )
-                                ) { Text("Confirm") }
-                                OutlinedButton(onClick = onCancelVoice) { Text("Cancel") }
-                            }
+                            VoicePreviewActions(
+                                confirmLabel = "Confirm",
+                                focus = voicePreviewFocus,
+                                onConfirm = { onConfirmVoice(state.targetListId) },
+                                onCancel = onCancelVoice
+                            )
                         }
                     }
                 }

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,12 +45,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusEvent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dialog
@@ -56,6 +62,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.todowallapp.ui.theme.LocalWallColors
@@ -148,6 +156,11 @@ fun SettingsPanel(
     var switchModeConfirmPending by remember { mutableStateOf(false) }
     var signOutConfirmPending by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    val scrollState = rememberScrollState()
+    // One requester per row so encoder focus can pull the focused row into view.
+    val rowRequesters = remember { SettingsItemType.entries.associateWith { BringIntoViewRequester() } }
+    fun rowModifier(type: SettingsItemType): Modifier =
+        Modifier.bringIntoViewRequester(rowRequesters.getValue(type))
 
     LaunchedEffect(items.size) {
         focusedIndex = focusedIndex.coerceIn(0, items.lastIndex)
@@ -160,6 +173,17 @@ fun SettingsPanel(
         }
         if (currentItem != SettingsItemType.SIGN_OUT) {
             signOutConfirmPending = false
+        }
+    }
+
+    // The encoder only moves focusedIndex, so scroll the panel to keep the focused row visible.
+    LaunchedEffect(focusedIndex, items) {
+        when {
+            // Include the title and section header above the first row.
+            focusedIndex <= 0 -> scrollState.animateScrollTo(0)
+            // Include the encoder hint below the last row.
+            focusedIndex >= items.lastIndex -> scrollState.animateScrollTo(scrollState.maxValue)
+            else -> items.getOrNull(focusedIndex)?.let { rowRequesters.getValue(it).bringIntoView() }
         }
     }
 
@@ -354,12 +378,11 @@ fun SettingsPanel(
                     else -> false
                 }
             }
-            .clickable(onClick = onDismiss),
+            .clickable(onClick = onDismiss)
+            .padding(vertical = 24.dp),
         contentAlignment = Alignment.Center
     ) {
         val cardShape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
-
-        val scrollState = rememberScrollState()
 
         Column(
             modifier = Modifier
@@ -389,6 +412,7 @@ fun SettingsPanel(
                 val planDayColor = if (planDayFocused) colors.accentPrimary else colors.textPrimary
 
                 SettingsItem(
+                    modifier = rowModifier(SettingsItemType.PLAN_DAY),
                     label = "Plan My Day",
                     isSelected = planDayFocused,
                     labelColor = planDayColor,
@@ -414,6 +438,7 @@ fun SettingsPanel(
             SettingsSectionHeader("APPEARANCE")
 
             SettingsItem(
+                modifier = rowModifier(SettingsItemType.THEME_MODE),
                 label = "Theme",
                 description = "Auto follows ambient light",
                 isSelected = focusedItem == SettingsItemType.THEME_MODE,
@@ -434,6 +459,7 @@ fun SettingsPanel(
                 SettingsDivider()
 
                 SettingsItem(
+                    modifier = rowModifier(SettingsItemType.LIGHT_HOURS),
                     label = "Light Hours",
                     isSelected = focusedItem == SettingsItemType.LIGHT_HOURS
                 ) {
@@ -472,6 +498,7 @@ fun SettingsPanel(
             SettingsSectionHeader("SCHEDULE")
 
             SettingsItem(
+                modifier = rowModifier(SettingsItemType.SLEEP_SCHEDULE),
                 label = "Sleep",
                 description = "Screen goes dark",
                 isSelected = focusedItem == SettingsItemType.SLEEP_SCHEDULE
@@ -510,6 +537,7 @@ fun SettingsPanel(
             SettingsSectionHeader("SYNC")
 
             SettingsItem(
+                modifier = rowModifier(SettingsItemType.SYNC_INTERVAL),
                 label = "Sync Interval",
                 description = "Pull from Google Tasks",
                 isSelected = focusedItem == SettingsItemType.SYNC_INTERVAL,
@@ -519,6 +547,7 @@ fun SettingsPanel(
             }
 
             SettingsItem(
+                modifier = rowModifier(SettingsItemType.ENERGY_PROFILE),
                 label = "Energy Profile",
                 description = "Day planner scheduling bias",
                 isSelected = focusedItem == SettingsItemType.ENERGY_PROFILE,
@@ -533,6 +562,7 @@ fun SettingsPanel(
 
             // Claude API Key
             SettingsApiKeyItem(
+                modifier = rowModifier(SettingsItemType.CLAUDE_KEY),
                 label = "Claude API key",
                 description = "Powers voice input parsing",
                 isSelected = focusedItem == SettingsItemType.CLAUDE_KEY,
@@ -550,6 +580,7 @@ fun SettingsPanel(
 
             // Weather settings
             SettingsWeatherItem(
+                modifier = rowModifier(SettingsItemType.WEATHER),
                 isSelected = focusedItem == SettingsItemType.WEATHER,
                 weatherLocation = weatherLocation,
                 weatherApiKeyPresent = weatherApiKeyPresent,
@@ -564,6 +595,7 @@ fun SettingsPanel(
                 SettingsDivider()
 
                 SettingsItem(
+                    modifier = rowModifier(SettingsItemType.SEARCH_GROUNDING),
                     label = "Web lookup",
                     description = "Claude looks up weather and local events on the web (experimental)",
                     isSelected = focusedItem == SettingsItemType.SEARCH_GROUNDING,
@@ -578,6 +610,7 @@ fun SettingsPanel(
             SettingsSectionHeader("ACCOUNT")
 
             SettingsItem(
+                modifier = rowModifier(SettingsItemType.SWITCH_MODE),
                 label = "Switch Mode",
                 isSelected = focusedItem == SettingsItemType.SWITCH_MODE,
                 onClick = {
@@ -598,6 +631,7 @@ fun SettingsPanel(
             SettingsDivider()
 
             SettingsItem(
+                modifier = rowModifier(SettingsItemType.SIGN_OUT),
                 label = "Sign Out",
                 isSelected = focusedItem == SettingsItemType.SIGN_OUT,
                 labelColor = colors.urgencyOverdue,
@@ -619,6 +653,7 @@ fun SettingsPanel(
             SettingsDivider()
 
             SettingsItem(
+                modifier = rowModifier(SettingsItemType.CLOSE),
                 label = "Close Settings",
                 isSelected = focusedItem == SettingsItemType.CLOSE,
                 onClick = {
@@ -639,6 +674,7 @@ fun SettingsPanel(
 
 @Composable
 private fun SettingsItem(
+    modifier: Modifier = Modifier,
     label: String,
     isSelected: Boolean,
     description: String? = null,
@@ -657,7 +693,7 @@ private fun SettingsItem(
     val activeLabelColor = if (isSelected && labelColor == null) colors.textPrimary else baseLabelColor
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .then(
                 if (onClick != null) {
@@ -744,6 +780,7 @@ private fun SettingsValuePill(text: String) {
 
 @Composable
 private fun SettingsApiKeyItem(
+    modifier: Modifier = Modifier,
     label: String,
     description: String,
     isSelected: Boolean,
@@ -763,7 +800,7 @@ private fun SettingsApiKeyItem(
     var keyInput by remember { mutableStateOf("") }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
     ) {
@@ -797,7 +834,7 @@ private fun SettingsApiKeyItem(
                 Text(placeholder, color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
             },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
             textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
             shape = RoundedCornerShape(8.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -840,6 +877,7 @@ private fun SettingsApiKeyItem(
 
 @Composable
 private fun SettingsWeatherItem(
+    modifier: Modifier = Modifier,
     isSelected: Boolean,
     weatherLocation: String,
     weatherApiKeyPresent: Boolean,
@@ -872,7 +910,7 @@ private fun SettingsWeatherItem(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
     ) {
@@ -924,7 +962,7 @@ private fun SettingsWeatherItem(
                 Text("City, Country (e.g. London, UK)", color = colors.textMuted, style = MaterialTheme.typography.bodySmall)
             },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
             textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
             shape = RoundedCornerShape(8.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -985,6 +1023,7 @@ private fun SettingsWeatherItem(
         SettingsActionButton(
             text = if (locationSaved) "Saved!" else "Save Location",
             enabled = locationInput.isNotBlank() && !locationSaved,
+            isConfirmation = locationSaved,
             onClick = {
                 onSaveLocation(locationInput)
                 locationSaved = true
@@ -1005,7 +1044,7 @@ private fun SettingsWeatherItem(
                 )
             },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().bringIntoViewOnFocus(),
             textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.textPrimary),
             shape = RoundedCornerShape(8.dp),
             colors = OutlinedTextFieldDefaults.colors(
@@ -1023,6 +1062,7 @@ private fun SettingsWeatherItem(
             SettingsActionButton(
                 text = if (keySaved) "Saved!" else "Save Key",
                 enabled = weatherKeyInput.isNotBlank() && !keySaved,
+                isConfirmation = keySaved,
                 onClick = {
                     onSaveApiKey(weatherKeyInput)
                     keySaved = true
@@ -1047,24 +1087,53 @@ private fun SettingsWeatherItem(
     }
 }
 
+/**
+ * Scrolls the settings column so a focused text field sits above the on-screen keyboard.
+ * Wall mode has no imePadding and the window does not resize on Android 6, so the request
+ * covers the field plus [extraBelow] of room underneath, which matches the keyboard spacer.
+ */
+@Composable
+private fun Modifier.bringIntoViewOnFocus(extraBelow: Dp = 280.dp): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val extraBelowPx = with(LocalDensity.current) { extraBelow.toPx() }
+    var fieldSize by remember { mutableStateOf(IntSize.Zero) }
+    return this
+        .onSizeChanged { fieldSize = it }
+        .bringIntoViewRequester(requester)
+        .onFocusEvent { focusState ->
+            if (focusState.isFocused) {
+                scope.launch {
+                    requester.bringIntoView(
+                        Rect(0f, 0f, fieldSize.width.toFloat(), fieldSize.height + extraBelowPx)
+                    )
+                }
+            }
+        }
+}
+
 @Composable
 private fun SettingsActionButton(
     text: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    isDestructive: Boolean = false
+    isDestructive: Boolean = false,
+    // Confirmation state ("Saved!"): not clickable, but drawn in the enabled style so it stays readable.
+    isConfirmation: Boolean = false
 ) {
     val colors = LocalWallColors.current
+    val looksEnabled = enabled || isConfirmation
     val bgColor = when {
-        !enabled -> colors.borderColor.copy(alpha = 0.3f)
+        !looksEnabled -> colors.surfaceCard
         isDestructive -> colors.urgencyOverdue.copy(alpha = 0.15f)
         else -> colors.accentPrimary.copy(alpha = 0.12f)
     }
     val textColor = when {
-        !enabled -> colors.textDisabled
+        !looksEnabled -> colors.textMuted
         isDestructive -> colors.urgencyOverdue
         else -> colors.accentPrimary
     }
+    val buttonShape = RoundedCornerShape(6.dp)
 
     Text(
         text = text,
@@ -1072,7 +1141,8 @@ private fun SettingsActionButton(
         color = textColor,
         modifier = Modifier
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .background(bgColor, RoundedCornerShape(6.dp))
+            .background(bgColor, buttonShape)
+            .then(if (!looksEnabled) Modifier.border(1.dp, colors.borderColor, buttonShape) else Modifier)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     )
 }

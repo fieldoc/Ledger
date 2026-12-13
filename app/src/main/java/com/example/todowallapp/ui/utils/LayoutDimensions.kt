@@ -54,18 +54,14 @@ data class LayoutDimensions(
     val daySlotHeightEmptyHalfHour: Dp,
 
     // ── Calendar Month View ──
-    /** Aspect ratio for day cells (1f = square) */
-    val monthCellAspectRatio: Float,
     /** Vertical spacing between week rows */
     val monthWeekRowSpacing: Dp,
     /** Gap between weekday labels and grid */
     val monthLabelGridGap: Dp,
 
     // ── Calendar Week View ──
-    /** Vertical spacing between day rows */
+    /** Spacing between day cards (vertical when stacked, horizontal when side by side) */
     val weekRowSpacing: Dp,
-    /** Vertical padding inside each day row */
-    val weekRowVerticalPadding: Dp,
 
     // ── Calendar common ──
     /** Vertical spacing between calendar screen elements */
@@ -93,12 +89,10 @@ val PortraitDimensions = LayoutDimensions(
     daySlotHeightEmptyHour = 44.dp,
     daySlotHeightEmptyHalfHour = 28.dp,
     // Calendar Month
-    monthCellAspectRatio = 1f,
     monthWeekRowSpacing = 4.dp,
     monthLabelGridGap = 8.dp,
     // Calendar Week
     weekRowSpacing = 8.dp,
-    weekRowVerticalPadding = 10.dp,
     // Calendar common
     calendarElementSpacing = 12.dp
 )
@@ -123,13 +117,11 @@ val LandscapeDimensions = LayoutDimensions(
     dayHorizontalPadding = 20.dp,
     daySlotHeightEmptyHour = 36.dp,
     daySlotHeightEmptyHalfHour = 22.dp,
-    // Calendar Month — wider cells for landscape aspect ratio
-    monthCellAspectRatio = 1.4f,
+    // Calendar Month
     monthWeekRowSpacing = 2.dp,
     monthLabelGridGap = 4.dp,
-    // Calendar Week — compact rows
+    // Calendar Week — compact spacing
     weekRowSpacing = 4.dp,
-    weekRowVerticalPadding = 6.dp,
     // Calendar common
     calendarElementSpacing = 8.dp
 )

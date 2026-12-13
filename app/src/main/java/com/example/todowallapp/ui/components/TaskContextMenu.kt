@@ -9,17 +9,24 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +73,15 @@ fun TaskContextMenu(
     val currentTitle = subMenu?.label ?: title
     val currentSelectedIndex = if (subMenu != null) subMenuSelectedIndex else selectedActionIndex
 
-    Box(
+    // One requester per row (plus the Back row) so encoder focus can scroll the focused row into view.
+    val rowRequesters = remember(currentActions.size) {
+        List(currentActions.size + 1) { BringIntoViewRequester() }
+    }
+    LaunchedEffect(currentSelectedIndex, rowRequesters) {
+        rowRequesters.getOrNull(currentSelectedIndex)?.bringIntoView()
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.42f))
@@ -83,10 +98,13 @@ fun TaskContextMenu(
             modifier = modifier
                 .align(Alignment.Center)
                 .widthIn(min = 280.dp, max = 420.dp)
+                // A recurring task with a Claude key has ten rows, which is taller than the 600 dp wall window.
+                .heightIn(max = maxHeight * 0.9f)
                 .background(colors.surfaceElevated, shape)
                 .border(1.dp, colors.borderColor, shape)
                 .padding(vertical = 8.dp)
                 .semantics { dialog() }
+                .verticalScroll(rememberScrollState())
         ) {
             Text(
                 text = currentTitle,
@@ -107,6 +125,7 @@ fun TaskContextMenu(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewRequester(rowRequesters[index])
                         .background(rowBackground)
                         .clickable {
                             if (action.subActions != null) {
@@ -159,6 +178,7 @@ fun TaskContextMenu(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .bringIntoViewRequester(rowRequesters[currentActions.size])
                         .background(backBackground)
                         .clickable {
                             subMenu = null

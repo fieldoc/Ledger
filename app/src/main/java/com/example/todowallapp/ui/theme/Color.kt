@@ -76,3 +76,13 @@ val LightDividerColor = Color(0xFFE9E0DC)
 
 // LIGHT MODE CONNECTIVITY
 val LightConnectivityOnline = LightPlanAccent.copy(alpha = 0.6f)
+
+// SCRIM - The dim behind voice and planning overlays. Same in both themes, so text drawn
+// straight on it uses its own light tokens instead of the theme text colours.
+val Scrim = Color.Black.copy(alpha = 0.75f)
+val OnScrim = Color(0xFFF3EAE6)
+val OnScrimMuted = Color(0xFFC2B5AF)
+
+// TEXT ON AN ACCENT FILL - Dark brown on light coral, white on deep coral
+val OnAccent = Color(0xFF3A0F05)
+val LightOnAccent = Color(0xFFFFFFFF)

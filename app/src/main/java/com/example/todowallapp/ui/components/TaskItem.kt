@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,7 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -48,6 +53,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -62,6 +70,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.MockData
 import com.example.todowallapp.data.model.Task
@@ -75,6 +84,11 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 
 private val BadgeTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val CardShape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
@@ -123,8 +137,10 @@ fun TaskItem(
     val urgency = remember(task.id, task.dueDate, task.isCompleted) {
         task.getUrgencyLevel()
     }
+    // Keeps the encoder-focused task on screen, including inside a tall open folder.
+    val focusFollowModifier = rememberFocusFollowModifier(isFocused = isSelected)
 
-    AnimatedTaskCompletion(task = task, modifier = modifier) { checkmarkAlpha, completionContentAlpha ->
+    AnimatedTaskCompletion(task = task, modifier = modifier.then(focusFollowModifier)) { checkmarkAlpha, completionContentAlpha ->
         TaskItemContent(
             task = task,
             urgency = urgency,
@@ -145,6 +161,60 @@ fun TaskItem(
             onScheduleTask = onScheduleTask,
             onOpenScheduledSlot = onOpenScheduledSlot
         )
+    }
+}
+
+/** Breathing room kept above and below a focused item when the list scrolls to reveal it. */
+private val FocusFollowMargin = 24.dp
+
+/**
+ * Folders bloom open and shut on a spring that takes roughly this long to settle, which moves
+ * the focused item after the first request. A second request after this delay catches that.
+ */
+private const val FOCUS_FOLLOW_SETTLE_MS = 450L
+
+/**
+ * Returns a modifier that scrolls the nearest scrolling parent just enough to show this item in
+ * full, with a little margin, whenever [isFocused] turns true. If the item is already fully on
+ * screen nothing moves, so the list stays still while the encoder walks through visible items.
+ * The scroll uses the list's own bring-into-view animation, which settles without bouncing.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun rememberFocusFollowModifier(isFocused: Boolean): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    var itemSize by remember { mutableStateOf(IntSize.Zero) }
+    val marginPx = with(LocalDensity.current) { FocusFollowMargin.toPx() }
+
+    LaunchedEffect(isFocused) {
+        if (!isFocused) return@LaunchedEffect
+        // A freshly composed item has no size until its first layout pass.
+        val measured = snapshotFlow { itemSize }.first { it.height > 0 }
+        requester.bringIntoViewQuietly(measured.withVerticalMargin(marginPx))
+        delay(FOCUS_FOLLOW_SETTLE_MS)
+        requester.bringIntoViewQuietly(itemSize.withVerticalMargin(marginPx))
+    }
+
+    return remember(requester) {
+        Modifier
+            .bringIntoViewRequester(requester)
+            .onSizeChanged { itemSize = it }
+    }
+}
+
+private fun IntSize.withVerticalMargin(marginPx: Float): Rect =
+    Rect(0f, -marginPx, width.toFloat(), height + marginPx)
+
+/**
+ * A newer scroll (another focus move, or the folder-level scroll) interrupts this request by
+ * cancelling it. That is expected, so swallow it unless this coroutine itself was cancelled.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private suspend fun BringIntoViewRequester.bringIntoViewQuietly(rect: Rect) {
+    try {
+        bringIntoView(rect)
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
     }
 }
 
@@ -458,7 +528,9 @@ private fun TaskItemContent(
                             Text(
                                 text = listNameBadge,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = LocalWallColors.current.textMuted
+                                color = LocalWallColors.current.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -616,7 +688,8 @@ private fun ScheduledCalendarBadge(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = textColor,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

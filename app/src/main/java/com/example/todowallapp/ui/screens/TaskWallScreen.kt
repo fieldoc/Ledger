@@ -87,6 +87,7 @@ import com.example.todowallapp.ui.components.computeNextAction
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.ui.components.RecurrencePickerOverlay
+import com.example.todowallapp.ui.components.RecurrencePickerState
 import com.example.todowallapp.ui.components.SearchFilterOverlay
 import com.example.todowallapp.ui.components.TaskContextMenu
 import com.example.todowallapp.ui.components.TaskContextMenuAction
@@ -112,6 +113,9 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlin.random.Random
+
+/** Vertical gap between toasts stacked at the bottom of the wall. */
+private val ToastStackGap = 12.dp
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
@@ -248,7 +252,9 @@ fun TaskWallScreen(
     var detailListName by remember { mutableStateOf("") }
     var showRecurrencePicker by remember { mutableStateOf(false) }
     var recurrencePickerTask by remember { mutableStateOf<Task?>(null) }
-    var recurrencePickerIndex by remember { mutableIntStateOf(0) }
+    // Screen, focused row, adjust mode and Custom field values; driven by both the
+    // encoder (key handler below) and touch (the overlay's callbacks).
+    val recurrencePickerState = remember { RecurrencePickerState() }
     var isSearchFocused by remember { mutableStateOf(false) }
     val viewSwitcherOptions = remember {
         listOf(
@@ -468,6 +474,10 @@ fun TaskWallScreen(
         }
     }
 
+    // Coarse scroll: bring a folder that is entirely off screen back into the list window.
+    // Fine scroll (keeping the focused task or header fully visible inside a tall open folder)
+    // is done by each TaskItem and folder header through rememberFocusFollowModifier, because a
+    // whole folder is a single lazy item and its rows are not separate scroll targets here.
     LaunchedEffect(selectedFolderId, sectionModels) {
         if (listState.isScrollInProgress) return@LaunchedEffect
         val folderId = selectedFolderId ?: return@LaunchedEffect
@@ -796,7 +806,7 @@ fun TaskWallScreen(
                                                 "pin_top" -> onPinToTop(task)
                                                 "set_recurrence", "edit_recurrence" -> {
                                                     recurrencePickerTask = task
-                                                    recurrencePickerIndex = 0
+                                                    recurrencePickerState.reset(task.recurrenceRule, task.dueDate)
                                                     showRecurrencePicker = true
                                                 }
                                                 "skip_recurrence" -> onSkipRecurrence(task)
@@ -849,15 +859,50 @@ fun TaskWallScreen(
                     }
                     return@onKeyEvent true
                 }
-                // Search/filter/detail/recurrence overlays — dismiss on Escape
-                if (showSearchOverlay || showDetailOverlay || showRecurrencePicker) {
+                // Recurrence picker — rotate moves focus (or steps a value in adjust mode),
+                // click activates the focused row. Cancel / Back rows close it without
+                // changes, so the encoder alone can always get out. Escape kept for keyboards.
+                if (showRecurrencePicker) {
+                    if (keyEvent.type == KeyEventType.KeyDown) {
+                        when (keyEvent.key) {
+                            Key.DirectionUp, Key.DirectionRight -> {
+                                recurrencePickerState.rotate(-1)
+                                performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                            }
+                            Key.DirectionDown, Key.DirectionLeft -> {
+                                recurrencePickerState.rotate(1)
+                                performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                            }
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                recurrencePickerState.click(
+                                    onSelectRule = { rule ->
+                                        recurrencePickerTask?.let { task -> onSetRecurrence(task, rule) }
+                                        showRecurrencePicker = false
+                                        recurrencePickerTask = null
+                                    },
+                                    onDismiss = {
+                                        showRecurrencePicker = false
+                                        recurrencePickerTask = null
+                                    }
+                                )
+                                performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+                            }
+                            Key.Escape, Key.Back -> {
+                                showRecurrencePicker = false
+                                recurrencePickerTask = null
+                            }
+                            else -> Unit
+                        }
+                    }
+                    return@onKeyEvent true
+                }
+                // Search/filter/detail overlays — dismiss on Escape
+                if (showSearchOverlay || showDetailOverlay) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         when (keyEvent.key) {
                             Key.Escape, Key.Back -> {
                                 showSearchOverlay = false
                                 showDetailOverlay = false
-                                showRecurrencePicker = false
-                                recurrencePickerTask = null
                                 detailTask = null
                             }
                             Key.DirectionUp, Key.DirectionRight -> {
@@ -865,19 +910,11 @@ fun TaskWallScreen(
                                     searchOverlayIndex = (searchOverlayIndex - 1).coerceAtLeast(0)
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
-                                if (showRecurrencePicker) {
-                                    recurrencePickerIndex = (recurrencePickerIndex - 1).coerceAtLeast(0)
-                                    performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                }
                             }
                             Key.DirectionDown, Key.DirectionLeft -> {
                                 if (showSearchOverlay) {
                                     val maxIndex = TaskFilter.entries.size + 1 // voice + filters + clear
                                     searchOverlayIndex = (searchOverlayIndex + 1).coerceAtMost(maxIndex)
-                                    performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                }
-                                if (showRecurrencePicker) {
-                                    recurrencePickerIndex = (recurrencePickerIndex + 1).coerceAtMost(5) // 4 patterns + custom + cancel
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
                             }
@@ -1169,7 +1206,7 @@ fun TaskWallScreen(
                     "pin_top" -> onPinToTop(task)
                     "set_recurrence", "edit_recurrence" -> {
                         recurrencePickerTask = task
-                        recurrencePickerIndex = 0
+                        recurrencePickerState.reset(task.recurrenceRule, task.dueDate)
                         showRecurrencePicker = true
                     }
                     "skip_recurrence" -> onSkipRecurrence(task)
@@ -1221,7 +1258,7 @@ fun TaskWallScreen(
             visible = showRecurrencePicker,
             currentRule = recurrencePickerTask?.recurrenceRule,
             taskDueDate = recurrencePickerTask?.dueDate,
-            selectedIndex = recurrencePickerIndex,
+            state = recurrencePickerState,
             onSelectRule = { rule ->
                 recurrencePickerTask?.let { task -> onSetRecurrence(task, rule) }
                 showRecurrencePicker = false
@@ -1294,56 +1331,69 @@ fun TaskWallScreen(
             taskNameById = taskNameById
         )
 
-        // Transient message toast — bottom-center
-        androidx.compose.animation.AnimatedVisibility(
-            visible = transientMessage != null,
-            enter = fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 2 },
-            exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { it / 2 },
+        // Bottom toasts — stacked in one column so they never sit on top of each other.
+        // Top to bottom: transient message, plan undo, task undo. A hidden toast takes no
+        // height, so whichever ones are showing settle down onto the bottom edge.
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 80.dp)
+                .fillMaxWidth()
+                .padding(bottom = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            transientMessage?.let { message ->
-                Box(
-                    modifier = Modifier
-                        .background(
-                            colors.surfaceCard.copy(alpha = 0.95f),
-                            RoundedCornerShape(12.dp)
-                        )
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
-                ) {
-                    Text(
-                        message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            // Transient message toast
+            AnimatedVisibility(
+                visible = transientMessage != null,
+                enter = fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 2 },
+                exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { it / 2 }
+            ) {
+                transientMessage?.let { message ->
+                    // The gap lives inside the animated content so it leaves with the toast.
+                    Box(modifier = Modifier.padding(bottom = ToastStackGap)) {
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    colors.surfaceCard.copy(alpha = 0.95f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Text(
+                                message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
+
+            // Plan undo toast — above the task undo toast
+            UndoToast(
+                visible = planUndoState != null,
+                overrideMessage = planUndoState?.let { "Added ${it.eventCount} events to calendar" },
+                onUndo = onUndoPlanAcceptance,
+                onDismiss = onDismissPlanUndo
+            )
+            // Gap under the plan undo toast, fading on the same timing as the toast itself
+            AnimatedVisibility(
+                visible = planUndoState != null && undoVisible,
+                enter = fadeIn(tween(WallAnimations.MEDIUM)),
+                exit = fadeOut(tween(WallAnimations.MEDIUM))
+            ) {
+                Spacer(modifier = Modifier.height(ToastStackGap))
+            }
+
+            // Undo toast — bottom-most, still beneath the tap-to-wake overlay in z-order
+            UndoToast(
+                visible = undoVisible,
+                taskTitle = undoMessage,
+                onUndo = onUndo,
+                onDismiss = onDismissUndo
+            )
         }
-
-        // Plan undo toast — positioned above the task undo toast
-        UndoToast(
-            visible = planUndoState != null,
-            overrideMessage = planUndoState?.let { "Added ${it.eventCount} events to calendar" },
-            onUndo = onUndoPlanAcceptance,
-            onDismiss = onDismissPlanUndo,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 80.dp)
-        )
-
-        // Undo toast — bottom-center, above tap-to-wake overlay
-        UndoToast(
-            visible = undoVisible,
-            taskTitle = undoMessage,
-            onUndo = onUndo,
-            onDismiss = onDismissUndo,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 32.dp)
-        )
 
         // Tap-to-wake overlay for ambient modes
         if (isAmbientMode) {

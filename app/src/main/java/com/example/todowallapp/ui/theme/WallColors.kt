@@ -30,6 +30,10 @@ data class WallColors(
     val borderFocused: Color,
     val rimGloss: Color,
     val rimGlossStrong: Color,
+    val scrim: Color,
+    val onScrim: Color,
+    val onScrimMuted: Color,
+    val onAccent: Color,
     val isDark: Boolean
 )
 
@@ -59,6 +63,10 @@ fun darkWallColors(): WallColors = WallColors(
     borderFocused = Color(0x33FF8A6F),  // coral at 20%
     rimGloss = Color(0x1AFFFFFF),
     rimGlossStrong = Color(0x26FFFFFF),
+    scrim = Scrim,
+    onScrim = OnScrim,
+    onScrimMuted = OnScrimMuted,
+    onAccent = OnAccent,
     isDark = true
 )
 
@@ -88,6 +96,10 @@ fun lightWallColors(): WallColors = WallColors(
     borderFocused = Color(0x33B83E25),  // deep coral at 20%
     rimGloss = Color(0x1A000000),
     rimGlossStrong = Color(0x26000000),
+    scrim = Scrim,
+    onScrim = OnScrim,
+    onScrimMuted = OnScrimMuted,
+    onAccent = LightOnAccent,
     isDark = false
 )
 

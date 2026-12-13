@@ -27,8 +27,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.WeatherCondition
@@ -40,6 +44,9 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.TemporalAdjusters
+
+/** Most event lines a month cell shows, even when a tall cell has room for more. */
+private const val MONTH_MAX_EVENT_LINES = 3
 
 @Composable
 fun CalendarMonthView(
@@ -195,28 +202,34 @@ private fun CalendarDayCell(
             if (events.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(3.dp))
 
-                // Show event titles as small lines — much more useful than dots
-                val maxVisible = 3
-                val displayEvents = events.take(maxVisible)
-                val overflow = events.size - displayEvents.size
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    displayEvents.forEach { event ->
-                        MonthEventLine(event = event, colors = colors)
-                    }
-                    if (overflow > 0) {
-                        Text(
-                            text = "+$overflow",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.textMuted,
+                // Show event titles as small lines — much more useful than dots. How many fit
+                // is measured from the real cell height (six-week months in landscape leave far
+                // less room than portrait), capped at three so portrait looks as before.
+                FittedEventColumn(
+                    itemCount = events.size,
+                    maxItems = MONTH_MAX_EVENT_LINES,
+                    spacing = 1.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    item = { index -> MonthEventLine(event = events[index], colors = colors) },
+                    overflow = { hidden ->
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.CenterHorizontally)
-                                .padding(top = 1.dp)
-                        )
-                    }
-                }
+                                .fillMaxWidth()
+                                .padding(top = 1.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "+$hidden",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.textMuted,
+                                maxLines = 1
+                            )
+                        }
+                    },
+                    nothingFits = { total -> MonthEventCount(count = total, colors = colors) }
+                )
             }
         }
     }
@@ -252,6 +265,123 @@ private fun MonthEventLine(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
         )
+    }
+}
+
+/** Shown in place of event lines when a cell is too short for even one line plus "+N". */
+@Composable
+private fun MonthEventCount(
+    count: Int,
+    colors: WallColors
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .background(colors.accentPrimary.copy(alpha = 0.6f), CircleShape)
+        )
+        Spacer(modifier = Modifier.width(3.dp))
+        Text(
+            text = "$count",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textMuted,
+            maxLines = 1
+        )
+    }
+}
+
+private enum class FittedSlot { OverflowProbe, Overflow, NothingFits }
+
+/**
+ * Stacks rows top to bottom and shows only the rows that fit whole in the height it is given,
+ * so a row is never drawn half cut off. When rows are left out, room is kept at the bottom for
+ * [overflow], which is told how many were hidden. If not even one row fits alongside the
+ * overflow line, [nothingFits] (or [overflow] when that is null) is shown alone, and only if it
+ * fits too.
+ *
+ * Row heights are measured, not assumed, so this stays right with any font size or cell size.
+ *
+ * @param maxItems an upper limit on rows shown even when more would fit.
+ */
+@Composable
+internal fun FittedEventColumn(
+    itemCount: Int,
+    spacing: Dp,
+    modifier: Modifier = Modifier,
+    maxItems: Int = Int.MAX_VALUE,
+    item: @Composable (index: Int) -> Unit,
+    overflow: @Composable (hiddenCount: Int) -> Unit,
+    nothingFits: (@Composable (totalCount: Int) -> Unit)? = null
+) {
+    SubcomposeLayout(modifier) { constraints ->
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val spacingPx = spacing.roundToPx()
+        val maxHeight = constraints.maxHeight
+        val candidateCount = minOf(itemCount, maxItems).coerceAtLeast(0)
+
+        val rows: List<List<Placeable>> = (0 until candidateCount).map { index ->
+            subcompose(index) { item(index) }.map { it.measure(childConstraints) }
+        }
+        val rowHeights = rows.map { placeables -> placeables.sumOf { it.height } }
+
+        fun stackHeight(count: Int): Int =
+            if (count <= 0) 0 else rowHeights.take(count).sum() + spacingPx * (count - 1)
+
+        var shown = candidateCount
+        var trailing: List<Placeable> = emptyList()
+        val allFit = candidateCount == itemCount && stackHeight(candidateCount) <= maxHeight
+        if (!allFit) {
+            // "+N" is about the same height whatever N is; measure it once to plan the space.
+            val overflowHeight = subcompose(FittedSlot.OverflowProbe) { overflow(itemCount) }
+                .sumOf { it.measure(childConstraints).height }
+            while (shown > 0 && stackHeight(shown) + spacingPx + overflowHeight > maxHeight) {
+                shown--
+            }
+            if (shown > 0) {
+                val hidden = itemCount - shown
+                trailing = subcompose(FittedSlot.Overflow) { overflow(hidden) }
+                    .map { it.measure(childConstraints) }
+            } else {
+                val fallback = nothingFits
+                val alone = if (fallback != null) {
+                    subcompose(FittedSlot.NothingFits) { fallback(itemCount) }
+                } else {
+                    subcompose(FittedSlot.Overflow) { overflow(itemCount) }
+                }.map { it.measure(childConstraints) }
+                if (alone.sumOf { it.height } <= maxHeight) trailing = alone
+            }
+        }
+
+        val trailingHeight = trailing.sumOf { it.height }
+        val contentHeight = stackHeight(shown) +
+            if (trailing.isEmpty()) 0 else (if (shown > 0) spacingPx else 0) + trailingHeight
+        val width = if (constraints.maxWidth != Constraints.Infinity) {
+            constraints.maxWidth
+        } else {
+            (rows.take(shown).flatten() + trailing).maxOfOrNull { it.width } ?: constraints.minWidth
+        }
+
+        layout(width, contentHeight.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+            var y = 0
+            rows.take(shown).forEachIndexed { index, placeables ->
+                if (index > 0) y += spacingPx
+                placeables.forEach { placeable ->
+                    placeable.placeRelative(0, y)
+                    y += placeable.height
+                }
+            }
+            if (trailing.isNotEmpty()) {
+                if (shown > 0) y += spacingPx
+                trailing.forEach { placeable ->
+                    placeable.placeRelative(0, y)
+                    y += placeable.height
+                }
+            }
+        }
     }
 }
 

@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskUrgency
 import com.example.todowallapp.ui.components.TaskItem
+import com.example.todowallapp.ui.components.rememberFocusFollowModifier
 import com.example.todowallapp.ui.theme.WallAnimations
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -79,6 +80,8 @@ internal fun FolderSection(
     val colors = LocalWallColors.current
     val sectionShape = FolderSectionShape
     val isHeaderSelected = selectedFocusKey == folderHeaderKey(folderId)
+    // Scroll the header back into view when the encoder lands on it (mostly when turning upward).
+    val headerFocusFollowModifier = rememberFocusFollowModifier(isFocused = isHeaderSelected)
 
     val sectionBackground by animateColorAsState(
         targetValue = when {
@@ -131,7 +134,7 @@ internal fun FolderSection(
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth().clip(FolderHeaderShape).clickable(onClick = onHeaderClick).padding(horizontal = 16.dp, vertical = 20.dp),
+                modifier = Modifier.fillMaxWidth().then(headerFocusFollowModifier).clip(FolderHeaderShape).clickable(onClick = onHeaderClick).padding(horizontal = 16.dp, vertical = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {

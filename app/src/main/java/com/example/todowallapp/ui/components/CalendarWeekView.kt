@@ -5,10 +5,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -58,41 +62,57 @@ fun CalendarWeekView(
     val dims = rememberLayoutDimensions()
     val colors = LocalWallColors.current
 
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(dims.weekRowSpacing)
-    ) {
-        repeat(7) { offset ->
+    // Decide from the space actually given, not the device orientation: seven stacked rows need
+    // a tall area. In a wide area each row would be about 50 dp, too short for one event chip,
+    // so the days become seven side-by-side columns instead.
+    BoxWithConstraints(modifier = modifier) {
+        val useColumns = maxWidth > maxHeight
+
+        val dayCard: @Composable (offset: Int, cardModifier: Modifier) -> Unit = { offset, cardModifier ->
             val date = today.plusDays(offset.toLong())
-            val events = eventsForRange[date].orEmpty()
-            val isToday = date == today
-            val isTomorrow = date == today.plusDays(1)
-            val isSelected = date == selectedDate
-            val isNearFuture = offset <= 2 // today, tomorrow, day after
-            val weatherCondition = weatherForecast[date]
-
-            // Weight: today gets more space, near-future slightly more, distant days baseline
-            val cardWeight = when {
-                isToday -> 1.4f
-                isTomorrow -> 1.2f
-                isNearFuture -> 1.1f
-                else -> 1f
-            }
-
             WeekDayCard(
                 date = date,
-                events = events,
-                isToday = isToday,
-                isTomorrow = isTomorrow,
-                isSelected = isSelected,
-                isNearFuture = isNearFuture,
-                weatherCondition = weatherCondition,
+                events = eventsForRange[date].orEmpty(),
+                isToday = date == today,
+                isTomorrow = date == today.plusDays(1),
+                isSelected = date == selectedDate,
+                isNearFuture = offset <= 2, // today, tomorrow, day after
+                weatherCondition = weatherForecast[date],
                 colors = colors,
                 onDaySelected = { onDaySelected(date) },
-                modifier = Modifier.weight(cardWeight)
+                isColumn = useColumns,
+                modifier = cardModifier
             )
         }
+
+        if (useColumns) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(dims.weekRowSpacing)
+            ) {
+                repeat(7) { offset ->
+                    dayCard(offset, Modifier.weight(weekCardWeight(offset)))
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(dims.weekRowSpacing)
+            ) {
+                repeat(7) { offset ->
+                    dayCard(offset, Modifier.weight(weekCardWeight(offset)))
+                }
+            }
+        }
     }
+}
+
+/** Today gets more space, near-future slightly more, distant days baseline. */
+private fun weekCardWeight(offset: Int): Float = when (offset) {
+    0 -> 1.4f
+    1 -> 1.2f
+    2 -> 1.1f
+    else -> 1f
 }
 
 @Composable
@@ -106,7 +126,9 @@ private fun WeekDayCard(
     weatherCondition: WeatherCondition?,
     colors: WallColors,
     onDaySelected: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** True when the day is one of seven side-by-side columns (wide area), false for a stacked row. */
+    isColumn: Boolean = false
 ) {
     val glowColor = colors.accentPrimary
     val weatherTint = weatherCondition?.tintColor(colors.isDark) ?: Color.Transparent
@@ -120,7 +142,7 @@ private fun WeekDayCard(
 
     Box(
         modifier = modifier
-            .fillMaxWidth()
+            .then(if (isColumn) Modifier.fillMaxHeight() else Modifier.fillMaxWidth())
             .then(
                 if (isSelected) {
                     Modifier.drawBehind {
@@ -183,61 +205,267 @@ private fun WeekDayCard(
                     .weight(1f)
                     .fillMaxHeight()
                     .padding(
-                        start = 14.dp,
-                        end = 14.dp,
+                        start = if (isColumn) 8.dp else 14.dp,
+                        end = if (isColumn) 8.dp else 14.dp,
                         top = 10.dp,
                         bottom = 8.dp
                     )
             ) {
-                // Day header row — always at top
-                DayHeader(
-                    date = date,
-                    isToday = isToday,
-                    isTomorrow = isTomorrow,
-                    eventCount = events.size,
-                    weatherCondition = weatherCondition,
-                    colors = colors
-                )
-
-                // Events fill remaining space
-                if (events.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Show up to 4 events for near-future, 3 for distant
-                    val maxEvents = if (isNearFuture) 4 else 3
-                    val displayEvents = events.take(maxEvents)
-                    val overflow = events.size - displayEvents.size
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        displayEvents.forEach { event ->
-                            WeekEventChip(
-                                event = event,
-                                isCompact = !isNearFuture,
-                                colors = colors
-                            )
-                        }
-                        if (overflow > 0) {
-                            Text(
-                                text = "+$overflow more",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textMuted,
-                                modifier = Modifier.padding(start = 4.dp)
-                            )
-                        }
-                    }
+                if (isColumn) {
+                    ColumnDayContent(
+                        date = date,
+                        events = events,
+                        isToday = isToday,
+                        isTomorrow = isTomorrow,
+                        weatherCondition = weatherCondition,
+                        colors = colors
+                    )
                 } else {
-                    // Empty day — push content up, show subtle hint
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "No events",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.textDisabled
+                    RowDayContent(
+                        date = date,
+                        events = events,
+                        isToday = isToday,
+                        isTomorrow = isTomorrow,
+                        isNearFuture = isNearFuture,
+                        weatherCondition = weatherCondition,
+                        colors = colors
                     )
                 }
             }
+        }
+    }
+}
+
+/** Stacked-row layout (tall area): header across the top, a few event chips beneath. */
+@Composable
+private fun ColumnScope.RowDayContent(
+    date: LocalDate,
+    events: List<CalendarEvent>,
+    isToday: Boolean,
+    isTomorrow: Boolean,
+    isNearFuture: Boolean,
+    weatherCondition: WeatherCondition?,
+    colors: WallColors
+) {
+    // Day header row — always at top
+    DayHeader(
+        date = date,
+        isToday = isToday,
+        isTomorrow = isTomorrow,
+        eventCount = events.size,
+        weatherCondition = weatherCondition,
+        colors = colors
+    )
+
+    // Events fill remaining space
+    if (events.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Show up to 4 events for near-future, 3 for distant
+        val maxEvents = if (isNearFuture) 4 else 3
+        val displayEvents = events.take(maxEvents)
+        val overflow = events.size - displayEvents.size
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            displayEvents.forEach { event ->
+                WeekEventChip(
+                    event = event,
+                    isCompact = !isNearFuture,
+                    colors = colors
+                )
+            }
+            if (overflow > 0) {
+                Text(
+                    text = "+$overflow more",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+        }
+    } else {
+        // Empty day — push content up, show subtle hint
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = "No events",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textDisabled
+        )
+    }
+}
+
+/**
+ * Side-by-side column layout (wide area): a compact two-line header on top, then as many event
+ * chips as fit the column's real height, with a "+N more" line when some are left out.
+ */
+@Composable
+private fun ColumnScope.ColumnDayContent(
+    date: LocalDate,
+    events: List<CalendarEvent>,
+    isToday: Boolean,
+    isTomorrow: Boolean,
+    weatherCondition: WeatherCondition?,
+    colors: WallColors
+) {
+    ColumnDayHeader(
+        date = date,
+        isToday = isToday,
+        isTomorrow = isTomorrow,
+        weatherCondition = weatherCondition,
+        colors = colors
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    if (events.isNotEmpty()) {
+        FittedEventColumn(
+            itemCount = events.size,
+            spacing = 4.dp,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            item = { index -> WeekColumnEventChip(event = events[index], colors = colors) },
+            overflow = { hidden ->
+                Text(
+                    text = "+$hidden more",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+        )
+    } else {
+        Text(
+            text = "No events",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textDisabled,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ColumnDayHeader(
+    date: LocalDate,
+    isToday: Boolean,
+    isTomorrow: Boolean,
+    weatherCondition: WeatherCondition?,
+    colors: WallColors
+) {
+    // Line 1: day name, with the weather icon on the right
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = when {
+                isToday -> "Today"
+                isTomorrow -> "Tomorrow"
+                else -> date.dayOfWeek.getDisplayName(
+                    TextStyle.SHORT, LocalLocale.current.platformLocale
+                )
+            },
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (isToday || isTomorrow) FontWeight.SemiBold
+            else FontWeight.Normal,
+            color = when {
+                isToday -> colors.accentPrimary
+                isTomorrow -> colors.textPrimary
+                else -> colors.textSecondary
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (weatherCondition != null &&
+            weatherCondition != WeatherCondition.PARTLY_CLOUDY
+        ) {
+            Text(
+                text = weatherCondition.icon,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textMuted,
+                maxLines = 1
+            )
+        }
+    }
+
+    // Line 2: date number
+    Text(
+        text = date.dayOfMonth.toString(),
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Light,
+        color = if (isToday) colors.accentPrimary.copy(alpha = 0.7f)
+        else colors.textMuted,
+        maxLines = 1
+    )
+}
+
+/** Event chip for a narrow day column: time on one line, title on up to two beneath. */
+@Composable
+private fun WeekColumnEventChip(
+    event: CalendarEvent,
+    colors: WallColors
+) {
+    val timeLabel = when {
+        event.isAllDay -> "All day"
+        event.startDateTime != null ->
+            event.startDateTime.format(EventTimeFormatter).lowercase()
+        else -> null
+    }
+
+    val barColor = when {
+        event.isPromotedTask -> colors.accentWarm
+        event.isAllDay -> colors.accentPrimary.copy(alpha = 0.6f)
+        else -> colors.accentPrimary.copy(alpha = 0.3f)
+    }
+
+    val chipBackground = when {
+        event.isPromotedTask -> colors.surfaceExpanded
+        else -> colors.surfaceBlack.copy(alpha = 0.4f)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(EventChipShape)
+            .background(chipBackground, EventChipShape)
+    ) {
+        // Left colour bar, as tall as the chip's text
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(barColor)
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+        ) {
+            if (timeLabel != null) {
+                Text(
+                    text = timeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = event.title,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = if (event.isPromotedTask) FontWeight.Medium
+                else FontWeight.Normal
+            )
         }
     }
 }

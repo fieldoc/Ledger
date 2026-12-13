@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -85,7 +86,7 @@ fun DayOrganizerOverlay(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.75f)),
+                .background(LocalWallColors.current.scrim),
             contentAlignment = Alignment.Center
         ) {
             when (state) {
@@ -150,7 +151,7 @@ private fun ProcessingContent(
         Spacer(Modifier.height(12.dp))
         Text(
             text = label ?: if (isAdjustment) "Adjusting plan..." else "Planning your day...",
-            color = colors.textMuted,
+            color = colors.onScrim,
             fontSize = 12.sp
         )
     }
@@ -211,8 +212,24 @@ private fun PlanPreviewContent(
             )
         }
 
-        // Timeline
+        // Timeline. The list has no header items, so a block's lazy index is its plan index.
+        // Indexes at or past blockCount are the action bar, which sits outside the list.
+        val listState = rememberLazyListState()
+        LaunchedEffect(focusedIndex) {
+            if (focusedIndex in 0 until blockCount) {
+                val info = listState.layoutInfo
+                val visible = info.visibleItemsInfo.firstOrNull { it.index == focusedIndex }
+                val fullyVisible = visible != null &&
+                    visible.offset >= info.viewportStartOffset &&
+                    visible.offset + visible.size <= info.viewportEndOffset
+                if (!fullyVisible) {
+                    // Keep the block above in view as context.
+                    listState.animateScrollToItem((focusedIndex - 1).coerceAtLeast(0))
+                }
+            }
+        }
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 12.dp),
@@ -272,7 +289,7 @@ private fun PlanPreviewContent(
                 ) {
                     Text(
                         text = label,
-                        color = if (isAccept && isFocused) colors.surfaceBlack else colors.textPrimary,
+                        color = if (isAccept && isFocused) colors.onAccent else colors.textPrimary,
                         fontSize = 13.sp,
                         fontWeight = if (isFocused) FontWeight.SemiBold else FontWeight.Normal
                     )
@@ -330,7 +347,7 @@ private fun PartialSuccessContent(
             ) {
                 Text(
                     text = "Retry failed",
-                    color = colors.surfaceBlack,
+                    color = colors.onAccent,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )

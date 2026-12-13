@@ -1,327 +1,282 @@
 package com.example.todowallapp.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.TaskUrgency
 import com.example.todowallapp.ui.theme.LocalWallColors
-import com.example.todowallapp.ui.theme.urgencyColor
+import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
-import com.example.todowallapp.ui.theme.WallShapes
-import kotlinx.coroutines.delay
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
-import androidx.compose.ui.text.font.FontWeight
+/** Width of the status-circle slot and of each indent step, so circles and connecting lines line up. */
+internal val TaskTouchTarget = 48.dp
+private val RowMinHeight = 56.dp
+private val StatusCircleSize = 22.dp
+private val StatusCheckSize = 14.dp
+private val StatusRingWidth = 1.5.dp
+private val ConnectorWidth = 2.dp
+private val MarkerIconSize = 16.dp
 
+/** Where the divider under a task row at [depth] starts, so it begins past that row's status circle. */
+internal fun taskDividerInset(depth: Int = 0): Dp = Spacing.xs + TaskTouchTarget * (depth + 1)
+
+/**
+ * One task as a row inside a grouped block, used by Today and by the list page.
+ *
+ * Tapping the row ticks the task off (or back on). Delete sits in the ⋮ menu, and a long press on a
+ * top-level task offers it too; both go through a confirm dialog. Subtasks at [depth] > 0 are indented
+ * under their parent with a thin line on the left.
+ *
+ * The supporting line shows [listName] (with a colour dot) and [parentTitle] on Today, or the notes
+ * when [showNotes] is set on the list page.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhoneTaskItem(
     task: Task,
-    onTaskToggle: (Task) -> Unit,
+    onToggle: (Task) -> Unit,
+    onDelete: (Task) -> Unit,
     modifier: Modifier = Modifier,
-    children: List<Task> = emptyList(),
-    onToggleChildComplete: (Task) -> Unit = onTaskToggle,
-    onLongClick: (() -> Unit)? = null
+    depth: Int = 0,
+    listName: String? = null,
+    parentTitle: String? = null,
+    showNotes: Boolean = false,
 ) {
-    val colors = LocalWallColors.current
-    val cardShape = RoundedCornerShape(8.dp)
+    val scheme = MaterialTheme.colorScheme
     val urgency = remember(task.id, task.dueDate, task.isCompleted) { task.getUrgencyLevel() }
-    val showUrgencyBar = !task.isCompleted && urgency != TaskUrgency.NORMAL
-    val urgencyBarColor = if (showUrgencyBar) colors.urgencyColor(urgency) else Color.Transparent
-    val urgencyAlpha by animateFloatAsState(
-        targetValue = if (showUrgencyBar) 1f else 0f,
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "phoneUrgencyAlpha"
-    )
-    var childrenExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    
-    // Squish animation: scale down and slightly flatten
-    val cardScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
+    // The same calm press feedback as before: a slight settle, no ripple, no celebration.
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.98f else 1f,
         animationSpec = tween(durationMillis = 100),
-        label = "phoneTaskPressScale"
+        label = "phoneTaskPressScale",
     )
-    
-    val childrenChevronRotation by animateFloatAsState(
-        targetValue = if (childrenExpanded) 180f else 0f,
-        animationSpec = tween(durationMillis = WallAnimations.SHORT),
-        label = "phoneSubtaskChevron"
-    )
+    val connectorColour = scheme.outlineVariant
+    val canLongPressDelete = task.parentId == null
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        AnimatedTaskCompletion(task = task) { checkmarkAlpha, contentAlpha ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        scaleX = cardScale
-                        scaleY = cardScale
-                    }
-                    .clip(cardShape)
-                    .border(1.dp, colors.borderColor, cardShape)
-                    .combinedClickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        role = Role.Checkbox,
-                        onClickLabel = if (task.isCompleted) "Mark task as incomplete" else "Mark task as complete",
-                        onClick = { onTaskToggle(task) },
-                        onLongClick = onLongClick
-                    )
-                    .background(if (task.isCompleted) Color.Transparent else colors.surfaceCard.copy(alpha = 0.15f))
-                    .alpha(contentAlpha)
-            ) {
-                // Rim highlight (Gloss)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color.Transparent, colors.rimGlossStrong, Color.Transparent)
-                            )
-                        )
-                )
+    val supporting: String? = when {
+        listName != null -> listOfNotNull(listName, parentTitle?.let { "part of $it" }).joinToString(" · ")
+        showNotes && !task.isCompleted -> task.cleanNotes?.takeIf { it.isNotBlank() }
+        else -> null
+    }
 
-                // Refined Urgency Gradient
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width(4.dp)
-                        .align(Alignment.CenterStart)
-                        .alpha(urgencyAlpha)
-                        .background(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(urgencyBarColor, urgencyBarColor.copy(alpha = 0.3f))
-                            )
-                        )
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    TaskStatusIndicator(
-                        isCompleted = task.isCompleted,
-                        isAmbientMode = false,
-                        isSelected = false,
-                        subtaskProgress = null,
-                        checkmarkAlpha = checkmarkAlpha,
-                        ringSize = 26.dp,
-                        innerSize = 20.dp,
-                        checkmarkSize = 13.dp
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = task.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.textPrimary,
-                            fontWeight = if (task.isCompleted) FontWeight.Normal else FontWeight.SemiBold,
-                            textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!task.cleanNotes.isNullOrBlank() && !task.isCompleted) {
-                            Text(
-                                text = task.cleanNotes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary.copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (task.dueDate != null && !task.isCompleted) {
-                        Spacer(modifier = Modifier.width(10.dp))
-                        DueDateBadge(
-                            dueDate = task.dueDate,
-                            isAmbientMode = false
-                        )
-                    }
-
-                    if (children.isNotEmpty()) {
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.borderColor.copy(alpha = 0.2f))
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = if (childrenExpanded) "Collapse subtasks" else "Expand subtasks"
-                                ) {
-                                    childrenExpanded = !childrenExpanded
-                                }
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = children.size.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.accentPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = if (childrenExpanded) "Collapse subtasks" else "Expand subtasks",
-                                tint = colors.textMuted,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .rotate(childrenChevronRotation)
-                            )
-                        }
+    AnimatedTaskCompletion(task = task, modifier = modifier.fillMaxWidth()) { checkmarkAlpha, contentAlpha ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = RowMinHeight)
+                .drawBehind {
+                    val stroke = ConnectorWidth.toPx()
+                    for (level in 0 until depth) {
+                        val x = (Spacing.xs + TaskTouchTarget * level + TaskTouchTarget / 2).toPx()
+                        drawLine(connectorColour, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
                     }
                 }
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Checkbox,
+                    onClickLabel = if (task.isCompleted) "Mark task as not done" else "Mark task as done",
+                    onLongClickLabel = if (canLongPressDelete) "Delete task" else null,
+                    onLongClick = if (canLongPressDelete) ({ confirmDelete = true }) else null,
+                    onClick = { onToggle(task) },
+                )
+                .semantics { stateDescription = if (task.isCompleted) "Done" else "Not done" }
+                .padding(start = Spacing.xs + TaskTouchTarget * depth, end = Spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(TaskTouchTarget), contentAlignment = Alignment.Center) {
+                StatusCircle(isCompleted = task.isCompleted, urgency = urgency, checkmarkAlpha = checkmarkAlpha)
             }
-        }
-
-        if (children.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(4.dp))
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 24.dp)
+                Modifier
+                    .weight(1f)
+                    .padding(vertical = Spacing.s)
+                    .alpha(contentAlpha),
             ) {
-                children.forEachIndexed { index, child ->
-                    var childVisible by remember(child.id) { mutableStateOf(false) }
-
-                    LaunchedEffect(childrenExpanded, child.id) {
-                        if (childrenExpanded) {
-                            delay(index * WallAnimations.STAGGER_ENTER.toLong())
-                            childVisible = true
-                        } else {
-                            delay(index * WallAnimations.STAGGER_EXIT.toLong())
-                            childVisible = false
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (task.isCompleted) scheme.onSurfaceVariant else scheme.onSurface,
+                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (supporting != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (listName != null) {
+                            ListDot(listName, size = 8.dp)
+                            Spacer(Modifier.width(Spacing.xs))
                         }
-                    }
-
-                    AnimatedVisibility(
-                        visible = childVisible,
-                        enter = expandVertically(tween(WallAnimations.MEDIUM)) + fadeIn(tween(WallAnimations.SHORT)),
-                        exit = shrinkVertically(tween(WallAnimations.SHORT)) + fadeOut(tween(WallAnimations.SHORT))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 4.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(2.dp)
-                                    .height(44.dp)
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(colors.borderColor.copy(alpha = 0.3f), Color.Transparent)
-                                        )
-                                    )
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            PhoneSubtaskItem(
-                                task = child,
-                                onToggleComplete = { onToggleChildComplete(child) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        Text(
+                            text = supporting,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
+            TaskMarkers(task = task, modifier = Modifier.alpha(contentAlpha))
+            CardMenu("Delete" to { confirmDelete = true })
+        }
+    }
+
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = "Delete task?",
+            text = "\"${task.title}\" will be deleted from Google Tasks.",
+            confirmLabel = "Delete",
+            destructive = true,
+            onConfirm = {
+                confirmDelete = false
+                onDelete(task)
+            },
+            onDismiss = { confirmDelete = false },
+        )
+    }
+}
+
+/** The leading circle: an outline tinted amber when overdue or due today, filled with a check once done. */
+@Composable
+private fun StatusCircle(isCompleted: Boolean, urgency: TaskUrgency, checkmarkAlpha: Float) {
+    val scheme = MaterialTheme.colorScheme
+    val wall = LocalWallColors.current
+    val ring = when {
+        isCompleted -> scheme.primary
+        urgency == TaskUrgency.OVERDUE -> wall.urgencyOverdue
+        urgency == TaskUrgency.DUE_TODAY -> wall.urgencyDueToday
+        else -> scheme.outline
+    }
+    val fill by animateColorAsState(
+        targetValue = if (isCompleted) scheme.primary else Color.Transparent,
+        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
+        label = "phoneStatusFill",
+    )
+    Box(
+        modifier = Modifier
+            .size(StatusCircleSize)
+            .clip(CircleShape)
+            .background(fill)
+            .border(StatusRingWidth, ring, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isCompleted) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = scheme.onPrimary,
+                modifier = Modifier
+                    .size(StatusCheckSize)
+                    .alpha(checkmarkAlpha),
+            )
         }
     }
 }
 
+/** The small things on the right: a flag for high priority, a repeat mark, and the due label. */
 @Composable
-private fun PhoneSubtaskItem(
-    task: Task,
-    onToggleComplete: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = LocalWallColors.current
-    AnimatedTaskCompletion(task = task, modifier = modifier) { checkmarkAlpha, contentAlpha ->
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(role = Role.Checkbox, onClick = onToggleComplete)
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TaskStatusIndicator(
-                isCompleted = task.isCompleted,
-                isAmbientMode = false,
-                isSelected = false,
-                subtaskProgress = null,
-                checkmarkAlpha = checkmarkAlpha,
-                ringSize = 22.dp,
-                innerSize = 16.dp,
-                checkmarkSize = 10.dp
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = task.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.textSecondary.copy(alpha = contentAlpha),
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                modifier = Modifier.weight(1f)
+private fun TaskMarkers(task: Task, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val showFlag = task.priority == TaskPriority.HIGH && !task.isCompleted
+    val showRepeat = task.recurrenceRule != null
+    val due = task.dueDate?.takeIf { !task.isCompleted }
+    if (!showFlag && !showRepeat && due == null) return
+    Row(
+        modifier = modifier.padding(start = Spacing.s),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showFlag) {
+            Icon(
+                Icons.Outlined.Flag,
+                contentDescription = "High priority",
+                tint = scheme.tertiary,
+                modifier = Modifier.size(MarkerIconSize),
             )
         }
+        if (showRepeat) {
+            Icon(
+                Icons.Outlined.Repeat,
+                contentDescription = "Repeats",
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(MarkerIconSize),
+            )
+        }
+        if (due != null) DueLabel(due)
+    }
+}
+
+/** "Overdue" and "Today" as pills; other dates in the same words the wall uses (Tomorrow, 3d, Dec 18). */
+@Composable
+private fun DueLabel(dueDate: LocalDate, today: LocalDate = LocalDate.now()) {
+    val days = ChronoUnit.DAYS.between(today, dueDate)
+    when {
+        days < 0 -> Pill("Overdue")
+        days == 0L -> Pill("Today")
+        else -> Text(
+            text = when {
+                days == 1L -> "Tomorrow"
+                days <= 7 -> "${days}d"
+                else -> dueDate.format(MonthDayFormatter)
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

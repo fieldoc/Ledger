@@ -1,51 +1,44 @@
 package com.example.todowallapp.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.model.ListTarget
 import com.example.todowallapp.capture.model.ParsedCapture
 import com.example.todowallapp.capture.model.ParsedTaskDraft
 import com.example.todowallapp.capture.repository.ExistingListRef
-import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.ui.components.AppCard
+import com.example.todowallapp.ui.components.CardKind
+import com.example.todowallapp.ui.components.QuietActions
+import com.example.todowallapp.ui.components.ScreenTitle
+import com.example.todowallapp.ui.components.Segmented
+import com.example.todowallapp.ui.theme.Spacing
 
 @Composable
 fun ParsedCapturePreviewScreen(
@@ -60,165 +53,132 @@ fun ParsedCapturePreviewScreen(
     onAddAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalWallColors.current
-    val listSectionShape = RoundedCornerShape(28.dp)
+    val taskCount = parsedCapture.lists.sumOf { list -> list.tasks.sumOf { it.countAll() } }
+    val listCount = parsedCapture.lists.size
+    val subtitle = "$taskCount ${if (taskCount == 1) "task" else "tasks"} in " +
+        "$listCount ${if (listCount == 1) "list" else "lists"}"
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.surfaceBlack)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = "Review Tasks",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = colors.textPrimary
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+        Column(Modifier.padding(horizontal = Spacing.gutter)) {
+            ScreenTitle(title = "Review scan", subtitle = subtitle)
+        }
 
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = Spacing.gutter, vertical = Spacing.s)
+        ) {
             if (parsedCapture.warnings.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = colors.urgencyOverdueSubtle.copy(alpha = 0.3f),
-                    border = BorderStroke(1.dp, colors.urgencyOverdue.copy(alpha = 0.2f))
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        parsedCapture.warnings.forEach { warning ->
-                            Text(
-                                text = warning,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.urgencyOverdue,
-                                fontWeight = FontWeight.Medium
-                            )
+                item(key = "warnings") {
+                    AppCard(kind = CardKind.Notice) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                            parsedCapture.warnings.forEach { warning ->
+                                Text(text = warning, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
             }
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(bottom = 20.dp)
-            ) {
-                items(parsedCapture.lists, key = { it.localId }) { listDraft ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = listSectionShape,
-                        color = colors.surfaceCard,
-                        border = BorderStroke(1.dp, colors.borderColor.copy(alpha = 0.4f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Text(
-                                text = "Group Details",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.accentPrimary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            
-                            OutlinedTextField(
-                                value = listDraft.name,
-                                onValueChange = { onUpdateListName(listDraft.localId, it) },
-                                label = { Text("Group Name") },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = wallOutlinedTextFieldColors()
-                            )
+            items(parsedCapture.lists, key = { it.localId }) { listDraft ->
+                val options = listOf("New list") + existingLists.map { it.title }
+                val selected = if (listDraft.target == ListTarget.NEW_LIST) {
+                    0
+                } else {
+                    val index = existingLists.indexOfFirst { it.id == listDraft.existingListId }
+                    if (index < 0) -1 else index + 1
+                }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Target Destination",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.textMuted
-                                )
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    item {
-                                        PillTextAction(
-                                            text = "New List",
-                                            onClick = { onAssignListToExisting(listDraft.localId, null) },
-                                            selected = listDraft.target == ListTarget.NEW_LIST
-                                        )
-                                    }
-                                    items(existingLists, key = { it.id }) { existing ->
-                                        PillTextAction(
-                                            text = existing.title,
-                                            onClick = { onAssignListToExisting(listDraft.localId, existing.id) },
-                                            selected = listDraft.existingListId == existing.id
-                                        )
+                AppCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                        OutlinedTextField(
+                            value = listDraft.name,
+                            onValueChange = { onUpdateListName(listDraft.localId, it) },
+                            label = { Text("List name") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                            Text(
+                                text = "Add to",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Segmented(
+                                options = options,
+                                selected = selected,
+                                onSelect = { index ->
+                                    if (index == 0) {
+                                        onAssignListToExisting(listDraft.localId, null)
+                                    } else {
+                                        onAssignListToExisting(listDraft.localId, existingLists[index - 1].id)
                                     }
                                 }
-                            }
+                            )
+                        }
 
-                            Spacer(modifier = Modifier.height(4.dp))
-                            
-                            listDraft.tasks.forEach { task ->
-                                ParsedTaskEditorRow(
-                                    task = task,
-                                    depth = 0,
-                                    onUpdateTaskTitle = onUpdateTaskTitle,
-                                    onRemoveTask = onRemoveTask
-                                )
-                            }
+                        listDraft.tasks.forEach { task ->
+                            ParsedTaskEditorRow(
+                                task = task,
+                                depth = 0,
+                                onUpdateTaskTitle = onUpdateTaskTitle,
+                                onRemoveTask = onRemoveTask
+                            )
                         }
                     }
                 }
             }
+        }
 
-            // High-end Action Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                BottomActionButton(
-                    text = "Cancel",
-                    prominent = false,
-                    enabled = true,
-                    onClick = onCancel,
-                    modifier = Modifier.weight(0.6f)
-                )
-                BottomActionButton(
-                    text = "Add Tasks",
-                    prominent = true,
-                    enabled = !isCommitting,
-                    onClick = onAddAll,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.gutter)
+                .padding(top = Spacing.s)
+                .navigationBarsPadding()
+        ) {
             if (isCommitting) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = Spacing.s),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
-                        color = colors.accentPrimary,
                         strokeWidth = 2.dp
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(Spacing.s))
                     Text(
-                        text = "Syncing with Google Tasks...",
+                        text = "Syncing with Google Tasks…",
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            Button(
+                onClick = onAddAll,
+                enabled = !isCommitting,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Add tasks")
+            }
+
+            QuietActions {
+                TextButton(onClick = onCancel) { Text("Cancel") }
             }
         }
     }
 }
+
+/** This task and every subtask under it. */
+private fun ParsedTaskDraft.countAll(): Int = 1 + subtasks.sumOf { it.countAll() }
 
 @Composable
 private fun ParsedTaskEditorRow(
@@ -227,38 +187,28 @@ private fun ParsedTaskEditorRow(
     onUpdateTaskTitle: (taskLocalId: String, newTitle: String) -> Unit,
     onRemoveTask: (taskLocalId: String) -> Unit
 ) {
-    val colors = LocalWallColors.current
-    val taskRowShape = RoundedCornerShape(16.dp)
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = (depth * 14).dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(start = Spacing.l * depth),
+        verticalArrangement = Arrangement.spacedBy(Spacing.s)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(taskRowShape)
-                .background(colors.surfaceBlack.copy(alpha = 0.3f))
-                .border(1.dp, colors.borderColor.copy(alpha = 0.2f), taskRowShape)
-                .padding(8.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s)
         ) {
             OutlinedTextField(
                 value = task.title,
                 onValueChange = { onUpdateTaskTitle(task.localId, it) },
                 modifier = Modifier.weight(1f),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                colors = wallOutlinedTextFieldColors()
+                textStyle = MaterialTheme.typography.bodyMedium
             )
             IconButton(onClick = { onRemoveTask(task.localId) }) {
                 Icon(
                     imageVector = Icons.Outlined.Delete,
-                    contentDescription = "Remove",
-                    tint = colors.urgencyOverdue.copy(alpha = 0.7f),
-                    modifier = Modifier.size(20.dp)
+                    contentDescription = "Remove task",
+                    tint = MaterialTheme.colorScheme.error
                 )
             }
         }
@@ -272,92 +222,4 @@ private fun ParsedTaskEditorRow(
             )
         }
     }
-}
-
-@Composable
-private fun PillTextAction(
-    text: String,
-    onClick: () -> Unit,
-    selected: Boolean = false
-) {
-    val colors = LocalWallColors.current
-    val actionShape = RoundedCornerShape(999.dp)
-    val backgroundColor = when {
-        selected -> colors.accentPrimary.copy(alpha = 0.16f)
-        else -> colors.surfaceBlack.copy(alpha = 0.2f)
-    }
-    val borderColor = when {
-        selected -> colors.accentPrimary.copy(alpha = 0.6f)
-        else -> colors.borderColor.copy(alpha = 0.2f)
-    }
-    val textColor = when {
-        selected -> colors.accentPrimary
-        else -> colors.textSecondary
-    }
-
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = textColor,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        modifier = Modifier
-            .clip(actionShape)
-            .background(backgroundColor)
-            .border(1.dp, borderColor, actionShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    )
-}
-
-@Composable
-private fun BottomActionButton(
-    text: String,
-    prominent: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = LocalWallColors.current
-    val shape = CircleShape
-    val backgroundColor = if (prominent) {
-        if (enabled) colors.accentPrimary else colors.accentPrimary.copy(alpha = 0.3f)
-    } else {
-        colors.surfaceCard
-    }
-    val textColor = if (prominent) colors.surfaceBlack else colors.textPrimary
-
-    Box(
-        modifier = modifier
-            .height(56.dp)
-            .clip(shape)
-            .background(backgroundColor)
-            .border(1.dp, if (prominent) Color.Transparent else colors.borderColor.copy(alpha = 0.5f), shape)
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium,
-            color = textColor,
-            fontWeight = FontWeight.Bold
-        )
-    }
-}
-
-@Composable
-private fun wallOutlinedTextFieldColors(): TextFieldColors {
-    val colors = LocalWallColors.current
-    return OutlinedTextFieldDefaults.colors(
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-        focusedContainerColor = colors.surfaceCard,
-        unfocusedContainerColor = colors.surfaceCard,
-        cursorColor = colors.accentPrimary,
-        focusedBorderColor = colors.accentPrimary,
-        unfocusedBorderColor = colors.borderColor,
-        focusedLabelColor = colors.accentPrimary,
-        unfocusedLabelColor = colors.textSecondary,
-        focusedPlaceholderColor = colors.textMuted,
-        unfocusedPlaceholderColor = colors.textMuted
-    )
 }

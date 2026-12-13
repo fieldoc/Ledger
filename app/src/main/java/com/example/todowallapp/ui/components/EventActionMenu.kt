@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.ui.theme.WallAnimations
@@ -49,6 +50,7 @@ fun EventActionMenu(
             style = MaterialTheme.typography.labelMedium,
             color = colors.textSecondary,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(bottom = 4.dp)
         )
 
