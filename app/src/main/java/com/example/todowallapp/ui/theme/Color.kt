@@ -90,7 +90,10 @@ val LightOnAccent = Color(0xFFFFFFFF)
 // DANGER - Destructive text and icons (Remove, Sign out). A rose-red, kept well away from the coral
 // focus accent so a destructive row never reads as focused. The old FF8A80 sat at hue 5 degrees,
 // next to coral FF8A6F at 11. Dark FF7591 is hue 348: 5.32:1 on SurfaceElevated 352C29 and 6.09:1
-// on SurfaceCard. Light B0174E is hue 338, against coral B83E25 at 10: 6.82:1 on white cards and
-// 5.88:1 on LightSurfaceElevated. Callers also add an icon, so colour is never the only signal.
+// on SurfaceCard. Light was B0174E (hue 338), which on the tablet still read close to the deep
+// coral B83E25 when Sign out was focused (coral edge and fill, label in danger). Light 8A1C62 is a
+// darker, cooler berry at hue 322, well apart from coral at 10 and much darker: about 8.7:1 on
+// white cards and over 7:1 on the focused row's coral tint. Callers also add an icon, so colour is
+// never the only signal.
 val Danger = Color(0xFFFF7591)
-val LightDanger = Color(0xFFB0174E)
+val LightDanger = Color(0xFF8A1C62)

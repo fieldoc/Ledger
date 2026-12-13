@@ -230,6 +230,16 @@ fun CalendarScreen(
         threeDayCursor = threeDayEntryCursor(start, LocalDateTime.now(), firstVisibleSlot)
     }
 
+    // Which date the user picked on purpose this visit, and the date to keep when a turn back
+    // leaves the grid. See CalendarSelectionMemory.
+    val selectionMemory = remember { CalendarSelectionMemory() }
+
+    // Moves the selection to [target] through the date cursor, so the next detent counts from it.
+    fun selectThrough(target: LocalDate) {
+        val from = dateCursor.current
+        if (target != from) onSelectDate(dateCursor.step(ChronoUnit.DAYS.between(from, target)))
+    }
+
     // The view mode changes only here: a click on the view-mode control, or a click on a day,
     // which drills in. Rotation never changes it.
     fun changeViewMode(mode: CalendarViewMode, date: LocalDate = dateCursor.current) {
@@ -237,8 +247,18 @@ fun CalendarScreen(
         onViewModeChange(mode)
     }
 
+    // From the header (click or tap on the view-mode control): the new view shows the period
+    // holding the date the user chose this visit, otherwise today. In 3-day the cursor then starts
+    // on the current time when today is one of the three days.
+    fun changeViewModeFromHeader(mode: CalendarViewMode) {
+        val target = selectionMemory.dateForNewView(dateCursor.current, LocalDate.now())
+        selectThrough(target)
+        changeViewMode(mode, target)
+    }
+
     // Previous and next, from the encoder or a tap: a month, a week or a day, as the view draws.
     fun stepPeriod(forward: Boolean) {
+        selectionMemory.onChosen()
         val from = dateCursor.current
         val target = calendarPeriodStep(from, calendarViewMode, forward)
         onSelectDate(dateCursor.step(ChronoUnit.DAYS.between(from, target)))
@@ -267,6 +287,10 @@ fun CalendarScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var hasKeyFocus by remember { mutableStateOf(false) }
+    // Entering the page puts the selection back on today (MainActivity), so nothing is chosen yet.
+    LaunchedEffect(isCalendarPageShowing) {
+        if (isCalendarPageShowing) selectionMemory.onPageEntered()
+    }
     LaunchedEffect(
         configuration.orientation,
         configuration.screenWidthDp,
@@ -617,7 +641,7 @@ fun CalendarScreen(
                             CalendarHeaderStop.PREVIOUS -> { stepPeriod(forward = false) }
                             CalendarHeaderStop.NEXT -> { stepPeriod(forward = true) }
                             CalendarHeaderStop.VIEW_MODE -> {
-                                changeViewMode(nextCalendarViewMode(calendarViewMode))
+                                changeViewModeFromHeader(nextCalendarViewMode(calendarViewMode))
                             }
                         }
                     }
@@ -639,15 +663,22 @@ fun CalendarScreen(
                 // into the next month or week; counter-clockwise before the first drawn day (the 1st,
                 // or the Sunday) goes to the header's last control. A click drills in a level.
                 if (calendarViewMode == CalendarViewMode.MONTH || calendarViewMode == CalendarViewMode.WEEK) {
+                    val eventTimeMs = keyEvent.nativeKeyEvent.eventTime
                     if (isCw) {
+                        selectionMemory.onChosen()
                         onSelectDate(dateCursor.step(1))
                     } else if (isCcw) {
                         if (isFirstGridDay(dateCursor.current, calendarViewMode)) {
+                            // Leaving for the header. The days walked back on the way here were
+                            // the route, not a choice: the selection goes back to where the turn began.
+                            selectThrough(selectionMemory.onLeaveGrid(dateCursor.current, eventTimeMs))
                             headerFocus = CalendarHeaderStop.VIEW_MODE
                         } else {
+                            selectionMemory.onStepBack(dateCursor.current, eventTimeMs)
                             onSelectDate(dateCursor.step(-1))
                         }
                     } else if (isClick) {
+                        selectionMemory.onChosen()
                         val day = dateCursor.current
                         onDaySelectedFromGrid(day)
                         changeViewMode(
@@ -670,6 +701,7 @@ fun CalendarScreen(
                         when (val move = threeDayRotate(threeDayCursor, clockwise = isCw, slotCount = threeDaySlotCount)) {
                             is ThreeDayMove.To -> { threeDayCursor = move.cursor }
                             is ThreeDayMove.NextDay -> {
+                                selectionMemory.onChosen()
                                 onSelectDate(dateCursor.step(1))
                                 threeDayCursor = ThreeDayCursor(column = 2, slot = 0)
                             }
@@ -775,7 +807,7 @@ fun CalendarScreen(
                 ViewSwitcherOption(key = "THREE_DAY", label = "3-Day")
             ),
             selectedKey = calendarViewMode.name,
-            onSelect = { key -> changeViewMode(CalendarViewMode.valueOf(key)) },
+            onSelect = { key -> changeViewModeFromHeader(CalendarViewMode.valueOf(key)) },
             modifier = Modifier.wallPillFocus(focused = headerFocus == CalendarHeaderStop.VIEW_MODE)
         )
 
@@ -827,6 +859,7 @@ fun CalendarScreen(
                             eventsForRange = eventsForRange,
                             weatherForecast = weatherForecast,
                             onDaySelected = { date ->
+                                selectionMemory.onChosen()
                                 onDaySelectedFromGrid(date)
                                 changeViewMode(CalendarViewMode.WEEK, date)
                             },
@@ -840,6 +873,7 @@ fun CalendarScreen(
                             showFocus = isContentFocused,
                             weatherForecast = weatherForecast,
                             onDaySelected = { date ->
+                                selectionMemory.onChosen()
                                 onDaySelectedFromGrid(date)
                                 changeViewMode(CalendarViewMode.THREE_DAY, date)
                             },

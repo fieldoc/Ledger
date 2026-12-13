@@ -194,4 +194,45 @@ class CalendarScreenModelTest {
 
         assertEquals(start, cursor.current)
     }
+
+    // ---- 3-day: every cursor stop shows focus ----
+
+    @Test
+    fun chipCover_rowsUnderAnEventPointAtTheChipRow() {
+        // 14:00 to 15:00: rows 14:00 and 14:30. Row 14:00 is index 14 (07:00 is 0).
+        val meeting = event("m", start.atTime(14, 0), start.atTime(15, 0))
+        val column = buildThreeDaySlots(start, listOf(meeting))[0]
+        val cover = com.example.todowallapp.ui.components.threeDayChipCover(column)
+        assertEquals(14, cover[14])
+        assertEquals(14, cover[15])
+        assertEquals(-1, cover[16])
+        assertEquals(-1, cover[13])
+    }
+
+    @Test
+    fun focusRow_cursorAfterTheEventStartIsShownOnTheChip() {
+        val meeting = event("m", start.atTime(14, 0), start.atTime(15, 0))
+        val cover = com.example.todowallapp.ui.components.threeDayChipCover(
+            buildThreeDaySlots(start, listOf(meeting))[0]
+        )
+        // The 14:30 row used to show no cursor: the chip covered it and the row drew nothing.
+        assertEquals(14, com.example.todowallapp.ui.components.threeDayFocusRow(cover, 15))
+        assertEquals(14, com.example.todowallapp.ui.components.threeDayFocusRow(cover, 14))
+        // Free rows show the cursor on themselves.
+        assertEquals(16, com.example.todowallapp.ui.components.threeDayFocusRow(cover, 16))
+    }
+
+    @Test
+    fun chipCover_laterOverlappingChipWins() {
+        val long = event("a", start.atTime(9, 0), start.atTime(11, 0))
+        val inner = event("b", start.atTime(9, 30), start.atTime(10, 0))
+        val cover = com.example.todowallapp.ui.components.threeDayChipCover(
+            buildThreeDaySlots(start, listOf(long, inner))[0]
+        )
+        // 09:00 row is 4. The long chip spans 4..7, the inner one starts at row 5.
+        assertEquals(4, cover[4])
+        assertEquals(5, cover[5])
+        assertEquals(4, cover[6])
+        assertEquals(4, cover[7])
+    }
 }

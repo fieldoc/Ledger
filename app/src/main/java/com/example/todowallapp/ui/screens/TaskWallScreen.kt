@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.zIndex
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.ScrollState
@@ -69,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
@@ -849,6 +849,27 @@ fun TaskWallScreen(
         onAmbientChange(ambient.tier != AmbientTier.ACTIVE, ambient.tier == AmbientTier.SLEEP)
     }
 
+    // After a rotation or any size change the list keeps its first visible item, so the focused
+    // item can end up off screen (seen: a focused completed task scrolled away on turning to
+    // landscape). Once the new layout has settled, bring the focused folder back on screen; the
+    // focused row inside it then pulls itself fully into view (rememberFocusFollowModifier also
+    // listens for the size change).
+    val layoutSize = LocalWindowInfo.current.containerSize
+    var lastLayoutSize by remember { mutableStateOf(layoutSize) }
+    val currentFolderId by rememberUpdatedState(selectedFolderId)
+    val currentSectionModels by rememberUpdatedState(sectionModels)
+    LaunchedEffect(layoutSize) {
+        if (layoutSize == lastLayoutSize) return@LaunchedEffect
+        lastLayoutSize = layoutSize
+        delay(100)
+        val folderId = currentFolderId ?: return@LaunchedEffect
+        val folderIndex = currentSectionModels.indexOfFirst { it.taskList.id == folderId }
+        if (folderIndex < 0) return@LaunchedEffect
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == folderIndex }) {
+            listState.scrollToItem(folderIndex)
+        }
+    }
+
     // A key-down this screen swallowed (a wake, the tail of a double-click, an undo) must not
     // have its key-up act either. Every action here runs on key-down.
     var swallowNextKeyUp by remember { mutableStateOf(false) }
@@ -1333,26 +1354,38 @@ fun TaskWallScreen(
                         else Modifier
                     ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // The left group is weighted so it is measured last: the right group (buttons and
-                // view switcher) always gets the width it needs, and the clock gives way first.
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f, fill = false)
+                // One row, left to right in the encoder's order, laid out like the calendar page:
+                // view switcher, Voice, the clock (not a stop), Search, Settings. The fixed-size
+                // controls are measured first and the clock gets only the width that is left, so
+                // at 600 dp nothing can sit on top of anything else.
+                ViewSwitcherPill(
+                    options = viewSwitcherOptions,
+                    selectedKey = selectedViewKey,
+                    onSelect = { key ->
+                        isViewSwitcherFocused = true
+                        if (key == "calendar") onSwitchToCalendar()
+                    },
+                    isAmbientMode = isAmbientMode,
+                    // Same coral glow and 2 dp edge as a focused task card, shared with the calendar page.
+                    modifier = Modifier.wallPillFocus(focused = isViewSwitcherFocused && !isAmbientMode)
+                )
+                if (!isAmbientMode && voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
+                    VoiceShortcutButton(
+                        isFocused = !isViewSwitcherFocused && selectedFocusKey == VoiceButtonKey,
+                        onClick = {
+                            wakeUp()
+                            isViewSwitcherFocused = false
+                            selectedFocusKey = VoiceButtonKey
+                            startVoiceWithPermission()
+                        }
+                    )
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    if (!isAmbientMode && voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
-                        VoiceShortcutButton(
-                            isFocused = !isViewSwitcherFocused && selectedFocusKey == VoiceButtonKey,
-                            onClick = {
-                                wakeUp()
-                                isViewSwitcherFocused = false
-                                selectedFocusKey = VoiceButtonKey
-                                startVoiceWithPermission()
-                            }
-                        )
-                    }
                     ClockHeader(
                         isAmbientMode = isAmbientMode,
                         // Portrait (600 dp wide) has no room for the full date and sync text.
@@ -1363,59 +1396,39 @@ fun TaskWallScreen(
                         onSyncClick = onRefresh
                     )
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (isSyncing && !isAmbientMode) SyncIndicator()
-                    if (error != null && !isAmbientMode) ErrorBadge(error = error, onDismiss = onDismissError)
-                    if (!isAmbientMode) {
-                        // Search sits between the voice and settings stops, matching the
-                        // encoder order: voice, search, settings, then the first folder.
-                        SearchShortcutButton(
-                            isFocused = !isViewSwitcherFocused && selectedFocusKey == SearchButtonKey,
-                            onClick = {
-                                wakeUp()
-                                isViewSwitcherFocused = false
-                                selectedFocusKey = SearchButtonKey
-                                showSearchOverlay = true
-                                searchOverlayIndex = 0
-                            }
-                        )
-                        SettingsShortcutButton(
-                            isFocused = !isViewSwitcherFocused && selectedFocusKey == SettingsButtonKey,
-                            onClick = {
-                                wakeUp()
-                                isViewSwitcherFocused = false
-                                selectedFocusKey = SettingsButtonKey
-                                showSettings = true
-                            }
-                        )
-                    }
-                    ViewSwitcherPill(
-                        options = viewSwitcherOptions,
-                        selectedKey = selectedViewKey,
-                        onSelect = { key ->
-                            isViewSwitcherFocused = true
-                            if (key == "calendar") onSwitchToCalendar()
-                        },
-                        isAmbientMode = isAmbientMode,
-                        // Same coral glow and 2 dp edge as a focused task card, shared with the calendar page.
-                        modifier = Modifier.wallPillFocus(focused = isViewSwitcherFocused && !isAmbientMode)
+                if (isSyncing && !isAmbientMode) SyncIndicator()
+                if (error != null && !isAmbientMode) ErrorBadge(error = error, onDismiss = onDismissError)
+                if (!isAmbientMode) {
+                    SearchShortcutButton(
+                        isFocused = !isViewSwitcherFocused && selectedFocusKey == SearchButtonKey,
+                        onClick = {
+                            wakeUp()
+                            isViewSwitcherFocused = false
+                            selectedFocusKey = SearchButtonKey
+                            showSearchOverlay = true
+                            searchOverlayIndex = 0
+                        }
+                    )
+                    SettingsShortcutButton(
+                        isFocused = !isViewSwitcherFocused && selectedFocusKey == SettingsButtonKey,
+                        onClick = {
+                            wakeUp()
+                            isViewSwitcherFocused = false
+                            selectedFocusKey = SettingsButtonKey
+                            showSettings = true
+                        }
                     )
                 }
             }
 
             // Focus breadcrumb, in the gap between the header and the list. The line is always
             // laid out (at least the usual gap tall), so it fades in and out without moving anything.
-            // The line has an opaque page-coloured background and draws above the list, so rows
-            // scrolled up past the list's top edge never show through it.
+            // It is a band of its own above the list, not drawn over it: the list starts at the
+            // band's bottom edge and clips there (see the LazyColumn below), so a row scrolled up
+            // is cut cleanly at that edge and never sits half under the crumb text.
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .zIndex(1f)
-                    .background(colors.surfaceBackground)
                     .heightIn(min = dims.headerContentGap),
                 contentAlignment = Alignment.Center
             ) {
@@ -1494,7 +1507,9 @@ fun TaskWallScreen(
                 else -> {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(bottom = dims.bottomContentPadding),
+                        // A little room at the top so a folder scrolled to the top of the list, and
+                        // its focus glow, sit clear of the breadcrumb band's edge.
+                        contentPadding = PaddingValues(top = ListTopClearance, bottom = dims.bottomContentPadding),
                         verticalArrangement = Arrangement.spacedBy(dims.folderSpacing),
                         modifier = Modifier
                             .fillMaxSize()
@@ -1502,6 +1517,9 @@ fun TaskWallScreen(
                             // are 14 dp tall. Ending the list above them keeps any focused row, and the
                             // Completed label, clear of the dots.
                             .padding(bottom = PageDotsClearance)
+                            // The list's top edge is the breadcrumb band's bottom edge. Clip there
+                            // so nothing in the list (a row or its glow) ever draws over the band.
+                            .clipToBounds()
                             .then(
                                 if (dims.contentMaxWidth != Dp.Unspecified)
                                     Modifier.widthIn(max = dims.contentMaxWidth)
@@ -1811,3 +1829,6 @@ internal fun fitBreadcrumb(parts: List<String>, maxWidthPx: Int, widthOf: (Strin
 
 /** Space kept free at the bottom of the task list for the page dots: 8 dp margin, 14 dp dots, 14 dp air. */
 private val PageDotsClearance = 36.dp
+
+/** Space above the first folder, so a folder at the top of the list clears the breadcrumb band. */
+private val ListTopClearance = 8.dp

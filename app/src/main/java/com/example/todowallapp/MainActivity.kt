@@ -15,7 +15,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -768,12 +772,12 @@ private fun WallModeContent(
         } else {
             currentHour in sleepStartHour until sleepEndHour
         }
-        val wallIsAsleep = wallAsleep && pagerState.currentPage == 0
-        if (!inSleepSchedule && !wallIsAsleep) {
+        // The quiet and sleep tiers belong to the whole wall, so the dots follow them on both pages.
+        if (!inSleepSchedule && !wallAsleep) {
             PageIndicator(
                 pageCount = 2,
                 currentPage = pagerState.currentPage,
-                dimmed = wallAmbientDimmed && pagerState.currentPage == 0,
+                dimmed = wallAmbientDimmed,
                 onPageSelected = { page ->
                     scope.launch { pagerState.animateScrollToPage(page) }
                 },
@@ -783,8 +787,39 @@ private fun WallModeContent(
             )
         }
 
-        // Tap-to-wake over the calendar page while the wall is dimmed, covering the page dots
-        // too: the first touch only wakes, as on the tasks page (which has its own overlay).
+        // The calendar page shows the wall's quiet and sleep tiers too. The first input on a dimmed
+        // wall only wakes it, and that is only honest if the owner can see the wall is dimmed. The
+        // calendar used to stay fully lit while its first turn was swallowed. The veil matches the
+        // tasks page exactly: that page fades its content to 0.42 (dark) or 0.8 (light) over the
+        // page colour, which is the same as page colour laid over the calendar at 0.58 or 0.2.
+        // Sleep is true black, as on the tasks page (design decision 9).
+        val calendarVeilColor by animateColorAsState(
+            targetValue = if (wallAsleep) Color.Black else LocalWallColors.current.surfaceBackground,
+            animationSpec = tween(durationMillis = 1000),
+            label = "calendarVeilColor"
+        )
+        val calendarVeilAlpha by animateFloatAsState(
+            targetValue = when {
+                !wallAmbientDimmed || pagerState.currentPage != 1 -> 0f
+                wallAsleep -> 1f
+                LocalWallColors.current.isDark -> 0.58f
+                else -> 0.2f
+            },
+            animationSpec = tween(durationMillis = 1000),
+            label = "calendarVeilAlpha"
+        )
+        if (calendarVeilAlpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(calendarVeilColor.copy(alpha = calendarVeilAlpha))
+            )
+        }
+
+        // Tap-to-wake over the dimmed calendar page, covering the page dots too: the first touch
+        // only wakes, as on the tasks page (which has its own overlay). Keys are handled by the
+        // wrapper around CalendarScreen, under the same condition, so input is swallowed only
+        // while the veil above shows it.
         if (wallAmbientDimmed && pagerState.currentPage == 1) {
             Box(
                 modifier = Modifier

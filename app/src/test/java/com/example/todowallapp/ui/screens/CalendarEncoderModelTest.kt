@@ -150,4 +150,103 @@ class CalendarEncoderModelTest {
         assertEquals(12, wholeRowsThatFit(heightPx = 460, stridePx = 37))
         assertEquals(0, wholeRowsThatFit(heightPx = 0, stridePx = 37))
     }
+
+    // ---- Leaving the grid and changing the view from the header ----
+
+    private val today = LocalDate.of(2026, 12, 12)
+
+    /** Turns back one day at a time from [from] to [to], [gapMs] apart, starting at [t0]. Returns the last event time. */
+    private fun CalendarSelectionMemory.turnBack(from: LocalDate, to: LocalDate, t0: Long, gapMs: Long = 120L): Long {
+        var t = t0
+        var day = from
+        while (day > to) {
+            onStepBack(day, t)
+            day = day.minusDays(1)
+            t += gapMs
+        }
+        return t
+    }
+
+    @Test
+    fun monthOnThe20th_turnBackToHeader_keepsThe20thAndViewsOpenOnIt() {
+        val memory = CalendarSelectionMemory()
+        memory.onPageEntered()
+        // Eight detents forward from today, the 12th, to the 20th, then a pause.
+        repeat(8) { memory.onChosen() }
+        val the20th = LocalDate.of(2026, 12, 20)
+        // A continuous turn back to the 1st, then one more detent leaves for the header.
+        val t = memory.turnBack(the20th, LocalDate.of(2026, 12, 1), t0 = 10_000L)
+        val kept = memory.onLeaveGrid(LocalDate.of(2026, 12, 1), t)
+        assertEquals(the20th, kept)
+
+        // View mode to Week: the week holding the 20th, not the week of the 1st.
+        val weekDate = memory.dateForNewView(kept, today)
+        assertEquals(the20th, weekDate)
+        assertEquals("Dec 20 – 26", calendarHeaderTitle(weekDate, CalendarViewMode.WEEK))
+
+        // Then to 3-day: the 20th to the 22nd. Today is not shown, so the cursor starts at the top.
+        val threeDayDate = memory.dateForNewView(weekDate, today)
+        assertEquals("Dec 20 – 22", calendarHeaderTitle(threeDayDate, CalendarViewMode.THREE_DAY))
+        assertEquals(
+            ThreeDayCursor(0, 0),
+            threeDayEntryCursor(threeDayDate, today.atTime(15, 10), firstVisibleSlot = 0)
+        )
+    }
+
+    @Test
+    fun untouchedMonth_turnBackToHeader_viewsOpenOnTodayAtTheCurrentTime() {
+        val memory = CalendarSelectionMemory()
+        memory.onPageEntered()
+        // The only way to the header: walk back from today, the 12th, to the 1st.
+        val t = memory.turnBack(today, LocalDate.of(2026, 12, 1), t0 = 5_000L)
+        val kept = memory.onLeaveGrid(LocalDate.of(2026, 12, 1), t)
+        assertEquals(today, kept)
+        assertFalse(memory.chosen)
+
+        val weekDate = memory.dateForNewView(kept, today)
+        assertEquals("Dec 6 – 12", calendarHeaderTitle(weekDate, CalendarViewMode.WEEK))
+        val threeDayDate = memory.dateForNewView(weekDate, today)
+        assertEquals(today, threeDayDate)
+        // 15:10 is the 15:00 row: (15 - 7) * 2 = 16.
+        assertEquals(
+            ThreeDayCursor(0, 16),
+            threeDayEntryCursor(threeDayDate, today.atTime(15, 10), firstVisibleSlot = 0)
+        )
+    }
+
+    @Test
+    fun leavingFromTheFirstStopAtOnce_doesNotMoveTheSelection() {
+        val memory = CalendarSelectionMemory()
+        memory.onPageEntered()
+        val first = LocalDate.of(2026, 12, 1)
+        assertEquals(first, memory.onLeaveGrid(first, 1_000L))
+    }
+
+    @Test
+    fun aPauseOnTheWayBack_keepsWhereTheUserStopped() {
+        val memory = CalendarSelectionMemory()
+        memory.onPageEntered()
+        val t = memory.turnBack(LocalDate.of(2026, 12, 9), LocalDate.of(2026, 12, 1), t0 = 1_000L)
+        // Resting on the 1st longer than the rest time, then leaving.
+        val kept = memory.onLeaveGrid(LocalDate.of(2026, 12, 1), t + CALENDAR_TURN_BACK_REST_MS + 500L)
+        assertEquals(LocalDate.of(2026, 12, 1), kept)
+        assertTrue(memory.chosen)
+    }
+
+    @Test
+    fun nothingChosen_newViewOpensOnTodayEvenIfTheSelectionIsStale() {
+        val memory = CalendarSelectionMemory()
+        memory.onPageEntered()
+        // Left open past midnight: the selection is yesterday, but nothing was chosen.
+        assertEquals(today, memory.dateForNewView(today.minusDays(1), today))
+    }
+
+    @Test
+    fun previousOrNext_countsAsAChoice() {
+        val memory = CalendarSelectionMemory()
+        memory.onPageEntered()
+        memory.onChosen()
+        val january = LocalDate.of(2027, 1, 12)
+        assertEquals(january, memory.dateForNewView(january, today))
+    }
 }

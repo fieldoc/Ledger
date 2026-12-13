@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -139,6 +140,9 @@ fun Calendar3DayView(
             buildHalfHourSlots(date, dayEvents)
         }
     }
+    // For each row, the row whose event chip is drawn over it (see threeDayChipCover). A cursor on
+    // a row covered by a chip is shown on the chip itself, so every stop shows focus.
+    val chipCover = remember(daySlots) { daySlots.map(::threeDayChipCover) }
 
     val slotCount = daySlots.firstOrNull()?.size ?: 0
 
@@ -494,8 +498,9 @@ fun Calendar3DayView(
                         days.forEachIndexed { dayIdx, date ->
                             val slot = daySlots[dayIdx][slotIdx]
                             // The cursor is highlighted only while encoder focus is in the grid.
+                            // On a row under an event chip, the chip that covers it shows focus.
                             val isSelected = showFocus && dayIdx == selectedDayOffset &&
-                                slotIdx == selectedSlotIndex
+                                slotIdx == threeDayFocusRow(chipCover.getOrNull(dayIdx), selectedSlotIndex)
                             val slotStart = slot.start
                             val slotEnd = slotStart.plusMinutes(30)
                             val hasNow = date == now.toLocalDate() && now >= slotStart && now < slotEnd
@@ -512,30 +517,12 @@ fun Calendar3DayView(
                             // slot.events.first(), which could be a continuation. This makes a
                             // concurrent new event B at slot N visible even when an earlier
                             // event A is continuing through slot N.
-                            val startingEvents = slot.events.filter { event ->
-                                val s = event.startDateTime
-                                s != null && s >= slotStart && s < slotEnd
-                            }
-                            val eventStartsHere = startingEvents.isNotEmpty()
-                            val renderedEvent = startingEvents.firstOrNull()
-
-                            // Span + end derive from the rendered event's bounds. We use
-                            // `slot.start` as a fallback for startDateTime to avoid `!!` —
-                            // upstream `buildHalfHourSlots` filters null startDateTimes, so this
-                            // path is unreachable in practice but the type system doesn't know.
+                            val renderedEvent = threeDayChipEvent(slot)
+                            val eventStartsHere = renderedEvent != null
                             val renderedStart = renderedEvent?.startDateTime ?: slot.start
                             val renderedEnd = renderedEvent?.endDateTime
                                 ?: renderedStart.plusMinutes(30)
-
-                            val eventSpanSlots = if (renderedEvent != null) {
-                                val durationMin = java.time.Duration
-                                    .between(renderedStart, renderedEnd)
-                                    .toMinutes()
-                                    .coerceAtLeast(30L)
-                                val rawSpan = ((durationMin + 29L) / 30L).toInt()
-                                val maxSpan = slotCount - slotIdx
-                                rawSpan.coerceIn(1, maxSpan)
-                            } else 1
+                            val eventSpanSlots = threeDayChipSpan(slot, slotIdx, slotCount)
 
                             // Past-of-now recede (today's column only).
                             // For chips: fade based on the event's END, not the start cell — a
@@ -692,18 +679,21 @@ private fun ThreeDaySlotCell(
             )
         }
 
-        // Selection / drag highlight on empty cells
-        if (isHighlighted && !hasEvents) {
+        // Cursor and drag highlight on any cell that draws no chip of its own. The cursor is never
+        // passed to a row under another row's chip (the chip shows it instead), so this cannot
+        // paint over a chip. Same strength as focus elsewhere: a 2 dp coral edge over a tint.
+        val chipHere = hasEvents && eventStartsHere && renderedEvent != null
+        if ((isSelected && !chipHere) || (isInDragRange && !hasEvents)) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 1.dp, vertical = 2.dp)
                     .background(
                         if (isInDragRange) colors.accentPrimary.copy(alpha = 0.18f)
-                        else colors.accentPrimary.copy(alpha = 0.10f),
+                        else colors.accentPrimary.copy(alpha = if (colors.isDark) 0.10f else 0.12f),
                         cellShape
                     )
-                    .border(1.dp, colors.accentPrimary.copy(alpha = 0.5f), cellShape)
+                    .border(2.dp, colors.accentPrimary, cellShape)
             )
         }
 
@@ -774,6 +764,8 @@ private fun ThreeDaySlotCell(
                 targetValue = when {
                     isInDragRange -> colors.accentPrimary.copy(alpha = 0.18f)
                     isEventSelected -> colors.accentPrimary.copy(alpha = 0.20f)
+                    // The encoder cursor is on this chip (on any row it covers).
+                    isSelected -> lerp(colors.surfaceCard, colors.accentPrimary, if (colors.isDark) 0.10f else 0.12f)
                     event.isPromotedTask -> accentColor.copy(alpha = 0.10f)
                     else -> colors.surfaceCard
                 },
@@ -802,7 +794,7 @@ private fun ThreeDaySlotCell(
                     .padding(horizontal = 1.dp, vertical = 2.dp)
                     .clip(cellShape)
                     .background(chipBg)
-                    .border(1.dp, chipBorder, cellShape)
+                    .border(if (isHighlighted) 2.dp else 1.dp, chipBorder, cellShape)
                     .clickable { onEventActivated(event) }
             ) {
                 // Left accent bar — urgency-colored spine

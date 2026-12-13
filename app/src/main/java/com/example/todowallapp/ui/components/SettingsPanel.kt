@@ -138,7 +138,11 @@ fun SettingsPanel(
 
     // Focus is held by row, not by index, so a row appearing or disappearing above it
     // (Plan my day, Light hours, Web lookup) does not shift the highlight to a neighbour.
-    var focusedItem by remember { mutableStateOf(items.first()) }
+    // Settings opens on the first harmless row, never on Plan my day: one stray click there
+    // starts a Claude call. Plan my day stays one turn back, at the top.
+    var focusedItem by remember {
+        mutableStateOf(items.firstOrNull { it != SettingsItemType.PLAN_DAY } ?: items.first())
+    }
     val focusedIndex = items.indexOf(focusedItem).coerceAtLeast(0)
     var sleepFieldFocus by remember { mutableIntStateOf(0) }
     var lightHourFieldFocus by remember { mutableIntStateOf(0) }

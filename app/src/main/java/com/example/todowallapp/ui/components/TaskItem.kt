@@ -51,6 +51,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -178,8 +179,10 @@ internal fun rememberFocusFollowModifier(isFocused: Boolean): Modifier {
     val requester = remember { BringIntoViewRequester() }
     var itemSize by remember { mutableStateOf(IntSize.Zero) }
     val marginPx = with(LocalDensity.current) { FocusFollowMargin.toPx() }
+    // A rotation or size change re-runs the follow, so the focused item comes back into view.
+    val windowSize = LocalWindowInfo.current.containerSize
 
-    LaunchedEffect(isFocused) {
+    LaunchedEffect(isFocused, windowSize) {
         if (!isFocused) return@LaunchedEffect
         // A freshly composed item has no size until its first layout pass.
         val measured = snapshotFlow { itemSize }.first { it.height > 0 }
@@ -294,8 +297,14 @@ private fun TaskItemContent(
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "taskBorderColor"
     )
+    // An unfocused completed task recedes but stays readable. Its content is already at the
+    // completion fade (0.5). Dark theme fades the card further, to 0.35. In light theme that left
+    // the title near 1.4:1 on the page, so the card is not faded again there: the title sits at
+    // about 3.3:1 on F4EEEB.
     val completedAlpha by animateFloatAsState(
-        targetValue = if (task.isCompleted && !isAmbientMode && !isSelected) 0.35f else 1f,
+        targetValue = if (task.isCompleted && !isAmbientMode && !isSelected) {
+            if (colors.isDark) 0.35f else 1f
+        } else 1f,
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "completedAlpha"
     )

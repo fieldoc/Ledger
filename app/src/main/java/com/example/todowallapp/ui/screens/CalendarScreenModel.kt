@@ -262,3 +262,71 @@ internal class CalendarDateCursor(initial: LocalDate) {
         }
     }
 }
+
+/**
+ * Detents closer together than this belong to one continuous turn. A pause longer than this
+ * leaves the selection where the user stopped.
+ */
+internal const val CALENDAR_TURN_BACK_REST_MS = 1_500L
+
+/**
+ * What the calendar remembers about the selected date between page visits, so the view-mode
+ * control never opens a view on a date the user did not pick.
+ *
+ * In Month and Week the only way from the grid to the header is to turn back past the first day
+ * the view draws (the 1st, or the Sunday), and every detent on the way moves the selection. Those
+ * detents are a route to the header, not a choice of day. So a continuous turn back that ends in
+ * the header puts the selection back where it was when that turn began ([onLeaveGrid]).
+ *
+ * The date counts as chosen once the user moves it on purpose this visit: a turn in the grid that
+ * comes to rest, a click or tap on a day, previous or next. Until then a new view opens on today
+ * ([dateForNewView]), even if the page has been left open past midnight.
+ */
+internal class CalendarSelectionMemory(private val restMs: Long = CALENDAR_TURN_BACK_REST_MS) {
+    /** True once the user has moved the selected date on purpose since the page was entered. */
+    var chosen: Boolean = false
+        private set
+
+    private var runStart: LocalDate? = null
+    private var runStartChosen = false
+    private var lastStepBackMs = 0L
+
+    /** The page became the current page. The ViewModel puts the selection back on today. */
+    fun onPageEntered() {
+        chosen = false
+        runStart = null
+    }
+
+    /** A move that is a choice in itself: a forward detent, a click or tap on a day, previous or next. */
+    fun onChosen() {
+        chosen = true
+        runStart = null
+    }
+
+    /** A counter-clockwise detent in the grid that moved the selection back one day from [from]. */
+    fun onStepBack(from: LocalDate, eventTimeMs: Long) {
+        if (runStart == null || eventTimeMs - lastStepBackMs > restMs) {
+            runStart = from
+            runStartChosen = chosen
+        }
+        chosen = true
+        lastStepBackMs = eventTimeMs
+    }
+
+    /**
+     * Focus leaves the grid for the header with the selection on [current]. Returns the date the
+     * selection should be on: where the continuous turn back began, or [current] if there was no
+     * such turn (focus left from the first stop at once, or after a pause there).
+     */
+    fun onLeaveGrid(current: LocalDate, eventTimeMs: Long): LocalDate {
+        val start = runStart
+        runStart = null
+        if (start == null || eventTimeMs - lastStepBackMs > restMs) return current
+        chosen = runStartChosen
+        return start
+    }
+
+    /** The date a view chosen from the header opens on: the chosen date, otherwise today. */
+    fun dateForNewView(selected: LocalDate, today: LocalDate): LocalDate =
+        if (chosen) selected else today
+}
