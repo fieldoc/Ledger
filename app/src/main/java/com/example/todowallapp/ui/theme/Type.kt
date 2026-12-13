@@ -2,51 +2,71 @@ package com.example.todowallapp.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.googlefonts.GoogleFont
-import androidx.compose.ui.text.googlefonts.Font
 import com.example.todowallapp.R
 
-private val provider = GoogleFont.Provider(
-    providerAuthority = "com.google.android.gms.fonts",
-    providerPackage = "com.google.android.gms",
-    certificates = R.array.com_google_android_gms_fonts_certs
+/*
+ * Inter (SIL Open Font License 1.1) is bundled in res/font, so nothing is fetched at run time.
+ * There is no Light weight; anything that used Light is Normal.
+ */
+val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
 )
 
-private val jakartaFont = GoogleFont("Plus Jakarta Sans")
+private fun TextStyle.inter() = copy(fontFamily = Inter)
 
-private val JakartaFontFamily = FontFamily(
-    Font(googleFont = jakartaFont, fontProvider = provider, weight = FontWeight.Light),
-    Font(googleFont = jakartaFont, fontProvider = provider, weight = FontWeight.Normal),
-    Font(googleFont = jakartaFont, fontProvider = provider, weight = FontWeight.Medium),
-    Font(googleFont = jakartaFont, fontProvider = provider, weight = FontWeight.SemiBold),
-    Font(googleFont = jakartaFont, fontProvider = provider, weight = FontWeight.Bold),
-)
+private fun style(size: Int, line: Int, weight: FontWeight, tracking: Double = 0.0) =
+    TextStyle(fontFamily = Inter, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = tracking.sp)
+
+/** Phone scale (Coral grouped): compact sizes for a handheld screen. */
+val PhoneTypography: Typography = Typography().let { d ->
+    d.copy(
+        displayLarge = d.displayLarge.inter(),
+        displayMedium = d.displayMedium.inter(),
+        displaySmall = d.displaySmall.inter(),
+        headlineLarge = d.headlineLarge.inter(),
+        headlineMedium = style(28, 34, FontWeight.Bold, -0.3),      // the screen title
+        headlineSmall = style(24, 30, FontWeight.Bold, -0.3),
+        titleLarge = style(20, 26, FontWeight.SemiBold),
+        titleMedium = style(17, 22, FontWeight.SemiBold),
+        titleSmall = style(15, 20, FontWeight.SemiBold),
+        bodyLarge = style(17, 24, FontWeight.Normal),
+        bodyMedium = style(15, 20, FontWeight.Normal),
+        bodySmall = style(14, 19, FontWeight.Normal),
+        labelLarge = style(15, 20, FontWeight.Medium),
+        labelMedium = style(13, 16, FontWeight.Medium),
+        labelSmall = style(11, 14, FontWeight.SemiBold),
+    )
+}
 
 // Typography optimized for wall-mounted display
 // Larger sizes for readability from a distance
-val Typography = Typography(
+val WallTypography = Typography(
     // Large clock display
     displayLarge = TextStyle(
-        fontFamily = JakartaFontFamily,
-        fontWeight = FontWeight.Light,
+        fontFamily = Inter,
+        fontWeight = FontWeight.Normal,
         fontSize = 72.sp,
         lineHeight = 88.sp,
         letterSpacing = (-2).sp
     ),
     // Medium clock/header
     displayMedium = TextStyle(
-        fontFamily = JakartaFontFamily,
-        fontWeight = FontWeight.Light,
+        fontFamily = Inter,
+        fontWeight = FontWeight.Normal,
         fontSize = 52.sp,
         lineHeight = 60.sp,
         letterSpacing = (-1).sp
     ),
     // Date display
     displaySmall = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Normal,
         fontSize = 32.sp,
         lineHeight = 40.sp,
@@ -54,7 +74,7 @@ val Typography = Typography(
     ),
     // Section headers
     headlineLarge = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Bold,
         fontSize = 28.sp,
         lineHeight = 36.sp,
@@ -62,7 +82,7 @@ val Typography = Typography(
     ),
     // List section titles
     headlineMedium = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Medium,
         fontSize = 24.sp,
         lineHeight = 32.sp,
@@ -70,7 +90,7 @@ val Typography = Typography(
     ),
     // Subsection headers
     headlineSmall = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Medium,
         fontSize = 20.sp,
         lineHeight = 28.sp,
@@ -78,7 +98,7 @@ val Typography = Typography(
     ),
     // Task item title - primary text
     titleLarge = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Medium,
         fontSize = 22.sp,
         lineHeight = 30.sp,
@@ -86,7 +106,7 @@ val Typography = Typography(
     ),
     // Task item subtitle
     titleMedium = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Normal,
         fontSize = 18.sp,
         lineHeight = 26.sp,
@@ -94,7 +114,7 @@ val Typography = Typography(
     ),
     // Small titles
     titleSmall = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp,
@@ -102,7 +122,7 @@ val Typography = Typography(
     ),
     // Body text
     bodyLarge = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Normal,
         fontSize = 18.sp,
         lineHeight = 26.sp,
@@ -110,7 +130,7 @@ val Typography = Typography(
     ),
     // Secondary body text
     bodyMedium = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
         lineHeight = 24.sp,
@@ -118,7 +138,7 @@ val Typography = Typography(
     ),
     // Small body text
     bodySmall = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
@@ -126,7 +146,7 @@ val Typography = Typography(
     ),
     // Labels and badges
     labelLarge = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
         lineHeight = 22.sp,
@@ -134,7 +154,7 @@ val Typography = Typography(
     ),
     // Small labels
     labelMedium = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
         lineHeight = 18.sp,
@@ -142,7 +162,7 @@ val Typography = Typography(
     ),
     // Tiny labels
     labelSmall = TextStyle(
-        fontFamily = JakartaFontFamily,
+        fontFamily = Inter,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,

@@ -246,7 +246,7 @@ fun TaskWallApp(
         onModeUiChanged(if (wallUiState.authState is AuthState.Authenticated) selectedMode else null)
     }
 
-    LedgerTheme(darkTheme = isDarkTheme) {
+    LedgerTheme(darkTheme = isDarkTheme, phone = selectedMode == AppMode.PHONE) {
         when (val authState = wallUiState.authState) {
             is AuthState.Loading -> SignInScreen(isLoading = true, error = null, onSignInClick = { })
             is AuthState.NotAuthenticated -> SignInScreen(
