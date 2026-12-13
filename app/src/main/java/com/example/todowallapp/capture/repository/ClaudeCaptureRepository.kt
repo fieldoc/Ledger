@@ -144,6 +144,7 @@ class ClaudeCaptureRepository(
                       "newListName": { "type": ["string", "null"] },
                       "parentTaskId": { "type": ["string", "null"] },
                       "sharedParentName": { "type": ["string", "null"] },
+                      "suggestedListName": { "type": ["string", "null"] },
                       "confidence": { "type": "number" },
                       "duplicateOf": { "type": ["string", "null"] },
                       "recurrence": {
@@ -663,6 +664,8 @@ class ClaudeCaptureRepository(
                 } ?: TaskPriority.NORMAL
 
                 val sharedParentName = obj.stringValue("sharedParentName")
+                val suggestedListName = obj.stringValue("suggestedListName")
+                    ?.trim()?.takeIf { it.isNotEmpty() }
                 val startTime = obj.stringValue("startTime")?.let { raw ->
                     runCatching { LocalTime.parse(raw.trim()) }.getOrNull()
                 }
@@ -679,7 +682,8 @@ class ClaudeCaptureRepository(
                     recurrenceRule = recurrenceRule,
                     priority = priority,
                     sharedParentName = sharedParentName,
-                    startTime = startTime
+                    startTime = startTime,
+                    suggestedListName = suggestedListName
                 )
             }
         } else {

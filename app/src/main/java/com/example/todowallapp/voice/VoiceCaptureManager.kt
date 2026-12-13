@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
+import com.example.todowallapp.capture.withNewListOfferToggled
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
 import java.time.LocalDate
@@ -497,6 +498,16 @@ class VoiceCaptureManager(private val context: Context) {
 
     fun showPreview(response: ParsedVoiceResponse) {
         _state.value = VoiceInputState.Preview(response = response)
+    }
+
+    /**
+     * Switches the draft's "New list: …" offer on or off. Does nothing unless a draft with a
+     * visible offer is showing.
+     */
+    fun toggleNewListOffer() {
+        val preview = _state.value as? VoiceInputState.Preview ?: return
+        val toggled = preview.response.withNewListOfferToggled()
+        if (toggled != preview.response) _state.value = VoiceInputState.Preview(response = toggled)
     }
 
     fun showPreviewFallback(rawText: String, clarification: String? = null) {

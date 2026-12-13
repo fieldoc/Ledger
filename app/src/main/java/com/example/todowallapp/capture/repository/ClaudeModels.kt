@@ -50,7 +50,13 @@ data class ParsedVoiceTaskItem(
      * saved as a calendar event when the calendar can be written, and otherwise as a task
      * with the time on the end of its title.
      */
-    val startTime: LocalTime? = null
+    val startTime: LocalTime? = null,
+    /**
+     * A new list Claude thinks this item belongs in with others from the same capture (a trip,
+     * an event, a project). Only a hint: [decideNewListOffer] decides whether it is offered,
+     * and after that only the items of the offered group keep it, set to the offer's name.
+     */
+    val suggestedListName: String? = null
 ) {
     /** The spoken time as "4 pm" or "4:30 pm", or null when none was given. */
     fun timeLabel(): String? = startTime?.let { time ->
@@ -66,8 +72,17 @@ data class ParsedVoiceResponse(
     val intent: VoiceIntent,
     val tasks: List<ParsedVoiceTaskItem>,
     val clarification: String?,
-    val rawTranscript: String
+    val rawTranscript: String,
+    /** The one new list offered on the draft card, if any. See [decideNewListOffer]. */
+    val newListOffer: NewListOffer? = null
 )
+
+/**
+ * "New list: Camping trip" on the draft card. The tasks it covers are the ones whose
+ * `suggestedListName` equals [name]. [enabled] starts on; turning it off saves those tasks
+ * as they would have been saved with no offer.
+ */
+data class NewListOffer(val name: String, val enabled: Boolean = true)
 
 data class ExistingTaskRef(
     val id: String,

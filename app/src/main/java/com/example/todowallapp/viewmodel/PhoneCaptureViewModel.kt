@@ -330,6 +330,11 @@ class PhoneCaptureViewModel(
         voiceCaptureManager.resetToIdle()
     }
 
+    /** Switches the draft's suggested new list on or off. */
+    fun toggleVoiceNewListOffer() {
+        voiceCaptureManager.toggleNewListOffer()
+    }
+
     fun confirmVoiceTasks(overrideListId: String? = null) {
         val voicePreview = voiceCaptureManager.state.value as? VoiceInputState.Preview ?: return
         val response = voicePreview.response

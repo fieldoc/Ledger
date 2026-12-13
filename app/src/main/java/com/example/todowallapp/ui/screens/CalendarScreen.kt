@@ -53,6 +53,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.data.model.EnergyProfile
@@ -165,6 +166,7 @@ fun CalendarScreen(
     onCancelVoice: () -> Unit = {},
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
+    onToggleVoiceNewList: () -> Unit = {},
     voiceStateIdle: Boolean = true,
     hasSeenPlanDayHint: Boolean = true,
     onDismissPlanDayHint: () -> Unit = {},
@@ -383,20 +385,27 @@ fun CalendarScreen(
                             }
                         }
                         is VoiceInputState.Preview -> {
+                            val hasNewListRow = voiceState.response.visibleNewListOffer() != null
                             when (keyEvent.key) {
                                 Key.DirectionRight, Key.DirectionDown -> {
-                                    voicePreviewFocus = 1
+                                    voicePreviewFocus = nextVoicePreviewFocus(voicePreviewFocus, forward = true, hasNewListRow = hasNewListRow)
                                 }
                                 Key.DirectionLeft, Key.DirectionUp -> {
-                                    voicePreviewFocus = 0
+                                    voicePreviewFocus = nextVoicePreviewFocus(voicePreviewFocus, forward = false, hasNewListRow = hasNewListRow)
                                 }
                                 Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                                    if (voicePreviewFocus == 0) {
-                                        onConfirmVoice(voiceState.targetListId)
-                                    } else {
-                                        onCancelVoice()
+                                    when (voicePreviewFocus) {
+                                        // Switching the row keeps focus on it.
+                                        VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
+                                        VOICE_FOCUS_CANCEL -> {
+                                            onCancelVoice()
+                                            voicePreviewFocus = VOICE_FOCUS_CONFIRM
+                                        }
+                                        else -> {
+                                            onConfirmVoice(null)
+                                            voicePreviewFocus = VOICE_FOCUS_CONFIRM
+                                        }
                                     }
-                                    voicePreviewFocus = 0
                                 }
                                 else -> {}
                             }
@@ -1037,7 +1046,8 @@ fun CalendarScreen(
         onConfirmVoice = onConfirmVoice,
         onCancelVoice = onCancelVoice,
         onRetryVoice = onRetryVoice,
-        onDismissVoiceError = onDismissVoiceError
+        onDismissVoiceError = onDismissVoiceError,
+        onToggleVoiceNewList = onToggleVoiceNewList
     )
     } // end outer Box
 

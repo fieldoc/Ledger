@@ -97,14 +97,19 @@ class VoiceCommandExecutor(
     /**
      * ADD: creates each task in turn, in an existing list or a new one, with its subtasks.
      *
+     * A suggested new list the user left on is applied first ([withNewListOfferApplied]).
+     *
      * A list is chosen per task: the override, then the list Claude named, then a new list
-     * (created once per name, even when several tasks share it), then the default. A task with
-     * no list at all is skipped. A failed list creation falls through to the default list but
+     * (created once per name, even when several tasks share it), then the default. A task
+     * that other tasks name as their parent, and that already exists as an open task, is not
+     * made again: its children go under the existing one. A task with no list at all is
+     * skipped. A failed list creation falls through to the default list but
      * still makes the whole outcome [VoiceOutcome.Failed], as does any failed task creation.
      * When not one task was created and nothing failed, the outcome is
      * [VoiceOutcome.NothingToDo], never Done: the caller must not tell the user it saved.
      */
-    suspend fun add(response: ParsedVoiceResponse, options: VoiceAddOptions): VoiceOutcome {
+    suspend fun add(draft: ParsedVoiceResponse, options: VoiceAddOptions): VoiceOutcome {
+        val response = draft.withNewListOfferApplied()
         var firstError: Throwable? = null
         var anyFailed = false
         fun recordFailure(error: Throwable) {
@@ -119,6 +124,11 @@ class VoiceCommandExecutor(
         val createdParents = mutableMapOf<String, VoiceParent>()
         val unsaved = mutableListOf<ParsedVoiceTaskItem>()
         var savedCount = 0
+        // Names that some task of this capture gives as its parent.
+        val namedParents = response.tasks
+            .mapNotNull { it.sharedParentName?.let(::normalizeForMatching) }
+            .filter { it.isNotEmpty() }
+            .toSet()
 
         for (task in parentsFirst(response.tasks)) {
             if (task.title.isBlank()) continue
@@ -143,7 +153,7 @@ class VoiceCommandExecutor(
 
             val chosenListId = options.resolveKnownListId(options.overrideListId)
                 ?: options.resolveKnownListId(task.targetListId)
-                ?: task.newListName?.let { name ->
+                ?: task.newListName?.takeIf { it.isNotBlank() }?.let { name ->
                     createdLists[name] ?: tasks.createTaskList(name).fold(
                         onSuccess = { created ->
                             createdLists[name] = created.id
@@ -174,6 +184,19 @@ class VoiceCommandExecutor(
                 )
             }
             if (parent != null && parentKey != null) createdParents[parentKey] = parent
+
+            // Claude often returns the parent as its own item as well. When that parent is
+            // already an open task, its children go under the existing one and no copy is made.
+            if (parent == null && task.parentTaskId == null) {
+                val titleKey = normalizeForMatching(task.title)
+                if (titleKey in namedParents && titleKey !in createdParents) {
+                    val existing = findVoiceParent(null, task.title, chosenListId, options.openTasks)
+                    if (existing != null) {
+                        createdParents[titleKey] = existing
+                        continue
+                    }
+                }
+            }
             // A subtask must be in its parent's list, whatever list was chosen for it.
             val listId = parent?.listId ?: chosenListId
             val parentId = parent?.id

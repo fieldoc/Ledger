@@ -56,31 +56,35 @@ class ListRoutingResolver {
             return listDraft.copy(target = ListTarget.NEW_LIST, existingListId = null)
         }
 
-        val exact = existingLists.firstOrNull { normalizeName(it.title) == normalizedName }
-        if (exact != null) {
-            return listDraft.copy(
+        val match = findExistingList(listDraft.name, existingLists)
+        return if (match != null) {
+            listDraft.copy(
                 target = ListTarget.EXISTING,
-                existingListId = exact.id,
-                name = exact.title
+                existingListId = match.id,
+                name = match.title
             )
+        } else {
+            listDraft.copy(target = ListTarget.NEW_LIST, existingListId = null)
         }
+    }
 
-        val fuzzy = existingLists.firstOrNull { existing ->
+    /**
+     * The existing list a spoken or proposed list name means: an equal normalized name first,
+     * then the first list whose normalized name starts with, contains, or is contained in it.
+     * Null when nothing matches or the name is blank.
+     */
+    fun findExistingList(name: String, existingLists: List<ExistingListRef>): ExistingListRef? {
+        val normalizedName = normalizeName(name)
+        if (normalizedName.isEmpty()) return null
+
+        existingLists.firstOrNull { normalizeName(it.title) == normalizedName }?.let { return it }
+
+        return existingLists.firstOrNull { existing ->
             val normalizedExisting = normalizeName(existing.title)
             normalizedExisting.startsWith(normalizedName) ||
                 normalizedName.startsWith(normalizedExisting) ||
                 normalizedExisting.contains(normalizedName) ||
                 normalizedName.contains(normalizedExisting)
-        }
-
-        return if (fuzzy != null) {
-            listDraft.copy(
-                target = ListTarget.EXISTING,
-                existingListId = fuzzy.id,
-                name = fuzzy.title
-            )
-        } else {
-            listDraft.copy(target = ListTarget.NEW_LIST, existingListId = null)
         }
     }
 

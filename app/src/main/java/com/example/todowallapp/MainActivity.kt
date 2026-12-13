@@ -563,6 +563,7 @@ private fun WallModeContent(
                         onCancelVoice = viewModel::cancelVoiceInput,
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
+                        onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
                         dayOrganizerState = dayOrganizerState,
                         onAcceptDayPlan = { viewModel.acceptDayPlan() },
                         onAdjustDayPlan = { viewModel.adjustDayPlan() },
@@ -779,6 +780,7 @@ private fun WallModeContent(
                         onCancelVoice = viewModel::cancelVoiceInput,
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
+                        onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
                         voiceStateIdle = voiceState is VoiceInputState.Idle,
                         hasSeenPlanDayHint = hasSeenPlanDayHint,
                         onDismissPlanDayHint = viewModel::dismissPlanDayHint,
@@ -1045,6 +1047,7 @@ private fun PhoneModeContent(
         onDismissError = phoneViewModel::dismissVoiceError,
         calendarAvailable = calendarAvailable,
         onRequestCalendarAccess = onRequestCalendarAccess,
-        amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
+        amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f,
+        onToggleNewList = phoneViewModel::toggleVoiceNewListOffer
     )
 }

@@ -121,6 +121,7 @@ import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.Job
@@ -157,6 +158,7 @@ internal fun TaskWallScreen(
     onCancelVoice: () -> Unit = {},
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
+    onToggleVoiceNewList: () -> Unit = {},
     // Day organizer (routed from unified voice)
     dayOrganizerState: DayOrganizerState = DayOrganizerState.Idle,
     onAcceptDayPlan: () -> Unit = {},
@@ -905,11 +907,15 @@ internal fun TaskWallScreen(
         }
     }
 
-    // Reset voice preview focus when entering Preview state
-    LaunchedEffect(voiceState) {
+    // Reset voice preview focus when a new draft appears. Keyed on the draft's tasks, not the
+    // whole state, so switching the "New list" row on or off leaves focus on that row.
+    val previewTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasks
+    LaunchedEffect(voiceState is VoiceInputState.Preview, previewTasks) {
         if (voiceState is VoiceInputState.Preview) {
-            voicePreviewFocus = 0
+            voicePreviewFocus = VOICE_FOCUS_CONFIRM
         }
+    }
+    LaunchedEffect(voiceState) {
         if (voiceState is VoiceInputState.Error) {
             voiceErrorFocus = 0
         }
@@ -1050,14 +1056,22 @@ internal fun TaskWallScreen(
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         when (keyEvent.key) {
                             Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
-                                voicePreviewFocus = if (voicePreviewFocus == 0) 1 else 0
-                                performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                val forward = keyEvent.key == Key.DirectionRight || keyEvent.key == Key.DirectionDown
+                                val next = nextVoicePreviewFocus(
+                                    current = voicePreviewFocus,
+                                    forward = forward,
+                                    hasNewListRow = voiceState.response.visibleNewListOffer() != null
+                                )
+                                if (next != voicePreviewFocus) {
+                                    voicePreviewFocus = next
+                                    performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                }
                             }
                             Key.Enter, Key.NumPadEnter -> {
-                                if (voicePreviewFocus == 0) {
-                                    onConfirmVoice(voiceState.targetListId)
-                                } else {
-                                    onCancelVoice()
+                                when (voicePreviewFocus) {
+                                    VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
+                                    VOICE_FOCUS_CANCEL -> onCancelVoice()
+                                    else -> onConfirmVoice(null)
                                 }
                                 performAppHaptic(view, context, AppHapticPattern.CONFIRM)
                             }
@@ -1687,7 +1701,8 @@ internal fun TaskWallScreen(
             onConfirmVoice = onConfirmVoice,
             onCancelVoice = onCancelVoice,
             onRetryVoice = onRetryVoice,
-            onDismissVoiceError = onDismissVoiceError
+            onDismissVoiceError = onDismissVoiceError,
+            onToggleNewList = onToggleVoiceNewList
         )
 
         // Day organizer overlay (when unified voice routes to day planning)

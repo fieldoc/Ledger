@@ -45,7 +45,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.subtaskFlags
+import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.ui.components.WaveformVisualizer
 import com.example.todowallapp.ui.theme.LocalWallColors
@@ -59,7 +61,8 @@ import com.example.todowallapp.voice.VoiceInputState
  * Encoder keys are handled by the screen's key handler; the two focus values only draw which
  * button is highlighted.
  *
- * @param voicePreviewFocus 0 highlights Confirm, 1 highlights Cancel on the draft card.
+ * @param voicePreviewFocus which draft-card row is highlighted: [VOICE_FOCUS_CONFIRM],
+ *   [VOICE_FOCUS_CANCEL] or [VOICE_FOCUS_NEW_LIST].
  * @param voiceErrorFocus 0 highlights Retry, 1 highlights Dismiss on the error card.
  */
 @Composable
@@ -71,7 +74,8 @@ internal fun TaskWallVoiceOverlay(
     onConfirmVoice: (targetListId: String?) -> Unit,
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
-    onDismissVoiceError: () -> Unit
+    onDismissVoiceError: () -> Unit,
+    onToggleNewList: () -> Unit = {}
 ) {
     val colors = LocalWallColors.current
     AnimatedVisibility(
@@ -276,6 +280,14 @@ internal fun TaskWallVoiceOverlay(
                                     )
                                 }
                             }
+                            response.visibleNewListOffer()?.let { offer ->
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoiceNewListRow(
+                                    offer = offer,
+                                    focused = voicePreviewFocus == VOICE_FOCUS_NEW_LIST,
+                                    onToggle = onToggleNewList
+                                )
+                            }
                             Spacer(modifier = Modifier.height(Spacing.xl))
                             val confirmLabel = when (response.intent) {
                                 VoiceIntent.ADD -> if (response.tasks.size > 1) "Add all" else "Confirm"
@@ -289,7 +301,7 @@ internal fun TaskWallVoiceOverlay(
                             VoicePreviewActions(
                                 confirmLabel = confirmLabel,
                                 focus = voicePreviewFocus,
-                                onConfirm = { onConfirmVoice(state.targetListId) },
+                                onConfirm = { onConfirmVoice(null) },
                                 onCancel = onCancelVoice
                             )
                         }
@@ -446,5 +458,69 @@ internal fun VoicePreviewActions(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+/** Draft-card focus values, shared by the tasks page and the calendar page. */
+internal const val VOICE_FOCUS_CONFIRM = 0
+internal const val VOICE_FOCUS_CANCEL = 1
+internal const val VOICE_FOCUS_NEW_LIST = 2
+
+/**
+ * Where one encoder detent moves the draft-card focus. The order follows the card from top to
+ * bottom: the "New list" row when there is one, then Confirm, then Cancel. Focus stops at
+ * either end rather than wrapping. A focus that is no longer on the card goes to Confirm.
+ */
+internal fun nextVoicePreviewFocus(current: Int, forward: Boolean, hasNewListRow: Boolean): Int {
+    val order = if (hasNewListRow) {
+        listOf(VOICE_FOCUS_NEW_LIST, VOICE_FOCUS_CONFIRM, VOICE_FOCUS_CANCEL)
+    } else {
+        listOf(VOICE_FOCUS_CONFIRM, VOICE_FOCUS_CANCEL)
+    }
+    val index = order.indexOf(current)
+    if (index < 0) return VOICE_FOCUS_CONFIRM
+    return order[(index + if (forward) 1 else -1).coerceIn(0, order.lastIndex)]
+}
+
+/**
+ * "New list: Camping trip" with its On or Off state. A click (or tap) switches it. Focus uses
+ * the same tinted coral row as Cancel; when off, the name dims so the card reads as it would
+ * with no offer.
+ */
+@Composable
+internal fun VoiceNewListRow(
+    offer: NewListOffer,
+    focused: Boolean,
+    onToggle: () -> Unit
+) {
+    val colors = LocalWallColors.current
+    val shape = MaterialTheme.shapes.medium
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (focused) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent)
+            .border(1.dp, if (focused) colors.accentPrimary else colors.borderColor, shape)
+            .clickable { onToggle() }
+            .padding(horizontal = Spacing.l, vertical = Spacing.m),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "New list: ${offer.name}",
+            modifier = Modifier.weight(1f),
+            color = if (offer.enabled) colors.textPrimary else colors.textSecondary,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.width(Spacing.m))
+        Text(
+            if (offer.enabled) "On" else "Off",
+            color = if (offer.enabled) colors.textPrimary else colors.textSecondary,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (offer.enabled) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
     }
 }

@@ -216,6 +216,37 @@ class ClaudeCaptureRepositoryTest {
     }
 
     @Test
+    fun `voice parsing reads suggestedListName and treats blank as none`() = runBlocking {
+        fun task(title: String, suggested: String?) = """
+            {
+              "title": "$title", "dueDate": null, "preferredTime": null, "targetListId": null,
+              "newListName": null, "parentTaskId": null, "sharedParentName": null,
+              "suggestedListName": ${suggested?.let { "\"$it\"" } ?: "null"},
+              "confidence": 0.9, "duplicateOf": null, "recurrence": null, "priority": "normal"
+            }
+        """.trimIndent()
+        val claudeResponse = claudeTextResponse(
+            """{"intent": "add", "tasks": [${task("Tent", " Camping trip ")}, ${task("Stove", "  ")}, ${task("Milk", null)}], "clarification": null}"""
+        )
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String = claudeResponse
+            }
+        )
+
+        val result = repository.parseVoiceInputV2(
+            apiKey = "test-key",
+            rawText = "tent stove milk",
+            existingLists = listOf(ExistingListRef("list1", "Home")),
+            existingTasks = emptyList(),
+            todayDate = LocalDate.parse("2026-04-02"),
+            currentTime = LocalTime.of(10, 0)
+        ).getOrThrow()
+
+        assertEquals(listOf("Camping trip", null, null), result.tasks.map { it.suggestedListName })
+    }
+
+    @Test
     fun `voice parsing keeps independent tasks without sharedParentName`() = runBlocking {
         // "Buy milk and call the dentist" should remain independent
         val claudeResponse = claudeTextResponse(

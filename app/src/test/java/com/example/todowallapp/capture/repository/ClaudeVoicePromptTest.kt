@@ -87,4 +87,14 @@ class ClaudeVoicePromptTest {
         assertNull(parse("\"four-ish\""))
         assertNull(parse("null"))
     }
+
+    @Test
+    fun `both modes get the short suggested list rule and the field in the reply format`() {
+        for (available in listOf(true, false)) {
+            val text = prompt(available)
+            assertTrue(text.contains("SUGGESTED LIST: set suggestedListName only"))
+            assertTrue(text.contains("at least two other tasks in this request"))
+            assertTrue(text.contains("\"suggestedListName\": \"string|null\""))
+        }
+    }
 }

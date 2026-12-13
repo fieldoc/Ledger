@@ -164,6 +164,7 @@ class ClaudeRequestsTest {
             .getAsJsonObject("properties").getAsJsonObject("tasks")
             .getAsJsonObject("items").getAsJsonObject("properties")
         assertEquals(JsonParser.parseString("""["string","null"]"""), task.getAsJsonObject("dueDate").get("type"))
+        assertEquals(JsonParser.parseString("""["string","null"]"""), task.getAsJsonObject("suggestedListName").get("type"))
         val anyOf = task.getAsJsonObject("recurrence").getAsJsonArray("anyOf")
         assertEquals("object", anyOf[0].asJsonObject.get("type").asString)
         assertEquals("null", anyOf[1].asJsonObject.get("type").asString)

@@ -2,6 +2,7 @@ package com.example.todowallapp.capture
 
 import android.accounts.Account
 import com.example.todowallapp.capture.repository.ExistingTaskRef
+import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
@@ -215,6 +216,24 @@ class VoiceCommandExecutorTest {
             tasks.createdTasks.map { it.title }
         )
         assertEquals(listOf(null, "task-1", "task-1"), tasks.createdTasks.map { it.parentId })
+    }
+
+    @Test
+    fun `a parent entry that already exists as an open task is not made again`() = runTest {
+        val outcome = executor.add(
+            response(
+                VoiceIntent.ADD,
+                item("Renovation", targetListId = "work"),
+                item("Buy paint", targetListId = "work", sharedParentName = "Renovation"),
+                item("Get brushes", targetListId = "work", sharedParentName = "Renovation"),
+            ),
+            options(openTasks = listOf(open("existing", "Renovation", "home")))
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf("Buy paint", "Get brushes"), tasks.createdTasks.map { it.title })
+        assertEquals(listOf("existing", "existing"), tasks.createdTasks.map { it.parentId })
+        assertEquals(listOf("home", "home"), tasks.createdTasks.map { it.listId })
     }
 
     @Test
@@ -465,6 +484,55 @@ class VoiceCommandExecutorTest {
 
         override suspend fun deleteEvent(calendarId: String, eventId: String): Result<Unit> =
             Result.success(Unit)
+    }
+
+    private fun withOffer(vararg items: ParsedVoiceTaskItem, enabled: Boolean = true) = response(
+        VoiceIntent.ADD, *items
+    ).copy(newListOffer = NewListOffer("Camping trip", enabled))
+
+    @Test
+    fun `an offer left on makes the list once and saves the group and its subtasks in it`() = runTest {
+        val outcome = executor.add(
+            withOffer(
+                item("Call mom", targetListId = "work"),
+                item("Pack the car").copy(suggestedListName = "Camping trip"),
+                item("Sleeping bags", sharedParentName = "Pack the car").copy(suggestedListName = "Camping trip"),
+                item("Book site").copy(suggestedListName = "Camping trip"),
+                item("Buy tent", targetListId = "work").copy(suggestedListName = "Camping trip")
+            ),
+            options()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf("Camping trip"), tasks.createdLists)
+        assertEquals(
+            // A parent is saved before the tasks that name it.
+            listOf(
+                "list-Camping trip" to "Pack the car",
+                "work" to "Call mom",
+                "list-Camping trip" to "Sleeping bags",
+                "list-Camping trip" to "Book site",
+                "list-Camping trip" to "Buy tent"
+            ),
+            tasks.createdTasks.map { it.listId to it.title }
+        )
+        assertEquals("task-1", tasks.createdTasks[2].parentId)
+    }
+
+    @Test
+    fun `an offer switched off saves the group as it would have been`() = runTest {
+        executor.add(
+            withOffer(
+                item("Tent").copy(suggestedListName = "Camping trip"),
+                item("Stove").copy(suggestedListName = "Camping trip"),
+                item("Site").copy(suggestedListName = "Camping trip"),
+                enabled = false
+            ),
+            options()
+        )
+
+        assertTrue(tasks.createdLists.isEmpty())
+        assertEquals(listOf("default", "default", "default"), tasks.createdTasks.map { it.listId })
     }
 
     private class FakeTasksRepository : TasksRepository {

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.EnergyProfile
@@ -128,7 +129,8 @@ internal fun CalendarOverlayLayer(
     onConfirmVoice: (targetListId: String?) -> Unit,
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
-    onDismissVoiceError: () -> Unit
+    onDismissVoiceError: () -> Unit,
+    onToggleVoiceNewList: () -> Unit
 ) {
     val overlayColors = LocalWallColors.current
     TaskPickerOverlay(
@@ -218,7 +220,8 @@ internal fun CalendarOverlayLayer(
         onConfirmVoice = onConfirmVoice,
         onCancelVoice = onCancelVoice,
         onRetryVoice = onRetryVoice,
-        onDismissVoiceError = onDismissVoiceError
+        onDismissVoiceError = onDismissVoiceError,
+        onToggleNewList = onToggleVoiceNewList
     )
 }
 
@@ -232,7 +235,8 @@ private fun CalendarVoiceOverlay(
     onConfirmVoice: (targetListId: String?) -> Unit,
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
-    onDismissVoiceError: () -> Unit
+    onDismissVoiceError: () -> Unit,
+    onToggleNewList: () -> Unit
 ) {
     val colors = LocalWallColors.current
     // Task voice overlay (when unified voice routes to task action)
@@ -353,11 +357,19 @@ private fun CalendarVoiceOverlay(
                                     )
                                 }
                             }
+                            response.visibleNewListOffer()?.let { offer ->
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoiceNewListRow(
+                                    offer = offer,
+                                    focused = voicePreviewFocus == VOICE_FOCUS_NEW_LIST,
+                                    onToggle = onToggleNewList
+                                )
+                            }
                             Spacer(modifier = Modifier.height(Spacing.xl))
                             VoicePreviewActions(
                                 confirmLabel = "Confirm",
                                 focus = voicePreviewFocus,
-                                onConfirm = { onConfirmVoice(state.targetListId) },
+                                onConfirm = { onConfirmVoice(null) },
                                 onCancel = onCancelVoice
                             )
                         }

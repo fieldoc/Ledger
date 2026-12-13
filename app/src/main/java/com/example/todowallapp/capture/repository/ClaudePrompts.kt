@@ -447,6 +447,11 @@ INSTRUCTIONS:
    - All tasks from the utterance that belong to this new list should share the same newListName value
    - If the user does NOT ask to create a new list, set newListName to null
 
+   SUGGESTED LIST: set suggestedListName only on a task with no fitting list and no
+   newListName that shares one clear theme (a trip, an event, a project) no existing list
+   covers with at least two other tasks in this request. Give every task of that group the
+   same short name, 1 to 3 words in sentence case ("Camping trip"). Otherwise null.
+
 7) CONFIDENCE SCORING
    Rate confidence from 0.0 to 1.0 for each task:
    - 0.85-1.0: Clear, unambiguous single intent with obvious list/date assignment
@@ -472,6 +477,7 @@ INSTRUCTIONS:
          "newListName": "string|null",
          "parentTaskId": "string|null",
          "sharedParentName": "string|null",
+         "suggestedListName": "string|null",
          "confidence": 0.0,
          "duplicateOf": "existing-task-id|null",
          "recurrence": {

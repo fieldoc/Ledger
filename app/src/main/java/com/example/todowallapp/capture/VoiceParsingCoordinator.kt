@@ -240,13 +240,17 @@ class VoiceParsingCoordinator(
                     // Successful parse — drop the stashed transcript so a later
                     // retryLastParse() call is a no-op.
                     lastTranscript = null
-                    // Validate list IDs through the validator
-                    val validatedResponse = response.copy(
-                        tasks = response.tasks.map { task ->
-                            task.copy(
-                                targetListId = listIdValidator(task.targetListId)
-                            )
-                        }
+                    // Validate list IDs through the validator, then decide whether the draft
+                    // offers a suggested new list (fixed rules, the same on wall and phone).
+                    val validatedResponse = decideNewListOffer(
+                        response.copy(
+                            tasks = response.tasks.map { task ->
+                                task.copy(
+                                    targetListId = listIdValidator(task.targetListId)
+                                )
+                            }
+                        ),
+                        existingLists
                     )
                     lastResponse = validatedResponse
                     voiceCaptureManager.showPreview(validatedResponse)

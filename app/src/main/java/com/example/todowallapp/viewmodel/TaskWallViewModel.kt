@@ -944,6 +944,11 @@ class TaskWallViewModel(
         }
     }
 
+    /** Switches the draft's suggested new list on or off. */
+    fun toggleVoiceNewListOffer() {
+        voiceCaptureManager.toggleNewListOffer()
+    }
+
     /** Clears the parsed command and returns the voice overlay to idle, after a command succeeded. */
     private fun finishVoiceCommand() {
         voiceParsingCoordinator.clearMetadata()

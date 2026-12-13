@@ -9,8 +9,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -24,7 +29,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.subtaskFlags
+import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
 
@@ -43,7 +50,8 @@ fun PhoneVoiceBottomSheet(
     onRetryParse: () -> Unit = {},
     calendarAvailable: Boolean = true,
     onRequestCalendarAccess: () -> Unit = {},
-    amplitudeLevel: Float = 0f
+    amplitudeLevel: Float = 0f,
+    onToggleNewList: () -> Unit = {}
 ) {
     if (!visible) return
 
@@ -206,6 +214,9 @@ fun PhoneVoiceBottomSheet(
                                     }
                                 }
                             }
+                            voiceState.response.visibleNewListOffer()?.let { offer ->
+                                NewListChip(offer, onToggleNewList)
+                            }
                             SheetMainButton(confirmLabel(voiceState)) { onConfirm(null) }
                             TextButton(onClick = onStartListening) { Text("Retry") }
                         }
@@ -290,6 +301,30 @@ private fun confirmLabel(preview: VoiceInputState.Preview): String = when (previ
     VoiceIntent.RESCHEDULE -> "Reschedule"
     VoiceIntent.QUERY -> "Close"
     VoiceIntent.DAY_PLAN -> "Close"
+}
+
+/**
+ * "New list: Camping trip", selected (on) by default. Tapping it turns the new list off, and
+ * those tasks are then saved where they would have gone without the offer.
+ */
+@Composable
+private fun NewListChip(offer: NewListOffer, onToggle: () -> Unit) {
+    FilterChip(
+        selected = offer.enabled,
+        onClick = onToggle,
+        label = { Text("New list: ${offer.name}") },
+        leadingIcon = if (offer.enabled) {
+            {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize)
+                )
+            }
+        } else {
+            null
+        }
+    )
 }
 
 /** The one filled button of a sheet state. */
