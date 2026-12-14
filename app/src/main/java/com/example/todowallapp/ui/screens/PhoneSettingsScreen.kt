@@ -47,6 +47,8 @@ import com.example.todowallapp.ui.components.Grouped
 import com.example.todowallapp.ui.components.ScreenTitle
 import com.example.todowallapp.ui.components.SectionHeader
 import com.example.todowallapp.ui.components.Segmented
+import com.example.todowallapp.ui.components.rememberPhoneTimeFormat
+import java.time.LocalTime
 import com.example.todowallapp.ui.theme.Spacing
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -75,6 +77,9 @@ fun PhoneSettingsScreen(
     weatherApiKeyPresent: Boolean = false,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSyncIntervalChange: (Int) -> Unit,
+    wakeHour: Int = 7,
+    sleepHour: Int = 23,
+    onDayHoursChange: (wake: Int, sleep: Int) -> Unit = { _, _ -> },
     onSaveClaudeKey: (String) -> Unit,
     onClearClaudeKey: () -> Unit,
     onSaveWeatherLocation: (String) -> Unit = {},
@@ -157,6 +162,29 @@ fun PhoneSettingsScreen(
                     onSelect = { onSyncIntervalChange(PHONE_SYNC_INTERVAL_CHOICES[it]) }
                 )
             }
+        }
+
+        // Day planner hours
+        SectionHeader("Day planner", gutter)
+        Grouped {
+            HourRow(
+                label = "Day starts at",
+                hour = wakeHour,
+                onPick = { onDayHoursChange(it, sleepHour) }
+            )
+            GroupDivider(inset = Spacing.l)
+            HourRow(
+                label = "Day ends at",
+                hour = sleepHour,
+                onPick = { onDayHoursChange(wakeHour, it) }
+            )
+            GroupDivider(inset = Spacing.l)
+            Text(
+                text = "Plan my day schedules blocks between these hours.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(Spacing.l)
+            )
         }
 
         // Voice and scanning
@@ -384,6 +412,41 @@ fun PhoneSettingsScreen(
             },
             onDismiss = { confirmSignOut = false }
         )
+    }
+}
+
+/** A row with a label and an hour; tapping it opens the 24 hours of the day to pick from. */
+@Composable
+private fun HourRow(label: String, hour: Int, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val format = rememberPhoneTimeFormat()
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { open = true }
+                .padding(Spacing.l),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = LocalTime.of(hour.coerceIn(0, 23), 0).format(format),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            (0..23).forEach { h ->
+                DropdownMenuItem(
+                    text = { Text(LocalTime.of(h, 0).format(format), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = {
+                        open = false
+                        onPick(h)
+                    }
+                )
+            }
+        }
     }
 }
 

@@ -37,4 +37,14 @@ class PhoneSessionTest {
         assertEquals(pending, after.pendingCaptures)
         assertTrue(after.claudeKeyPresent)
     }
+
+    @Test
+    fun `signing out keeps the day planner hours, which belong to the device`() {
+        val open = PhoneCaptureUiState(wakeHour = 6, sleepHour = 22)
+
+        val after = phoneStateAfterSignOut(open, claudeKeyPresent = false)
+
+        assertEquals(6, after.wakeHour)
+        assertEquals(22, after.sleepHour)
+    }
 }

@@ -82,6 +82,9 @@ data class PhoneCaptureUiState(
     val lastSyncedAtMillis: Long? = null,
     /** The last refresh did not load every list, so what shows may be older than "Updated" says. */
     val lastSyncFailed: Boolean = false,
+    /** The hour the day planner starts scheduling at, and the hour it stops. Device settings. */
+    val wakeHour: Int = 7,
+    val sleepHour: Int = 23,
     /** The day planner's sheet is open. */
     val showDayPlanSheet: Boolean = false,
     /** The planner sheet is asking for calendar access before it can plan. */
@@ -97,8 +100,8 @@ data class PhoneCaptureUiState(
 )
 
 /**
- * The state after signing out: nothing from the old session, but the saved scans waiting to retry
- * and whether a Claude key is set belong to the device, so they stay.
+ * The state after signing out: nothing from the old session, but the saved scans waiting to retry,
+ * whether a Claude key is set and the day planner's hours belong to the device, so they stay.
  */
 internal fun phoneStateAfterSignOut(
     current: PhoneCaptureUiState,
@@ -106,7 +109,9 @@ internal fun phoneStateAfterSignOut(
 ): PhoneCaptureUiState = PhoneCaptureUiState(
     sessionReady = false,
     pendingCaptures = current.pendingCaptures,
-    claudeKeyPresent = claudeKeyPresent
+    claudeKeyPresent = claudeKeyPresent,
+    wakeHour = current.wakeHour,
+    sleepHour = current.sleepHour
 )
 
 class PhoneCaptureViewModel(
@@ -211,6 +216,7 @@ class PhoneCaptureViewModel(
                 sleepHour = settings.sleepStartHour
                 voiceParsingCoordinator.wakeHour = wakeHour
                 voiceParsingCoordinator.sleepHour = sleepHour
+                _uiState.update { it.copy(wakeHour = wakeHour, sleepHour = sleepHour) }
             }
         }
         // "Plan my day ..." said into the voice sheet goes straight to the planner, with no
@@ -293,6 +299,21 @@ class PhoneCaptureViewModel(
             refreshTaskLists()
             // A plan that was waiting on calendar access carries on now the load is done.
             resumePlanAfterCalendarGrant()
+        }
+    }
+
+    /**
+     * Sets the hours the day planner schedules between, from the Settings tab. Saved in the same
+     * place the wall's settings use, and used by the next plan and the next voice command.
+     */
+    fun updateDayHours(wake: Int, sleep: Int) {
+        wakeHour = wake
+        sleepHour = sleep
+        voiceParsingCoordinator.wakeHour = wake
+        voiceParsingCoordinator.sleepHour = sleep
+        _uiState.update { it.copy(wakeHour = wake, sleepHour = sleep) }
+        viewModelScope.launch {
+            suspendRunCatching { wallSettingsRepository.setSleepSchedule(startHour = sleep, endHour = wake) }
         }
     }
 
