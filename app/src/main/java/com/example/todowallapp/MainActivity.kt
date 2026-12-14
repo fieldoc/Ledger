@@ -52,6 +52,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -112,6 +113,9 @@ import java.time.LocalTime
  * same gesture (the second half of a double-click) and are swallowed too.
  */
 private const val CALENDAR_WAKE_GUARD_MS = WALL_WAKE_GUARD_MS
+
+/** Coming back to the phone app refreshes unless a good refresh finished this recently. */
+private const val PHONE_RESUME_REFRESH_GAP_MS = 30_000L
 
 class MainActivity : ComponentActivity() {
     private var appliedMode: AppMode? = null
@@ -1042,6 +1046,18 @@ private fun PhoneModeContent(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // The phone refreshes on its own: when it comes back to the front, and then at the sync
+    // interval from Settings for as long as it stays there.
+    LaunchedEffect(lifecycleOwner, syncIntervalMinutes) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            phoneViewModel.refreshInBackground(minGapMillis = PHONE_RESUME_REFRESH_GAP_MS)
+            val intervalMs = syncIntervalMinutes * 60_000L
+            while (true) {
+                delay(intervalMs)
+                phoneViewModel.refreshInBackground(minGapMillis = intervalMs / 2)
+            }
+        }
     }
 
     val parsedCapture = phoneUiState.parsedCapture
