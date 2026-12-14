@@ -21,8 +21,24 @@ class ClaudeVoicePromptTest {
     @Test
     fun `both modes are offered day planning with the same prompt`() {
         val text = prompt()
-        assertTrue(text.contains("\"day_plan\" — the user wants to plan"))
+        assertTrue(text.contains("\"day_plan\" — ONLY when the user explicitly asks you to plan"))
         assertFalse(text.contains("NOT available on this device"))
+    }
+
+    @Test
+    fun `a plain spoken list is an add and the day plan example is not a list`() {
+        val text = prompt()
+        // The list the old prompt gave as its day_plan example is now named as an add.
+        assertTrue(
+            text.contains(
+                "(\"I need to exercise, have a meeting at 2, and do groceries\"), is NOT a day plan: " +
+                    "it is \"add\", one task per item."
+            )
+        )
+        assertTrue(text.contains("A spoken list is \"add\", never \"day_plan\""))
+        // The example must not appear in the list of day_plan examples.
+        val examples = text.substringAfter("Examples: ").substringBefore(". A plain list")
+        assertFalse(examples.contains("exercise"))
     }
 
     @Test
