@@ -5,6 +5,9 @@ import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import java.time.LocalDate
 
+/** What completing a task found: the task as Google now has it, and whether it was already done. */
+data class CompleteOutcome(val task: Task, val wasAlreadyCompleted: Boolean)
+
 /**
  * Google Tasks operations the app uses. [GoogleTasksRepository] is the real implementation;
  * the interface exists so tests can supply a fake.
@@ -22,6 +25,14 @@ interface TasksRepository {
     suspend fun getTasks(taskListId: String): Result<List<Task>>
 
     suspend fun completeTask(taskListId: String, taskId: String): Result<Task>
+
+    /**
+     * Completes the task and also says whether Google already had it completed when it was read,
+     * which is what a second screen finds when the first has just ticked it off. The default
+     * cannot tell and reports it as open; [GoogleTasksRepository] reads the real status.
+     */
+    suspend fun completeTaskChecked(taskListId: String, taskId: String): Result<CompleteOutcome> =
+        completeTask(taskListId, taskId).map { CompleteOutcome(it, wasAlreadyCompleted = false) }
 
     suspend fun uncompleteTask(taskListId: String, taskId: String): Result<Task>
 

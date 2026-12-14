@@ -37,7 +37,9 @@ data class UndoCompletionResult(
  *
  * The next occurrence is due from today by the task's rule, and carries the same repeat rule,
  * priority, preferred time and notes. Pass [makeNextCopy] false to end the series (the wall's
- * "skip occurrence"). A task that is already done never makes a copy.
+ * "skip occurrence"). A task that is already done never makes a copy, whether this screen shows
+ * it done or Google does: a screen that has not synced yet may still show it open after another
+ * screen ticked it off, and the answer from Google decides.
  *
  * Fails only when the completion itself fails. A failed copy is reported in
  * [CompletionResult.nextCopyError].
@@ -48,8 +50,9 @@ suspend fun TasksRepository.completeWithNextCopy(
     makeNextCopy: Boolean = true,
     today: LocalDate = LocalDate.now(),
 ): Result<CompletionResult> {
-    val wasOpen = !task.isCompleted
-    return completeTask(taskListId, task.id).map { serverTask ->
+    return completeTaskChecked(taskListId, task.id).map { outcome ->
+        val serverTask = outcome.task
+        val wasOpen = !task.isCompleted && !outcome.wasAlreadyCompleted
         val rule = task.recurrenceRule
         if (!makeNextCopy || !wasOpen || rule == null) {
             CompletionResult(serverTask)

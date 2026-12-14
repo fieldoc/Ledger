@@ -104,19 +104,29 @@ class GoogleTasksRepository(
         }
     }
 
-    override suspend fun completeTask(taskListId: String, taskId: String): Result<Task> = withContext(Dispatchers.IO) {
-        withTasksService { service ->
-            // Get the current task
-            val currentTask = service.tasks().get(taskListId, taskId).execute()
+    override suspend fun completeTask(taskListId: String, taskId: String): Result<Task> =
+        completeTaskChecked(taskListId, taskId).map { it.task }
 
-            // Update status to completed
-            currentTask.status = "completed"
+    override suspend fun completeTaskChecked(taskListId: String, taskId: String): Result<CompleteOutcome> =
+        withContext(Dispatchers.IO) {
+            withTasksService { service ->
+                // Get the current task
+                val currentTask = service.tasks().get(taskListId, taskId).execute()
 
-            // Execute update
-            val updatedTask = service.tasks().update(taskListId, taskId, currentTask).execute()
-            updatedTask.toAppTask()
+                // Already done on Google (ticked off on another screen): nothing to write, and the
+                // caller must not treat this as a fresh completion.
+                if (currentTask.status == "completed") {
+                    return@withTasksService CompleteOutcome(currentTask.toAppTask(), wasAlreadyCompleted = true)
+                }
+
+                // Update status to completed
+                currentTask.status = "completed"
+
+                // Execute update
+                val updatedTask = service.tasks().update(taskListId, taskId, currentTask).execute()
+                CompleteOutcome(updatedTask.toAppTask(), wasAlreadyCompleted = false)
+            }
         }
-    }
 
     override suspend fun uncompleteTask(taskListId: String, taskId: String): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->

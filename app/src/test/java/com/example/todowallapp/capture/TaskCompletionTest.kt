@@ -6,6 +6,7 @@ import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.repository.CompleteOutcome
 import com.example.todowallapp.data.repository.TasksRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -73,6 +74,28 @@ class TaskCompletionTest {
         repo.completeWithNextCopy("list", repeating().copy(isCompleted = true), today = today).getOrThrow()
 
         assertTrue(repo.created.isEmpty())
+    }
+
+    @Test
+    fun `a task Google already shows done makes no second copy, though this screen shows it open`() = runTest {
+        repo.serverAlreadyDone = true
+
+        val result = repo.completeWithNextCopy("list", repeating(), today = today).getOrThrow()
+
+        assertTrue(repo.created.isEmpty())
+        assertNull(result.nextCopy)
+        assertNull(result.nextCopyError)
+        assertTrue(result.serverTask.isCompleted)
+    }
+
+    @Test
+    fun `a task Google shows open still makes its copy`() = runTest {
+        repo.serverAlreadyDone = false
+
+        val result = repo.completeWithNextCopy("list", repeating(), today = today).getOrThrow()
+
+        assertEquals(1, repo.created.size)
+        assertEquals("copy-1", result.nextCopy?.id)
     }
 
     @Test
@@ -168,6 +191,8 @@ class TaskCompletionTest {
         var failUncomplete: Throwable? = null
         var failDelete: Throwable? = null
         var failCreate: Throwable? = null
+        /** Google already shows the task done when the completion reads it (another screen got there first). */
+        var serverAlreadyDone = false
 
         override fun initialize(account: Account?) = Unit
         override suspend fun getTaskLists(): Result<List<TaskList>> = Result.success(emptyList())
@@ -177,6 +202,13 @@ class TaskCompletionTest {
             failComplete?.let { return Result.failure(it) }
             completed += taskListId to taskId
             return Result.success(Task(id = taskId, title = "", isCompleted = true))
+        }
+
+        override suspend fun completeTaskChecked(taskListId: String, taskId: String): Result<CompleteOutcome> {
+            if (serverAlreadyDone) {
+                return Result.success(CompleteOutcome(Task(id = taskId, title = "", isCompleted = true), true))
+            }
+            return completeTask(taskListId, taskId).map { CompleteOutcome(it, wasAlreadyCompleted = false) }
         }
 
         override suspend fun uncompleteTask(taskListId: String, taskId: String): Result<Task> {
