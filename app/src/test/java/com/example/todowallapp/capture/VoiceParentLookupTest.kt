@@ -98,6 +98,42 @@ class VoiceParentLookupTest {
     }
 
     @Test
+    fun `voice commands also see open subtasks, after the top-level tasks and marked with their parent`() {
+        val lists = listOf(
+            list(
+                "a",
+                Task(id = "kid", title = "Buy wood screws", parentId = "p"),
+                Task(id = "done-kid", title = "Old step", parentId = "p", isCompleted = true),
+                Task(id = "p", title = "Go to hardware store"),
+            ),
+            list("b", Task(id = "q", title = "Call mom")),
+        )
+
+        val refs = openVoiceCommandRefs(lists)
+
+        assertEquals(listOf("p", "q", "kid"), refs.map { it.id })
+        val kid = refs.last()
+        assertEquals("p", kid.parentId)
+        assertEquals("Go to hardware store", kid.parentTitle)
+        assertEquals("a", kid.listId)
+        // The day planner's list is unchanged: no subtasks.
+        assertEquals(listOf("p", "q"), openVoiceTaskRefs(lists).map { it.id })
+    }
+
+    @Test
+    fun `subtasks fill only the room left under the cap, parents first`() {
+        val parents = (1..MAX_VOICE_TASK_REFS - 1).map { Task(id = "t$it", title = "Task $it") }
+        val kids = (1..5).map { Task(id = "k$it", title = "Kid $it", parentId = "t1") }
+        val lists = listOf(list("a", *(parents + kids).toTypedArray()))
+
+        val refs = openVoiceCommandRefs(lists)
+
+        assertEquals(MAX_VOICE_TASK_REFS, refs.size)
+        assertEquals(parents.size, refs.count { it.parentId == null })
+        assertEquals(listOf("k1"), refs.filter { it.parentId != null }.map { it.id })
+    }
+
+    @Test
     fun `only an ADD draft shows subtasks indented`() {
         val tasks = listOf(item("Go to store"), item("Buy milk", sharedParentName = "Go to store"), item("Buy eggs", parentTaskId = "p"))
         assertEquals(

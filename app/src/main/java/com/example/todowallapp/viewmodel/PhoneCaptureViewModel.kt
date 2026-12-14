@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.buildVoiceAddOptions
+import com.example.todowallapp.capture.openVoiceCommandRefs
 import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.capture.CalendarReadFailed
@@ -224,7 +225,7 @@ class PhoneCaptureViewModel(
                     ExistingListRef(id = listWithTasks.taskList.id, title = listWithTasks.taskList.title)
                 }
             },
-            taskProvider = { openVoiceTaskRefs(_uiState.value.taskLists) },
+            taskProvider = { openVoiceCommandRefs(_uiState.value.taskLists) },
             listIdValidator = ::resolveKnownTaskListId
         )
     }

@@ -54,6 +54,9 @@ class ClaudeCaptureRepository(
         private const val TAG_GROUNDING = "ClaudeGrounding"
         const val DAY_PLAN_MODEL = CLAUDE_MODEL_PRIMARY
 
+        /** Intents whose `parentTaskId` is the parent of a new task, not the task acted on. */
+        private val PARENT_ID_INTENTS = setOf(VoiceIntent.ADD, VoiceIntent.AMEND)
+
         /**
          * Day plans can take about 12 s with thinking on, so the read timeout leaves plenty of room.
          * The day organizer gives up after 60 s: the wait ends there and the request is closed, so the
@@ -653,8 +656,15 @@ class ClaudeCaptureRepository(
                 val targetListId = obj.stringValue("targetListId")
                     ?.takeIf { candidateId -> existingLists.any { it.id == candidateId } }
                 val newListName = obj.stringValue("newListName")
+                // For add and amend this id is the parent of a new task, and Google Tasks has
+                // only one level, so a subtask is no use there. For the other intents it is the
+                // task acted on, and a subtask is a fair target.
                 val parentTaskId = obj.stringValue("parentTaskId")
-                    ?.takeIf { pId -> existingTasks.any { it.id == pId } }
+                    ?.takeIf { pId ->
+                        existingTasks.any {
+                            it.id == pId && (it.parentId == null || intent !in PARENT_ID_INTENTS)
+                        }
+                    }
                 val confidence = try {
                     obj.get("confidence")?.asFloat ?: 0.5f
                 } catch (e: Exception) {

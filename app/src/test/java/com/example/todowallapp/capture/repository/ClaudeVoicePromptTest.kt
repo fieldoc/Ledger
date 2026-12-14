@@ -26,6 +26,27 @@ class ClaudeVoicePromptTest {
     }
 
     @Test
+    fun `subtasks are listed with their parent and the prompt says to act on the subtask`() {
+        val text = buildVoiceClaudePrompt(
+            rawText = "mark buy wood screws as done",
+            existingLists = emptyList(),
+            existingTasks = listOf(
+                ExistingTaskRef("p", "Go to hardware store", "l1"),
+                ExistingTaskRef("k", "Buy wood screws", "l1", parentId = "p", parentTitle = "Go to hardware store")
+            ),
+            todayDate = LocalDate.parse("2026-12-13"),
+            currentTime = LocalTime.of(8, 55)
+        )
+        assertTrue(text.userContent.contains("- Task: Go to hardware store [id=p] in listId=l1"))
+        assertTrue(
+            text.userContent.contains(
+                "- Subtask: Buy wood screws [id=k] of \"Go to hardware store\" [id=p] in listId=l1"
+            )
+        )
+        assertTrue(text.systemInstruction.contains("use the SUBTASK's own ID, never its parent's"))
+    }
+
+    @Test
     fun `a plain spoken list is an add and the day plan example is not a list`() {
         val text = prompt()
         // The list the old prompt gave as its day_plan example is now named as an add.

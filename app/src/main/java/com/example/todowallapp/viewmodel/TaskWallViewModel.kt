@@ -20,7 +20,7 @@ import com.example.todowallapp.capture.deletePlanEvents
 import com.example.todowallapp.capture.eventCountLabel
 import com.example.todowallapp.capture.RescheduleRetryContext
 import com.example.todowallapp.capture.buildVoiceAddOptions
-import com.example.todowallapp.capture.openVoiceTaskRefs
+import com.example.todowallapp.capture.openVoiceCommandRefs
 import com.example.todowallapp.capture.VoiceCommandExecutor
 import com.example.todowallapp.capture.completeWithNextCopy
 import com.example.todowallapp.capture.undoCompletionWithCopy
@@ -414,7 +414,7 @@ class TaskWallViewModel(
      * Open top-level tasks that Claude may match a spoken command against. The cap is high
      * on purpose: a task left out can never be completed, deleted or moved by voice.
      */
-    private fun openTaskRefs(): List<ExistingTaskRef> = openVoiceTaskRefs(_uiState.value.allTaskLists)
+    private fun openTaskRefs(): List<ExistingTaskRef> = openVoiceCommandRefs(_uiState.value.allTaskLists)
 
     /**
      * Load saved settings from DataStore
