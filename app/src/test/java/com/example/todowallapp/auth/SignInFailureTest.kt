@@ -4,6 +4,7 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Status
 import kotlinx.coroutines.TimeoutCancellationException
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,5 +43,28 @@ class SignInFailureTest {
     fun `io errors and unknown errors are transient`() {
         assertTrue(isTransientSignInFailure(IOException("reset"), deviceOnline = true))
         assertTrue(isTransientSignInFailure(IllegalStateException("odd"), deviceOnline = true))
+    }
+
+    @Test
+    fun `backing out of the picker is a cancel, not a failure with a code`() {
+        val error = signInFailureFor(statusCode = 12501, message = "12501: ")
+
+        assertTrue(error is SignInCancelledException)
+        assertEquals("Sign-in was cancelled.", signInFailureText(error, calendarGrant = false, fallback = "x"))
+    }
+
+    @Test
+    fun `a cancelled calendar grant says access was not granted`() {
+        val error = signInFailureFor(statusCode = 12501, message = null)
+
+        assertEquals("Calendar access wasn't granted.", signInFailureText(error, calendarGrant = true, fallback = "x"))
+    }
+
+    @Test
+    fun `another failure keeps its own text`() {
+        val error = signInFailureFor(statusCode = 7, message = "network")
+
+        assertEquals("Sign-in failed: 7 - network", signInFailureText(error, calendarGrant = false, fallback = "x"))
+        assertEquals("fallback", signInFailureText(RuntimeException(null as String?), calendarGrant = false, fallback = "fallback"))
     }
 }

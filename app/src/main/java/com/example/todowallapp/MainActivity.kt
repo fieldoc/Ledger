@@ -58,6 +58,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.auth.AuthState
+import com.example.todowallapp.auth.SignInCancelledException
+import com.example.todowallapp.auth.signInFailureText
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ScanCaptureResult
 import com.example.todowallapp.capture.repository.ScannerRepository
@@ -232,16 +234,29 @@ fun TaskWallApp(
     }
 
     // Both the first sign-in and the calendar-access grant end here; they differ only in the
-    // message shown when the result has no error text of its own.
-    fun handleSignInResult(data: Intent?, fallbackError: String) {
+    // message shown when the result has no error text of its own. A sign-in error shows on the
+    // sign-in screen. After a calendar grant that screen is not showing, so its error is said
+    // where he is: a snackbar on the phone, the wall's short message on the wall.
+    fun handleSignInResult(resultCode: Int, data: Intent?, calendarGrant: Boolean, fallbackError: String) {
         isSigningIn = false
-        authManager.handleSignInResult(data).fold(
+        // Backing out of Google's screen can come back with no result at all.
+        val result = if (resultCode == Activity.RESULT_CANCELED && data == null) {
+            Result.failure(SignInCancelledException())
+        } else {
+            authManager.handleSignInResult(data)
+        }
+        result.fold(
             onSuccess = { account ->
                 signInError = null
                 wallViewModel.onSignedIn(account)
             },
             onFailure = { error ->
-                signInError = error.message ?: fallbackError
+                val text = signInFailureText(error, calendarGrant, fallbackError)
+                when {
+                    !calendarGrant -> signInError = text
+                    selectedMode == AppMode.PHONE -> phoneViewModel.showInfoMessage(text)
+                    else -> wallViewModel.showMessage(text)
+                }
             }
         )
     }
@@ -249,13 +264,13 @@ fun TaskWallApp(
     val signInLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        handleSignInResult(result.data, fallbackError = "Sign-in failed")
+        handleSignInResult(result.resultCode, result.data, calendarGrant = false, fallbackError = "Sign-in failed")
     }
 
     val calendarScopeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        handleSignInResult(result.data, fallbackError = "Calendar access grant failed")
+        handleSignInResult(result.resultCode, result.data, calendarGrant = true, fallbackError = "Calendar access wasn't granted.")
     }
 
     LaunchedEffect(themeMode, lightStartHour, lightEndHour) {

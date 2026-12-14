@@ -1441,6 +1441,9 @@ class TaskWallViewModel(
         }
     }
 
+    /** A short line on the wall for something that happened outside the view model, such as a cancelled grant. */
+    fun showMessage(message: String) = setTransientMessage(message)
+
     fun clearTransientMessage() {
         transientMessageJob?.cancel()
         _uiState.update { it.copy(transientMessage = null) }

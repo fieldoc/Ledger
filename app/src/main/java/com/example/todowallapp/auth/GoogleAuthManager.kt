@@ -95,7 +95,7 @@ class GoogleAuthManager(context: Context) : AuthManager {
             val account = task.getResult(ApiException::class.java)
             Result.success(SignedInAccount(account))
         } catch (e: ApiException) {
-            Result.failure(Exception("Sign-in failed: ${e.statusCode} - ${e.message}"))
+            Result.failure(signInFailureFor(e.statusCode, e.message))
         }
     }
 

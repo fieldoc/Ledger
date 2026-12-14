@@ -317,6 +317,11 @@ class PhoneCaptureViewModel(
         }
     }
 
+    /** One short line in the snackbar, for a result that has no screen of its own (a cancelled grant). */
+    fun showInfoMessage(message: String) {
+        _uiState.update { it.copy(infoMessage = message) }
+    }
+
     /** Signed out: forgets the lists, any open sheet and anything half-done. */
     fun clearSession() {
         _uiState.value = phoneStateAfterSignOut(
