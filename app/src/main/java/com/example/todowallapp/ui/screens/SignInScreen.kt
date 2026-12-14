@@ -34,6 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -56,6 +59,21 @@ fun SignInScreen(
     LaunchedEffect(Unit) {
         delay(300)
         showContent = true
+    }
+
+    // The wall is driven by an encoder that sends arrow and Enter keys, so the button has to hold
+    // focus for a click to press it. Asked for whenever the button is on screen.
+    val signInFocus = remember { FocusRequester() }
+    var signInFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(isLoading) {
+        if (!isLoading) {
+            delay(350)
+            try {
+                signInFocus.requestFocus()
+            } catch (e: IllegalStateException) {
+                // The button was not placed yet; touch still works.
+            }
+        }
     }
 
     val contentAlpha by animateFloatAsState(
@@ -133,6 +151,16 @@ fun SignInScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
+                        .focusRequester(signInFocus)
+                        .onFocusChanged { signInFocused = it.isFocused }
+                        // A clear edge while it holds the encoder's focus (0 dp would draw a hairline).
+                        .then(
+                            if (signInFocused) {
+                                Modifier.border(3.dp, scheme.onBackground, MaterialTheme.shapes.medium)
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
                     Text(
                         text = "Sign in with Google",

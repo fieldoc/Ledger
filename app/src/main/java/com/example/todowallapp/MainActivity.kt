@@ -75,6 +75,8 @@ import com.example.todowallapp.ui.screens.SignInScreen
 import com.example.todowallapp.ui.screens.AmbientTier
 import com.example.todowallapp.ui.screens.AmbientTierEffects
 import com.example.todowallapp.ui.screens.TaskWallScreen
+import com.example.todowallapp.ui.screens.isInSleepSchedule
+import com.example.todowallapp.ui.screens.shouldRollCalendarToToday
 import com.example.todowallapp.ui.screens.WALL_IDLE_LOG_TAG
 import com.example.todowallapp.ui.screens.WallIdleReset
 import com.example.todowallapp.ui.screens.WallIdleRules
@@ -280,7 +282,8 @@ fun TaskWallApp(
             is AuthState.Loading -> SignInScreen(isLoading = true, error = null, onSignInClick = { })
             is AuthState.NotAuthenticated -> SignInScreen(
                 isLoading = isSigningIn,
-                error = signInError,
+                // "Session expired. Sign in again." stays up until the next attempt starts.
+                error = signInError ?: wallUiState.signInMessage,
                 onSignInClick = {
                     isSigningIn = true
                     signInError = null
@@ -432,6 +435,17 @@ private fun WallModeContent(
     val selectedViewKey by remember(pagerState.currentPage) {
         derivedStateOf { if (pagerState.currentPage == 0) "tasks" else "calendar" }
     }
+    // The wall's clock, checked twice a minute. `today` and `currentHour` are read through
+    // derivedStateOf, so the screen redraws only when the date or the hour really changes.
+    var wallNow by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            wallNow = LocalDateTime.now()
+        }
+    }
+    val today by remember { derivedStateOf { wallNow.toLocalDate() } }
+    val currentHour by remember { derivedStateOf { wallNow.hour } }
     var promotionFocusRow by remember { mutableIntStateOf(0) }
     var promotionIsAdjusting by remember { mutableStateOf(false) }
     var calendarSlotAnchor by remember { mutableStateOf<LocalDateTime?>(null) }
@@ -514,11 +528,11 @@ private fun WallModeContent(
             }
         }
     }
-    val taskUrgencyByTaskId = remember(uiState.allTaskLists) {
+    val taskUrgencyByTaskId = remember(uiState.allTaskLists, today) {
         buildMap<String, TaskUrgency> {
             uiState.allTaskLists.forEach { listWithTasks ->
                 listWithTasks.tasks.forEach { task ->
-                    put(task.id, task.getUrgencyLevel())
+                    put(task.id, task.getUrgencyLevel(today))
                 }
             }
         }
@@ -578,6 +592,7 @@ private fun WallModeContent(
                         onDismissError = viewModel::clearError,
                         isSyncing = uiState.isSyncing,
                         isLoading = uiState.isLoading,
+                        loadFailureReason = uiState.taskLoadFailure,
                         isOnline = isOnline,
                         lastSyncTime = uiState.lastSyncTime,
                         lastSyncSuccess = uiState.lastSyncSuccess,
@@ -814,13 +829,25 @@ private fun WallModeContent(
             }
         }
 
-        // Hide during sleep schedule to prevent OLED burn-in
-        val currentHour = remember { LocalTime.now().hour }
-        val inSleepSchedule = if (sleepStartHour > sleepEndHour) {
-            currentHour >= sleepStartHour || currentHour < sleepEndHour
-        } else {
-            currentHour in sleepStartHour until sleepEndHour
+        // The calendar page left in front over midnight moves on to the new day, unless the user
+        // had gone to another day on purpose.
+        var previousToday by remember { mutableStateOf(today) }
+        LaunchedEffect(today) {
+            val before = previousToday
+            previousToday = today
+            if (uiState.hasCalendarScope && shouldRollCalendarToToday(
+                    selectedDate = viewModel.uiState.value.selectedCalendarDate,
+                    previousToday = before,
+                    today = today,
+                    calendarInFront = pagerState.currentPage == 1
+                )
+            ) {
+                viewModel.selectCalendarDate(today)
+            }
         }
+
+        // Hide during sleep schedule to prevent OLED burn-in
+        val inSleepSchedule = isInSleepSchedule(sleepStartHour, sleepEndHour, currentHour)
         // The quiet and sleep tiers belong to the whole wall, so the dots follow them on both pages.
         if (!inSleepSchedule && !wallAsleep) {
             PageIndicator(

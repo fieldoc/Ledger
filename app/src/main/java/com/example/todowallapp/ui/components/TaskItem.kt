@@ -128,8 +128,9 @@ fun TaskItem(
     onScheduleTask: (() -> Unit)? = null,
     onOpenScheduledSlot: (() -> Unit)? = null
 ) {
-    val urgency = remember(task.id, task.dueDate, task.isCompleted) {
-        task.getUrgencyLevel()
+    // `today` is a key, so the colour is worked out again when the date changes overnight.
+    val urgency = remember(task.id, task.dueDate, task.isCompleted, today) {
+        task.getUrgencyLevel(today)
     }
     // Keeps the encoder-focused task on screen, including inside a tall open folder.
     val focusFollowModifier = rememberFocusFollowModifier(isFocused = isSelected)

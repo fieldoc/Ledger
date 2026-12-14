@@ -49,11 +49,12 @@ Use `WallColors.urgencyColor(urgency)` where you can. `WallColors.accentWarm` (a
 
 ### 9. Ambient Mode: Two-Tier System
 **Tier 1 — Quiet Mode** (after 30s idle):
-- Show only the next 2–3 upcoming/urgent tasks as faint text.
-- Everything else fades. Low brightness but readable on approach.
+- Show only the next 2–3 upcoming/urgent tasks as faint text, plus one muted line in the header ("Last updated 6:40 am") when the last sync failed or the data is more than 15 minutes old (twice the sync interval, if that is longer).
+- Everything else fades, and the muted line is the only exception. Low brightness but readable on approach.
 
 **Tier 2 — Sleep Mode** (schedule or low ambient light):
 - Screen fully dark (true black, OLED-friendly).
 - Triggered by configurable sleep schedule (e.g. 11pm–7am) **or** ambient light sensing via the device camera.
+- Sleep ends by itself when the sleep schedule ends: the wall returns to Quiet Mode.
 - Encoder instantly wakes from either tier.
 - Essential for bedroom installations.

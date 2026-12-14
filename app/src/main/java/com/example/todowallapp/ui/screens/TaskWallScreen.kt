@@ -99,6 +99,7 @@ import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.wallFocusGlow
 import com.example.todowallapp.ui.components.wallPillFocus
 import com.example.todowallapp.ui.components.computeNextActions
+import com.example.todowallapp.ui.components.staleAfterMinutes
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.ui.components.RecurrencePickerOverlay
@@ -119,6 +120,7 @@ import com.example.todowallapp.ui.utils.rememberLayoutDimensions
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.viewmodel.TaskWallViewModel
+import com.example.todowallapp.viewmodel.narrowTaskListsToMatches
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.visibleNewListOffer
@@ -178,6 +180,8 @@ internal fun TaskWallScreen(
     onDismissError: () -> Unit = {},
     isSyncing: Boolean = false,
     isLoading: Boolean = false,
+    // Why there are no tasks to show, when a load failed and there is nothing earlier to keep.
+    loadFailureReason: String? = null,
     isOnline: Boolean = true,
     lastSyncTime: LocalDateTime? = null,
     lastSyncSuccess: Boolean? = null,
@@ -254,14 +258,13 @@ internal fun TaskWallScreen(
     val colors = LocalWallColors.current
     val dims = rememberLayoutDimensions()
     var today by remember { mutableStateOf(LocalDate.now()) }
-    // Refresh `today` at midnight so urgency badges stay correct on always-on kiosk
+    // Check the date twice a minute, so `today` moves on at midnight even if the clock jumps or
+    // the tablet was asleep through it. Everything that shows a day, or an urgency, reads `today`.
     LaunchedEffect(Unit) {
         while (true) {
-            val now = LocalDateTime.now()
-            val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay()
-            val msUntilMidnight = java.time.Duration.between(now, nextMidnight).toMillis()
-            delay(msUntilMidnight + 500) // small buffer past midnight
-            today = LocalDate.now()
+            delay(30_000L)
+            val now = LocalDate.now()
+            if (now != today) today = now
         }
     }
     var selectedFocusKey by remember { mutableStateOf<String?>(null) }
@@ -399,7 +402,16 @@ internal fun TaskWallScreen(
 
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    val sectionModels = remember(taskLists) { buildFolderSectionModels(taskLists) }
+    // The folders as they are, for the dimmed wall; an active search or filter chip narrows the
+    // list on an awake wall to the tasks it names.
+    val allSectionModels = remember(taskLists) { buildFolderSectionModels(taskLists) }
+    val sectionModels = remember(taskLists, isSearchActive, filteredTasks, allSectionModels) {
+        if (isSearchActive) {
+            buildFolderSectionModels(narrowTaskListsToMatches(taskLists, filteredTasks))
+        } else {
+            allSectionModels
+        }
+    }
     var expandedFolderId by remember { mutableStateOf<String?>(null) }
     val ambientPromptAlpha by if (isAmbientMode) {
         val ambientPromptTransition = rememberInfiniteTransition(label = "ambientPromptTransition")
@@ -448,14 +460,14 @@ internal fun TaskWallScreen(
         }
     }
     // Quiet tier shows the next two or three upcoming or urgent tasks (design decision 9).
-    val quietTasks = remember(sectionModels) {
-        val allTasksWithListName = sectionModels.flatMap { model ->
+    val quietTasks = remember(allSectionModels, today) {
+        val allTasksWithListName = allSectionModels.flatMap { model ->
             model.pendingGroups.flatMap { group ->
                 listOf(model.taskList.title to group.parent) +
                     group.children.map { model.taskList.title to it }
             }
         }
-        val subtaskCounts = sectionModels.flatMap { model ->
+        val subtaskCounts = allSectionModels.flatMap { model ->
             model.subtaskProgressMap.entries.map { (id, progress) ->
                 id to (progress.total to progress.completed)
             }
@@ -1444,6 +1456,7 @@ internal fun TaskWallScreen(
                         isOnline = isOnline,
                         lastSyncTime = lastSyncTime,
                         lastSyncSuccess = lastSyncSuccess,
+                        staleAfterMinutes = staleAfterMinutes(syncIntervalMinutes),
                         onSyncClick = onRefresh
                     )
                 }
@@ -1553,8 +1566,19 @@ internal fun TaskWallScreen(
 
             when {
                 isLoading -> LoadingState(onRefresh = onRefresh, onStartVoice = startVoiceWithPermission)
-                ambient.tier == AmbientTier.QUIET -> QuietModeContent(tasks = quietTasks)
+                ambient.tier == AmbientTier.QUIET -> QuietModeContent(
+                    tasks = quietTasks,
+                    today = today,
+                    loadFailureReason = loadFailureReason.takeIf { taskLists.isEmpty() }
+                )
+                // Nothing loaded yet and the last try failed: say so, never "Nothing pending".
+                taskLists.isEmpty() && loadFailureReason != null -> LoadFailedState(
+                    reason = loadFailureReason,
+                    isAmbientMode = isAmbientMode,
+                    onRefresh = onRefresh
+                )
                 taskLists.isEmpty() -> EmptyState(isAmbientMode = isAmbientMode, onRefresh = onRefresh, onStartVoice = startVoiceWithPermission)
+                sectionModels.isEmpty() -> NoMatchState()
                 else -> {
                     LazyColumn(
                         state = listState,

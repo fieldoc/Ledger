@@ -120,8 +120,8 @@ internal fun FolderSection(
 
     // Folder urgency edge: collapsed folder with overdue tasks
     val hasOverdue = !isExpanded && model.pendingGroups.any { group ->
-        group.parent.getUrgencyLevel() == TaskUrgency.OVERDUE ||
-            group.children.any { it.getUrgencyLevel() == TaskUrgency.OVERDUE }
+        group.parent.getUrgencyLevel(today) == TaskUrgency.OVERDUE ||
+            group.children.any { it.getUrgencyLevel(today) == TaskUrgency.OVERDUE }
     }
 
     // Progress bar: completion ratio

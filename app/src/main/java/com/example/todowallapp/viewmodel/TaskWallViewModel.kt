@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.todowallapp.auth.AuthState
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.auth.SignedInAccount
+import com.example.todowallapp.auth.isTransientSignInFailure
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
@@ -74,7 +75,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
-import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -103,6 +103,13 @@ data class TaskWallUiState(
     val error: String? = null,
     val lastSyncTime: LocalDateTime? = null,
     val lastSyncSuccess: Boolean? = null,
+    /**
+     * Why no tasks are on screen: set when a load failed and there is nothing earlier to show.
+     * It is a short sentence in plain words. Null once any load has worked.
+     */
+    val taskLoadFailure: String? = null,
+    /** Shown on the sign-in screen, for example when the saved sign-in was refused. */
+    val signInMessage: String? = null,
     val calendarViewMode: CalendarViewMode = CalendarViewMode.MONTH,
     val eventsForRange: Map<LocalDate, List<CalendarEvent>> = emptyMap(),
     val transientMessage: String? = null,
@@ -224,6 +231,7 @@ class TaskWallViewModel(
         private const val NEW_EVENT_HIGHLIGHT_MS = 3_000L
         private const val TRANSIENT_MESSAGE_MS = 2_000L
         private const val PROMOTION_ANCHOR_EXPIRY_MS = 7_200_000L
+        private const val SESSION_EXPIRED_MESSAGE = "Session expired. Sign in again."
 
         /** Builds the ViewModel from the app-wide [com.example.todowallapp.di.AppContainer]. */
         val Factory: ViewModelProvider.Factory = viewModelFactory {
@@ -249,9 +257,13 @@ class TaskWallViewModel(
     private val consecutiveSyncFailures = AtomicInteger(0)
     private val isReauthenticating = AtomicBoolean(false)
     private val signInMutex = Mutex()
-    // Tasks with a completion or un-completion still on its way to the server. A sync keeps the
-    // local copy of these (keepInFlightTasks) so the optimistic update is not overwritten.
-    private val inFlightTaskIds = Collections.synchronizedSet(mutableSetOf<String>())
+    // Changes the user made that a sync must not overwrite: completions, deletes, priority,
+    // recurrence and reorders, from the moment they start saving until a sync that began earlier
+    // has landed. See InFlightChanges.
+    private val inFlightChanges = InFlightChanges()
+    // Set when a silent sign-in failed only because Google could not be reached and there is no
+    // saved account to carry on with. The next time the network returns, sign-in is tried again.
+    private var silentRetryPending = false
 
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
         voiceCaptureManager, claudeCaptureRepository, claudeKeyStore
@@ -301,6 +313,8 @@ class TaskWallViewModel(
                     consecutiveSyncFailures.set(0)
                     if (_uiState.value.authState is AuthState.Authenticated) {
                         performRefresh(showSyncIndicator = true)
+                    } else if (silentRetryPending) {
+                        checkAuthState()
                     }
                 }
                 wasOnline = online
@@ -394,6 +408,7 @@ class TaskWallViewModel(
      */
     fun checkAuthState() {
         viewModelScope.launch {
+            silentRetryPending = false
             _uiState.update { it.copy(authState = AuthState.Loading) }
 
             if (authManager.isSignedIn()) {
@@ -404,9 +419,9 @@ class TaskWallViewModel(
                     _uiState.update { it.copy(authState = AuthState.NotAuthenticated) }
                 }
             } else {
-                // Show sign-in immediately, then try silent sign-in briefly in the background
-                _uiState.update { it.copy(authState = AuthState.NotAuthenticated) }
-
+                // The cached sign-in has expired (or there is none). Try to renew it quietly for a
+                // moment, with the spinner showing, instead of flashing the sign-in button.
+                val savedAccount = authManager.getCurrentAccount()
                 val result = try {
                     withTimeout(SILENT_SIGN_IN_TIMEOUT_MS) { authManager.silentSignIn() }
                 } catch (e: TimeoutCancellationException) {
@@ -414,8 +429,24 @@ class TaskWallViewModel(
                 }
                 result.fold(
                     onSuccess = { account -> onSignedIn(account) },
-                    onFailure = {
-                        _uiState.update { it.copy(authState = AuthState.NotAuthenticated) }
+                    onFailure = { error ->
+                        val network = isTransientSignInFailure(error, isOnline.value)
+                        when {
+                            // Google could not be reached, not "no". Keep the saved account: the
+                            // sync loads what it can, and tries again when the network is back.
+                            savedAccount != null && network -> onSignedIn(savedAccount)
+                            // No saved account to carry on with. Show sign-in, and try again
+                            // by itself when the network returns.
+                            network -> {
+                                silentRetryPending = true
+                                _uiState.update { it.copy(authState = AuthState.NotAuthenticated) }
+                            }
+                            // Google refused. Say so only if there was a sign-in to lose.
+                            else -> _uiState.update { it.copy(
+                                authState = AuthState.NotAuthenticated,
+                                signInMessage = if (savedAccount != null) SESSION_EXPIRED_MESSAGE else null
+                            ) }
+                        }
                     }
                 )
             }
@@ -427,68 +458,120 @@ class TaskWallViewModel(
      */
     fun onSignedIn(account: SignedInAccount) {
         viewModelScope.launch {
-            signInMutex.withLock {
-                consecutiveSyncFailures.set(0)
-                val currentAccount = authManager.getCurrentAccount()
-                val calendarAccount = sequenceOf(account, currentAccount)
-                    .filterNotNull()
-                    .firstOrNull { authManager.hasCalendarScope(it) }
-                val hasCalendarScope = calendarAccount != null
-                _uiState.update { it.copy(
-                    authState = AuthState.Authenticated(account),
-                    isLoading = true,
-                    hasCalendarScope = hasCalendarScope,
-                    calendarError = null
-                ) }
-
-                // Initialize the repository
-                tasksRepository.initialize(account.androidAccount)
-
-                if (calendarAccount != null) {
-                    calendarRepository.initialize(calendarAccount.androidAccount)
-                    loadCalendars()
-                }
-
-                // Load saved task list preference
-                val savedTaskListId = settingsRepository.selectedTaskListId()
-
-                // Load task lists
-                loadTaskLists(savedTaskListId)
-
-                if (hasCalendarScope) {
-                    loadCalendarRange(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
-                } else {
-                    _uiState.update { it.copy(
-                        calendars = emptyList(),
-                        eventsForRange = emptyMap(),
-                        calendarError = "Calendar access needed - press Enter to grant"
-                    ) }
-                }
-
-                // Weather otherwise waits for the first periodic sync; the repository cache
-                // limits real network calls to one per few hours.
-                refreshWeather()
-
-                // Start auto-sync
-                startAutoSync()
-            }
+            suspendRunCatching { signInAndLoad(account) }
+                .onFailure { error -> handleSignInLoadFailure(error) }
         }
+    }
+
+    private suspend fun signInAndLoad(account: SignedInAccount) {
+        signInMutex.withLock {
+            consecutiveSyncFailures.set(0)
+            val currentAccount = authManager.getCurrentAccount()
+            val calendarAccount = sequenceOf(account, currentAccount)
+                .filterNotNull()
+                .firstOrNull { authManager.hasCalendarScope(it) }
+            val hasCalendarScope = calendarAccount != null
+            _uiState.update { it.copy(
+                authState = AuthState.Authenticated(account),
+                isLoading = true,
+                hasCalendarScope = hasCalendarScope,
+                calendarError = null,
+                signInMessage = null
+            ) }
+
+            // Initialize the repository
+            tasksRepository.initialize(account.androidAccount)
+
+            if (calendarAccount != null) {
+                calendarRepository.initialize(calendarAccount.androidAccount)
+                loadCalendars()
+            }
+
+            // Load saved task list preference
+            val savedTaskListId = settingsRepository.selectedTaskListId()
+
+            // Load task lists
+            loadTaskLists(savedTaskListId)
+
+            if (hasCalendarScope) {
+                loadCalendarRange(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
+            } else {
+                _uiState.update { it.copy(
+                    calendars = emptyList(),
+                    eventsForRange = emptyMap(),
+                    calendarError = "Calendar access needed - press Enter to grant"
+                ) }
+            }
+
+            // Weather otherwise waits for the first periodic sync; the repository cache
+            // limits real network calls to one per few hours.
+            refreshWeather()
+
+            // Start auto-sync
+            startAutoSync()
+        }
+    }
+
+    /**
+     * The first load after sign-in threw. An auth error means the sign-in no longer works, so the
+     * wall goes to the sign-in screen with a message. Anything else leaves the wall signed in, says
+     * the tasks could not be loaded, and keeps the sync timer running so it tries again.
+     */
+    private fun handleSignInLoadFailure(error: Throwable) {
+        Log.e(TAG, "Loading after sign-in failed", error)
+        if (isAuthFailure(error)) {
+            signOutLocally(SESSION_EXPIRED_MESSAGE)
+            return
+        }
+        val reason = plainLoadFailureReason(error)
+        _uiState.update { it.copy(
+            isLoading = false,
+            lastSyncSuccess = false,
+            error = "Couldn't load your tasks. $reason",
+            taskLoadFailure = if (it.allTaskLists.isEmpty()) reason else it.taskLoadFailure
+        ) }
+        startAutoSync()
+    }
+
+    /** Back to the sign-in screen without calling Google, showing [message] there if given. */
+    private fun signOutLocally(message: String?) {
+        autoSyncJob?.cancel()
+        _uiState.update { it.copy(
+            authState = AuthState.NotAuthenticated,
+            isLoading = false,
+            isSyncing = false,
+            signInMessage = message
+        ) }
     }
 
     /**
      * Load available task lists
      */
     private suspend fun loadTaskLists(preferredTaskListId: String? = null): Boolean {
+        val changeMark = inFlightChanges.mark()
         val result = tasksRepository.getTaskLists()
 
         return result.fold(
             onSuccess = { taskLists ->
-                val taskListWithTasks = keepInFlightTasks(
-                    fresh = loadTasksForAllLists(taskLists),
-                    local = _uiState.value.allTaskLists,
-                    inFlightIds = synchronized(inFlightTaskIds) { inFlightTaskIds.toSet() }
+                val fetch = fetchAllLists(taskLists)
+                // Everything from here to the state update runs without a suspension, so the
+                // wall cannot change between reading it and writing the merged lists.
+                val local = _uiState.value.allTaskLists
+                val protectedIds = inFlightChanges.protectedSince(changeMark)
+                val withLocalChanges = dropRemovedTasks(
+                    fresh = keepInFlightTasks(
+                        fresh = mergeFetchedLists(fetch.lists, local),
+                        local = local,
+                        inFlightIds = protectedIds
+                    ),
+                    local = local,
+                    protectedIds = protectedIds
                 )
-                val sortedTaskLists = normalizeTaskLists(taskListWithTasks, LocalDate.now())
+                val sortedTaskLists = keepReorderedLists(
+                    normalizeTaskLists(withLocalChanges, LocalDate.now()),
+                    local,
+                    protectedIds
+                )
 
                 val selectedId = preferredTaskListId
                     ?.takeIf { preferredId -> sortedTaskLists.any { it.taskList.id == preferredId } }
@@ -497,15 +580,23 @@ class TaskWallViewModel(
                 val selectedList = sortedTaskLists.find { it.taskList.id == selectedId }?.taskList
                 val selectedTasks = sortedTaskLists.find { it.taskList.id == selectedId }?.tasks.orEmpty()
 
+                // The sync counts as good, and its time is stamped, only when every list loaded.
+                val allLoaded = fetch.failures.isEmpty()
+                val reason = fetch.failures.firstOrNull()?.let(::plainLoadFailureReason)
                 _uiState.update { it.copy(
                     taskLists = sortedTaskLists.map { it.taskList },
                     allTaskLists = sortedTaskLists,
                     selectedTaskListId = selectedId,
                     selectedTaskListTitle = selectedList?.title ?: "Tasks",
                     tasks = selectedTasks,
-                    isLoading = false
+                    isLoading = false,
+                    lastSyncTime = if (allLoaded) LocalDateTime.now() else it.lastSyncTime,
+                    lastSyncSuccess = allLoaded,
+                    error = if (allLoaded) null else "Couldn't update every list. $reason",
+                    taskLoadFailure = if (sortedTaskLists.isEmpty() && !allLoaded) reason else null
                 ) }
-                true
+                scheduleSyncFeedbackClear()
+                allLoaded
             },
             onFailure = { error ->
                 // If this is an auth error, re-throw so performRefresh can attempt re-auth
@@ -513,11 +604,13 @@ class TaskWallViewModel(
                     _uiState.update { it.copy(isLoading = false) }
                     throw error
                 }
-                val message = error.message?.let { ": $it" } ?: ""
+                val reason = plainLoadFailureReason(error)
                 _uiState.update { it.copy(
-                    error = "Failed to load task lists: ${error.javaClass.simpleName}$message",
+                    error = "Couldn't load your lists. $reason",
                     isLoading = false,
-                    lastSyncSuccess = false
+                    lastSyncSuccess = false,
+                    // Only when there is nothing earlier to show; otherwise the old tasks stay.
+                    taskLoadFailure = if (it.allTaskLists.isEmpty()) reason else null
                 ) }
                 scheduleSyncFeedbackClear()
                 false
@@ -525,10 +618,14 @@ class TaskWallViewModel(
         )
     }
 
+    /** What one pass over every list brought back. A failed list has null tasks. */
+    private class TaskFetch(val lists: List<FetchedList>, val failures: List<Throwable>)
+
     /**
-     * Load tasks for all available lists
+     * Fetches the tasks of every list. A failed list is reported, not turned into an empty one.
+     * An auth error is re-thrown for [performRefresh] to catch and renew the sign-in.
      */
-    private suspend fun loadTasksForAllLists(taskLists: List<TaskList>): List<TaskListWithTasks> {
+    private suspend fun fetchAllLists(taskLists: List<TaskList>): TaskFetch {
         val results = coroutineScope {
             taskLists.map { taskList ->
                 async {
@@ -543,24 +640,41 @@ class TaskWallViewModel(
         }
         if (authError != null) throw authError
 
-        val errors = mutableListOf<String>()
-        val allTasks = results.map { (taskList, tasksResult) ->
-            val tasks = tasksResult.getOrElse { error ->
-                errors += "Failed to load '${taskList.title}': ${error.message ?: error.javaClass.simpleName}"
-                emptyList()
+        return TaskFetch(
+            lists = results.map { (taskList, tasksResult) ->
+                FetchedList(taskList, tasksResult.getOrNull())
+            },
+            failures = results.mapNotNull { (_, tasksResult) -> tasksResult.exceptionOrNull() }
+        )
+    }
+
+    /**
+     * For a list whose order the user is changing (reorder mode open, or the move still saving or
+     * just saved), keeps the order it has on the wall instead of the sorted one.
+     */
+    private fun keepReorderedLists(
+        sorted: List<TaskListWithTasks>,
+        local: List<TaskListWithTasks>,
+        protectedIds: Set<String>
+    ): List<TaskListWithTasks> {
+        val reorderingTaskId = _uiState.value.reorderModeTaskId
+        val keepOrderIds = local.asSequence()
+            .filter { list ->
+                orderKey(list.taskList.id) in protectedIds ||
+                    (reorderingTaskId != null && list.tasks.any { it.id == reorderingTaskId })
             }
-            TaskListWithTasks(taskList = taskList, tasks = tasks)
+            .map { it.taskList.id }
+            .toSet()
+        if (keepOrderIds.isEmpty()) return sorted
+        val localById = local.associateBy { it.taskList.id }
+        return sorted.map { list ->
+            val localList = localById[list.taskList.id]
+            if (list.taskList.id in keepOrderIds && localList != null) {
+                list.copy(tasks = preserveLocalOrder(list.tasks, localList.tasks))
+            } else {
+                list
+            }
         }
-
-        val syncSuccess = errors.isEmpty()
-        _uiState.update { it.copy(
-            lastSyncTime = LocalDateTime.now(),
-            error = errors.firstOrNull(),
-            lastSyncSuccess = syncSuccess
-        ) }
-        scheduleSyncFeedbackClear()
-
-        return allTasks
     }
 
     /**
@@ -594,24 +708,37 @@ class TaskWallViewModel(
     /**
      * Attempt silent re-authentication and retry the failed operation.
      * Uses isReauthenticating flag to prevent re-auth loops.
+     *
+     * If Google refuses, the wall goes to the sign-in screen with a message. If Google just could
+     * not be reached, the wall stays signed in with the data it has: the next sync tick, or the
+     * network coming back, tries again.
+     *
+     * @return true when the sign-in was renewed.
      */
-    private suspend fun attemptReauthAndRetry(action: suspend () -> Unit) {
-        if (!isReauthenticating.compareAndSet(false, true)) return
+    private suspend fun attemptReauthAndRetry(action: suspend () -> Unit): Boolean {
+        if (!isReauthenticating.compareAndSet(false, true)) return false
         try {
             Log.d(TAG, "Auth token expired, attempting silent re-authentication")
             val result = authManager.silentSignIn()
-            result.onSuccess { account ->
+            val failure = result.exceptionOrNull()
+            if (failure == null) {
                 Log.d(TAG, "Silent re-auth succeeded, retrying operation")
-                onSignedIn(account)
+                onSignedIn(result.getOrThrow())
                 consecutiveSyncFailures.set(0)
                 action()
-            }.onFailure { error ->
-                Log.e(TAG, "Silent re-auth failed: ${error.message}")
-                _uiState.update { it.copy(
-                    error = "Session expired. Please sign in again.",
-                    authState = AuthState.NotAuthenticated
-                ) }
+                return true
             }
+            Log.e(TAG, "Silent re-auth failed: ${failure.message}")
+            if (isTransientSignInFailure(failure, isOnline.value)) {
+                _uiState.update { it.copy(
+                    error = "Couldn't reach Google to sign in. Trying again soon.",
+                    lastSyncSuccess = false
+                ) }
+                scheduleSyncFeedbackClear()
+            } else {
+                signOutLocally(SESSION_EXPIRED_MESSAGE)
+            }
+            return false
         } finally {
             isReauthenticating.set(false)
         }
@@ -660,7 +787,8 @@ class TaskWallViewModel(
                     if (isAuthFailure(error)) {
                         Log.w(TAG, "Auth error during sync, attempting re-authentication", error)
                         _uiState.update { it.copy(isSyncing = false) }
-                        attemptReauthAndRetry { performRefresh(showSyncIndicator) }
+                        val renewed = attemptReauthAndRetry { performRefresh(showSyncIndicator) }
+                        if (!renewed) consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
                     } else {
                         consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
                     }
@@ -690,7 +818,7 @@ class TaskWallViewModel(
             tasksDeferred.await() to calendarDeferred.await()
         }
 
-        val syncSuccess = tasksLoaded && calendarLoaded && (_uiState.value.lastSyncSuccess != false)
+        val syncSuccess = tasksLoaded && calendarLoaded
         if (syncSuccess) {
             consecutiveSyncFailures.set(0)
         } else {
@@ -733,21 +861,21 @@ class TaskWallViewModel(
             val completedTask = task.copy(isCompleted = true, completedAt = LocalDateTime.now())
 
             // Optimistic update
-            inFlightTaskIds.add(task.id)
+            inFlightChanges.begin(task.id)
             applyTaskUpdate(task.id) { completedTask }
 
             // API call
             val result = tasksRepository.completeTask(taskListId, task.id)
 
             result.onSuccess { serverTask ->
-                inFlightTaskIds.remove(task.id)
+                inFlightChanges.end(task.id)
                 applyTaskUpdate(task.id) { serverTask }
                 if (task.recurrenceRule != null) {
                     spawnNextRecurrence(task, taskListId)
                 }
             }
             result.onFailure { error ->
-                inFlightTaskIds.remove(task.id)
+                inFlightChanges.end(task.id)
                 // Revert on failure
                 applyTaskUpdate(task.id) { task }
                 _undoState.value = null
@@ -836,18 +964,18 @@ class TaskWallViewModel(
             val uncompletedTask = task.copy(isCompleted = false, completedAt = null)
 
             // Optimistic update
-            inFlightTaskIds.add(task.id)
+            inFlightChanges.begin(task.id)
             applyTaskUpdate(task.id) { uncompletedTask }
 
             // API call
             val result = tasksRepository.uncompleteTask(taskListId, task.id)
 
             result.onSuccess { serverTask ->
-                inFlightTaskIds.remove(task.id)
+                inFlightChanges.end(task.id)
                 applyTaskUpdate(task.id) { serverTask }
             }
             result.onFailure { error ->
-                inFlightTaskIds.remove(task.id)
+                inFlightChanges.end(task.id)
                 // Revert on failure
                 applyTaskUpdate(task.id) { task }
                 if (retryAfterAuthFailure(error)) return@launch
@@ -862,13 +990,20 @@ class TaskWallViewModel(
 
             // Save state before removing for local revert on failure
             val snapshotLists = _uiState.value.allTaskLists
+            // While the delete is saving, a sync must not bring the task back.
+            inFlightChanges.begin(task.id)
             applyTaskRemoval(task.id)
 
             val result = tasksRepository.deleteTask(taskListId, task.id)
 
-            result.onFailure { error ->
+            // On failure the task goes back first, then the protection ends, so a sync cannot
+            // slip in between and drop it.
+            result.onFailure {
                 // Re-insert the task by restoring the snapshot
                 updateUiWithLists(_uiState.value, normalizeTaskLists(snapshotLists, LocalDate.now()))
+            }
+            inFlightChanges.end(task.id)
+            result.onFailure { error ->
                 if (retryAfterAuthFailure(error)) return@launch
                 _uiState.update { it.copy(error = "Failed to delete task: ${error.message}") }
             }
@@ -1261,12 +1396,34 @@ class TaskWallViewModel(
         _recentlyCreatedEventIds.value = emptySet()
         viewModelScope.launch {
             var deleted = 0
+            val deletedEventIds = mutableSetOf<String>()
             for (eventId in state.eventIds) {
                 val result = calendarRepository.deleteEvent(calendarId = state.calendarId, eventId = eventId)
-                if (result.isSuccess) deleted++
+                if (result.isSuccess) {
+                    deleted++
+                    deletedEventIds += eventId
+                }
             }
+            // Tasks the plan had scheduled are no longer scheduled.
+            clearScheduledMarksForEvents(deletedEventIds)
             setTransientMessage("Removed $deleted event${if (deleted != 1) "s" else ""} from calendar")
             loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
+        }
+    }
+
+    /** Drops the "scheduled" mark of every task whose event is in [eventIds]. */
+    private fun clearScheduledMarksForEvents(eventIds: Set<String>) {
+        if (eventIds.isEmpty()) return
+        _uiState.update { state ->
+            val taskIds = state.scheduledTaskEventIds.filterValues { it in eventIds }.keys
+            if (taskIds.isEmpty()) {
+                state
+            } else {
+                state.copy(
+                    scheduledTaskEventIds = state.scheduledTaskEventIds - taskIds,
+                    scheduledTaskTimes = state.scheduledTaskTimes - taskIds
+                )
+            }
         }
     }
 
@@ -1496,16 +1653,17 @@ class TaskWallViewModel(
                     promotedStartTimes[taskId] = startTime
                 }
                 _uiState.update { state ->
-                    val mergedEventIds = state.scheduledTaskEventIds.toMutableMap().apply {
-                        putAll(promotedEventIds)
-                    }
-                    val mergedStartTimes = state.scheduledTaskTimes.toMutableMap().apply {
-                        putAll(promotedStartTimes)
-                    }
+                    // Marks for events this load could see and did not find are dropped.
+                    val marks = reconcileScheduledMarks(
+                        current = ScheduledMarks(state.scheduledTaskEventIds, state.scheduledTaskTimes),
+                        loaded = ScheduledMarks(promotedEventIds, promotedStartTimes),
+                        rangeStart = start,
+                        rangeEnd = end
+                    )
                     state.copy(
                         eventsForRange = grouped,
-                        scheduledTaskEventIds = mergedEventIds,
-                        scheduledTaskTimes = mergedStartTimes,
+                        scheduledTaskEventIds = marks.eventIds,
+                        scheduledTaskTimes = marks.startTimes,
                         isCalendarLoading = false,
                         calendarError = null
                     )
@@ -1918,17 +2076,22 @@ class TaskWallViewModel(
         viewModelScope.launch {
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
-            // Optimistic update
-            applyTaskUpdate(task.id) { it.copy(priority = newPriority) }
+            // Optimistic update, kept safe from a sync until the save returns
+            inFlightChanges.begin(task.id)
+            try {
+                applyTaskUpdate(task.id) { it.copy(priority = newPriority) }
 
-            val encodedNotes = TaskMetadata.encode(
-                task.cleanNotes, task.recurrenceRule, newPriority
-            )
-            val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
-            result.onFailure { error ->
-                // Revert
-                applyTaskUpdate(task.id) { it.copy(priority = task.priority) }
-                _uiState.update { it.copy(error = "Failed to update priority: ${error.message}") }
+                val encodedNotes = TaskMetadata.encode(
+                    task.cleanNotes, task.recurrenceRule, newPriority
+                )
+                val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
+                result.onFailure { error ->
+                    // Revert
+                    applyTaskUpdate(task.id) { it.copy(priority = task.priority) }
+                    _uiState.update { it.copy(error = "Failed to update priority: ${error.message}") }
+                }
+            } finally {
+                inFlightChanges.end(task.id)
             }
         }
     }
@@ -1975,6 +2138,8 @@ class TaskWallViewModel(
                 lwt.copy(tasks = mutableTasks)
             } else lwt
         }
+        // A sync that began before this move must not put the tasks back.
+        inFlightChanges.touch(orderKey(listWithTasks.taskList.id))
         _uiState.update { it.copy(allTaskLists = updatedLists) }
         return true
     }
@@ -1982,21 +2147,37 @@ class TaskWallViewModel(
     fun confirmReorder() {
         val state = _uiState.value
         val taskId = state.reorderModeTaskId ?: return
+        // The move is saving from here, so a sync keeps the order on screen until it returns.
+        val savingOrderKey = state.allTaskLists
+            .firstOrNull { lwt -> lwt.tasks.any { it.id == taskId } }
+            ?.let { orderKey(it.taskList.id) }
+        savingOrderKey?.let(inFlightChanges::begin)
         _uiState.update { it.copy(reorderModeTaskId = null) }
 
         viewModelScope.launch {
-            val taskListId = findTaskListIdForTask(taskId) ?: return@launch
-            val listWithTasks = state.allTaskLists.firstOrNull { lwt ->
-                lwt.tasks.any { it.id == taskId }
-            } ?: return@launch
-            val pendingTasks = listWithTasks.tasks.filter { !it.isCompleted }
-            val index = pendingTasks.indexOfFirst { it.id == taskId }
-            val previousTaskId = if (index > 0) pendingTasks[index - 1].id else null
+            var savingKey = savingOrderKey
+            fun finishSaving() {
+                savingKey?.let(inFlightChanges::end)
+                savingKey = null
+            }
+            try {
+                val taskListId = findTaskListIdForTask(taskId) ?: return@launch
+                val listWithTasks = state.allTaskLists.firstOrNull { lwt ->
+                    lwt.tasks.any { it.id == taskId }
+                } ?: return@launch
+                val pendingTasks = listWithTasks.tasks.filter { !it.isCompleted }
+                val index = pendingTasks.indexOfFirst { it.id == taskId }
+                val previousTaskId = if (index > 0) pendingTasks[index - 1].id else null
 
-            val result = tasksRepository.moveTask(taskListId, taskId, previousTaskId)
-            result.onFailure {
-                _uiState.update { s -> s.copy(error = "Failed to save position: ${it.message}") }
-                performRefresh(showSyncIndicator = false)
+                val result = tasksRepository.moveTask(taskListId, taskId, previousTaskId)
+                result.onFailure {
+                    _uiState.update { s -> s.copy(error = "Failed to save position: ${it.message}") }
+                    // Google still has the old order, so stop protecting ours and show that one.
+                    finishSaving()
+                    performRefresh(showSyncIndicator = false)
+                }
+            } finally {
+                finishSaving()
             }
         }
     }
@@ -2018,14 +2199,19 @@ class TaskWallViewModel(
         viewModelScope.launch {
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
-            // Optimistic update
-            applyTaskUpdate(task.id) { it.copy(recurrenceRule = rule) }
+            // Optimistic update, kept safe from a sync until the save returns
+            inFlightChanges.begin(task.id)
+            try {
+                applyTaskUpdate(task.id) { it.copy(recurrenceRule = rule) }
 
-            val encodedNotes = TaskMetadata.encode(task.cleanNotes, rule, task.priority)
-            val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
-            result.onFailure { error ->
-                applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
-                _uiState.update { it.copy(error = "Failed to set recurrence: ${error.message}") }
+                val encodedNotes = TaskMetadata.encode(task.cleanNotes, rule, task.priority)
+                val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
+                result.onFailure { error ->
+                    applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
+                    _uiState.update { it.copy(error = "Failed to set recurrence: ${error.message}") }
+                }
+            } finally {
+                inFlightChanges.end(task.id)
             }
         }
     }
@@ -2034,13 +2220,18 @@ class TaskWallViewModel(
         viewModelScope.launch {
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
-            applyTaskUpdate(task.id) { it.copy(recurrenceRule = null) }
+            inFlightChanges.begin(task.id)
+            try {
+                applyTaskUpdate(task.id) { it.copy(recurrenceRule = null) }
 
-            val encodedNotes = TaskMetadata.encode(task.cleanNotes, null, task.priority)
-            val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
-            result.onFailure { error ->
-                applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
-                _uiState.update { it.copy(error = "Failed to remove recurrence: ${error.message}") }
+                val encodedNotes = TaskMetadata.encode(task.cleanNotes, null, task.priority)
+                val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
+                result.onFailure { error ->
+                    applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
+                    _uiState.update { it.copy(error = "Failed to remove recurrence: ${error.message}") }
+                }
+            } finally {
+                inFlightChanges.end(task.id)
             }
         }
     }
@@ -2053,17 +2244,17 @@ class TaskWallViewModel(
             showUndo(task, taskListId, UndoAction.COMPLETE)
 
             val completedTask = task.copy(isCompleted = true, completedAt = LocalDateTime.now())
-            inFlightTaskIds.add(task.id)
+            inFlightChanges.begin(task.id)
             applyTaskUpdate(task.id) { completedTask }
 
             val result = tasksRepository.completeTask(taskListId, task.id)
             result.onSuccess {
-                inFlightTaskIds.remove(task.id)
+                inFlightChanges.end(task.id)
                 applyTaskUpdate(task.id) { it }
                 // Deliberately NOT calling spawnNextRecurrence
             }
             result.onFailure { error ->
-                inFlightTaskIds.remove(task.id)
+                inFlightChanges.end(task.id)
                 applyTaskUpdate(task.id) { task }
                 _undoState.value = null
                 undoTimeoutJob?.cancel()

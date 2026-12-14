@@ -235,12 +235,18 @@ internal fun LoadingState(onRefresh: () -> Unit, onStartVoice: () -> Unit) {
 
 /**
  * Quiet tier (design decision 9): the next two or three upcoming or urgent tasks as faint text,
- * and nothing else. The header clock stays, so the time is not repeated here.
+ * and nothing else but the header's one "Last updated" line when the data is old. The header clock
+ * stays, so the time is not repeated here. [today] comes from the screen, which moves it on at
+ * midnight. [loadFailureReason] is set when no task has ever loaded, so the quiet wall does not
+ * claim "All clear."
  */
 @Composable
-internal fun QuietModeContent(tasks: List<SpotlightTask>) {
+internal fun QuietModeContent(
+    tasks: List<SpotlightTask>,
+    today: LocalDate,
+    loadFailureReason: String? = null
+) {
     val colors = LocalWallColors.current
-    val today = LocalDate.now()
 
     Column(
         modifier = Modifier
@@ -249,7 +255,21 @@ internal fun QuietModeContent(tasks: List<SpotlightTask>) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (tasks.isEmpty()) {
+        if (tasks.isEmpty() && loadFailureReason != null) {
+            Text(
+                text = "Couldn't load tasks.",
+                style = MaterialTheme.typography.headlineSmall,
+                color = if (colors.isDark) colors.textMuted else colors.textSecondary,
+                fontWeight = FontWeight.Light
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = loadFailureReason,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (colors.isDark) colors.textMuted else colors.textSecondary,
+                textAlign = TextAlign.Center
+            )
+        } else if (tasks.isEmpty()) {
             Text(
                 text = "All clear.",
                 style = MaterialTheme.typography.headlineSmall,
@@ -340,6 +360,62 @@ internal fun EmptyState(isAmbientMode: Boolean, onRefresh: () -> Unit, onStartVo
                 ActionPill(text = "Add task", onClick = onStartVoice, primary = true)
             }
         }
+    }
+}
+
+/**
+ * Shown when no tasks have loaded and the last try failed. Calm, in plain words, and it never
+ * says "Nothing pending", because the wall does not know that. The wall tries again by itself.
+ */
+@Composable
+internal fun LoadFailedState(reason: String, isAmbientMode: Boolean, onRefresh: () -> Unit) {
+    val colors = LocalWallColors.current
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "Couldn't load tasks.",
+            style = MaterialTheme.typography.headlineMedium,
+            color = colors.textPrimary,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "$reason It will try again soon.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.textSecondary,
+            textAlign = TextAlign.Center
+        )
+        if (!isAmbientMode) {
+            Spacer(modifier = Modifier.height(48.dp))
+            ActionPill(text = "Try now", onClick = onRefresh)
+        }
+    }
+}
+
+/** Shown when a search or filter chip is on and no task matches it. */
+@Composable
+internal fun NoMatchState() {
+    val colors = LocalWallColors.current
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "No matching tasks.",
+            style = MaterialTheme.typography.headlineMedium,
+            color = colors.textPrimary,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Clear the search to see everything.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.textSecondary
+        )
     }
 }
 
