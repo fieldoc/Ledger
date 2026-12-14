@@ -59,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -908,6 +909,9 @@ internal fun TaskWallScreen(
     // A key-down this screen swallowed (a wake, the tail of a double-click, an undo) must not
     // have its key-up act either. Every action here runs on key-down.
     var swallowNextKeyUp by remember { mutableStateOf(false) }
+    // Until when every key-down is the rest of the gesture that woke the wall (all of a turn's
+    // detents, not just the first), as on the calendar page.
+    var wakeGuardUntilMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     val undoClickCapture = remember { UndoClickCapture() }
     // Read at the moment the deferred single click fires, not when the click arrived.
     val modalOverlayOpenNow by rememberUpdatedState(isModalOverlayOpen)
@@ -995,6 +999,7 @@ internal fun TaskWallScreen(
                         cancelPendingClickJob()
                         if (isClickDown) clickDetector.onClickConsumed(eventTimeMs) else clickDetector.cancelArmed()
                         swallowNextKeyUp = true
+                        wakeGuardUntilMs = eventTimeMs + WALL_WAKE_GUARD_MS
                         wakeUp()
                     }
                     return@onKeyEvent true
@@ -1007,6 +1012,15 @@ internal fun TaskWallScreen(
                     swallowNextKeyUp = false
                     // Any input keeps the wall awake, overlays included.
                     wakeUp()
+                    // The rest of the gesture that woke the wall: every key-down, turns included.
+                    if (WallIdleRules.keyDown(AmbientTier.ACTIVE, eventTimeMs, wakeGuardUntilMs) ==
+                        WallKeyDecision.SWALLOW_TAIL
+                    ) {
+                        cancelPendingClickJob()
+                        clickDetector.cancelArmed()
+                        swallowNextKeyUp = true
+                        return@onKeyEvent true
+                    }
                 }
                 // The tail of a click gesture that was already used (wake, double-click, overlay
                 // row, undo, non-task row) is ignored wherever it lands.

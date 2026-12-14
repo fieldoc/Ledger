@@ -115,6 +115,13 @@ internal const val WALL_CALENDAR_PAGE = 1
  */
 internal enum class WallIdleReset { TASKS_INPUT, CALENDAR_KEY, CALENDAR_TOUCH, PAGE_CHANGE }
 
+/**
+ * How long after an input that woke the dimmed wall every further key-down is swallowed, so the
+ * rest of the same gesture (the other detents of a turn, the second click of a double-click)
+ * cannot act on something the owner could not see. Both pages use it.
+ */
+internal const val WALL_WAKE_GUARD_MS = 400L
+
 /** What a key-down on the calendar page does. */
 internal enum class WallKeyDecision {
     /** The wall is dimmed: the key only wakes it. */

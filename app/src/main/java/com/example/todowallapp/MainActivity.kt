@@ -79,6 +79,7 @@ import com.example.todowallapp.ui.screens.UndoClickCapture
 import com.example.todowallapp.ui.screens.isInSleepSchedule
 import com.example.todowallapp.ui.screens.shouldRollCalendarToToday
 import com.example.todowallapp.ui.screens.WALL_IDLE_LOG_TAG
+import com.example.todowallapp.ui.screens.WALL_WAKE_GUARD_MS
 import com.example.todowallapp.ui.screens.WallIdleReset
 import com.example.todowallapp.ui.screens.WallIdleRules
 import com.example.todowallapp.ui.screens.WallKeyDecision
@@ -106,7 +107,7 @@ import java.time.LocalTime
  * After a dimmed wall is woken from the calendar page, further key-downs this soon belong to the
  * same gesture (the second half of a double-click) and are swallowed too.
  */
-private const val CALENDAR_WAKE_GUARD_MS = 400L
+private const val CALENDAR_WAKE_GUARD_MS = WALL_WAKE_GUARD_MS
 
 class MainActivity : ComponentActivity() {
     private var appliedMode: AppMode? = null
