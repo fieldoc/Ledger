@@ -99,7 +99,13 @@ internal fun plannerKeyAction(state: DayOrganizerState, key: PlannerKey): Planne
             PlannerKey.BACK -> PlannerAction.Cancel
         }
 
-        // Nothing to choose while Claude is thinking or the events are being written.
+        // While Claude is thinking the one row is Cancel, so a click (or Back) stops the wait.
+        is DayOrganizerState.Processing -> when (key) {
+            PlannerKey.CLICK, PlannerKey.BACK -> PlannerAction.Cancel
+            else -> PlannerAction.None
+        }
+
+        // Nothing to choose while the events are being written.
         else -> PlannerAction.None
     }
 }

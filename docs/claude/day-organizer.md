@@ -17,6 +17,7 @@ Load when touching `DayOrganizerCoordinator`, `DayOrganizerOverlay`, `DayPlan`, 
 
 - **`DayOrganizerOverlay`** renders the conversation UI and per-block, encoder-navigable plan preview.
 - **The question on the wall** shows Claude's question with three buttons in a row: Answer (the coral main action), Just plan it and Cancel. Turning moves between them and a click acts. Answer starts a voice capture whose words go to `answerQuestion`, the same hand-off as an adjustment. On the tasks page the planner covers the listening overlay, so the card says it is listening, and a click stops listening and does nothing else; this applies to an adjustment too.
+- **Cancel while Claude is thinking.** "Planning your day..." and "Adjusting plan..." show a Cancel row, already focused, so a click stops the wait. `cancelProcessing` cancels the job, which closes the HTTP connection at once (`runBlockingCancellable` in `ClaudeHttpClient.kt`), and puts the screen back: the plan for a change, the question for an answer, or closes the planner for the first plan. The 60 s limit (`CLAUDE_TIMEOUT_MS`) ends the wait the same way, not only when the read returns.
 - **Ghost blocks** render in `Calendar3DayView` during preview, before acceptance.
 - Accepted plans write events to Google Calendar via `GoogleCalendarRepository`.
 - Plan acceptance: **8-second undo** (`PlanUndoState`) and sets `isDayOrganized` sparkle badge on `ClockHeader`.

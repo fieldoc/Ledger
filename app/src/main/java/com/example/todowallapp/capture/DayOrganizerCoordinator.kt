@@ -180,6 +180,15 @@ class DayOrganizerCoordinator(
     /** The answer last sent to Claude, so Retry can send it again after a failed request. */
     private var lastAnswer: String? = null
 
+    /** The question on screen when an answer was sent, so Cancel while thinking can show it again. */
+    private var lastQuestion: String? = null
+
+    /**
+     * What Cancel does while Claude is thinking: puts the screen back where it was before the
+     * request. Null for the first plan, where there is nothing earlier, so Cancel closes the planner.
+     */
+    private var returnFromProcessing: (() -> DayOrganizerState)? = null
+
     private var parseJob: Job? = null
 
     // Stored when generatePlan is called
@@ -397,6 +406,22 @@ class DayOrganizerCoordinator(
     /** The calendar [acceptPlan] creates events in, so plan undo deletes from the same one. */
     fun getTargetCalendarId(): String = selectedCalendarId
 
+    /**
+     * Cancel on "Planning your day...". It stops the request (the connection is closed, so the wait
+     * ends at once) and puts the screen back where it was: the plan, the question, or, for the
+     * first plan, nothing. A reply that has not arrived is simply never used.
+     * Returns false when Claude was not being waited on.
+     */
+    fun cancelProcessing(): Boolean {
+        if (_state.value !is DayOrganizerState.Processing) return false
+        parseJob?.cancel()
+        parseJob = null
+        val back = returnFromProcessing
+        returnFromProcessing = null
+        if (back == null) cancel() else _state.value = back()
+        return true
+    }
+
     fun cancel() {
         parseJob?.cancel()
         parseJob = null
@@ -410,6 +435,8 @@ class DayOrganizerCoordinator(
         planKnownTasks = emptyList()
         adjustmentAttempts = 0
         lastAnswer = null
+        lastQuestion = null
+        returnFromProcessing = null
         lastCreatedEventIds.clear()
         scope = null
         listProvider = null
@@ -480,6 +507,8 @@ class DayOrganizerCoordinator(
         lastTranscription = trimmed
         adjustmentAttempts = 0  // new plan resets the adjustment counter
         questionAsked = false
+        returnFromProcessing = null
+        lastQuestion = null
         _state.value = DayOrganizerState.Processing()
 
         parseJob = scope?.launch {
@@ -539,6 +568,7 @@ class DayOrganizerCoordinator(
                     when (reply) {
                         is DayPlanReply.Question -> {
                             questionAsked = true
+                            lastQuestion = reply.text
                             _state.value = DayOrganizerState.AwaitingAnswer(question = reply.text)
                         }
                         is DayPlanReply.Plan -> {
@@ -588,6 +618,11 @@ class DayOrganizerCoordinator(
         // Append the user adjustment turn optimistically
         val userTurn = "user" to "Adjust the plan: $trimmed"
         conversationTurns.add(userTurn)
+        returnFromProcessing = {
+            if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
+            adjustmentAttempts = (adjustmentAttempts - 1).coerceAtLeast(0)
+            DayOrganizerState.PlanReady(plan = previousPlan)
+        }
 
         parseJob = scope?.launch {
             try {
@@ -654,6 +689,13 @@ class DayOrganizerCoordinator(
         _state.value = DayOrganizerState.Processing()
         val userTurn = "user" to answerTurnText(answer)
         conversationTurns.add(userTurn)
+        val question = lastQuestion
+        returnFromProcessing = if (question == null) null else {
+            {
+                if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
+                DayOrganizerState.AwaitingAnswer(question = question)
+            }
+        }
 
         parseJob = scope?.launch {
             try {

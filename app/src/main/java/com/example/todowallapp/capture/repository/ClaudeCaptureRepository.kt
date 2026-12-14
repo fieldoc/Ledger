@@ -56,7 +56,8 @@ class ClaudeCaptureRepository(
 
         /**
          * Day plans can take about 12 s with thinking on, so the read timeout leaves plenty of room.
-         * The day organizer gives up on its own after 60 s.
+         * The day organizer gives up after 60 s: the wait ends there and the request is closed, so the
+         * 90 s read timeout only matters to a caller with no time limit of its own.
          */
         private val DAY_PLAN_CONFIG = ClaudeRequestConfig(
             model = DAY_PLAN_MODEL,

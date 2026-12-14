@@ -5,12 +5,16 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Pause before each attempt of one Claude call: no wait, then 2 s, then 4 s.
@@ -109,11 +113,40 @@ internal suspend fun <T> retryClaudeCall(
 }
 
 /**
+ * Runs the blocking [block] on `Dispatchers.IO` and returns its result, but stops waiting the
+ * moment the caller is cancelled (a user Cancel, or `withTimeout` running out). On cancel it calls
+ * [onCancel], which must make the blocked call fail (for a request, closing the connection), so
+ * the wait ends at once instead of at the read timeout.
+ *
+ * Whatever [block] throws once it has been cancelled is turned into a plain
+ * [CancellationException], so the cancel is not reported as a network failure.
+ */
+internal suspend fun <T> runBlockingCancellable(onCancel: () -> Unit, block: () -> T): T = coroutineScope {
+    val cancelled = AtomicBoolean(false)
+    val work = async(Dispatchers.IO) {
+        try {
+            block()
+        } catch (e: Exception) {
+            if (cancelled.get()) throw CancellationException("Cancelled while waiting")
+            throw e
+        }
+    }
+    try {
+        work.await()
+    } catch (e: CancellationException) {
+        cancelled.set(true)
+        onCancel()
+        throw e
+    }
+}
+
+/**
  * Plain `HttpURLConnection` client for the Claude Messages endpoint,
  * with up to three attempts per call (see [retryClaudeCall]).
  *
- * The request itself is a blocking call, so callers run it on `Dispatchers.IO`.
- * Cancelling stops the retry waits, but not a request that is already in flight.
+ * The request itself is a blocking call run through [runBlockingCancellable], so cancelling the
+ * caller (a Cancel, or a timeout) closes the connection and ends the wait at once, as well as
+ * stopping the retry waits.
  * The key travels only in the `x-api-key` header, and redirects are never followed,
  * so the key cannot be sent anywhere but the Anthropic address.
  */
@@ -132,11 +165,11 @@ internal class HttpClaudeApiClient(
         doRequest(apiKey, requestBody, config)
     }
 
-    private fun doRequest(
+    private suspend fun doRequest(
         apiKey: String,
         requestBody: JsonObject,
         config: ClaudeRequestConfig
-    ): String = try {
+    ): String {
         val payload = gson.toJson(requestBody).toByteArray(Charsets.UTF_8)
         val connection = (URL(CLAUDE_API_ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -149,7 +182,12 @@ internal class HttpClaudeApiClient(
             setRequestProperty("anthropic-version", CLAUDE_API_VERSION)
             setFixedLengthStreamingMode(payload.size)
         }
+        return runBlockingCancellable(onCancel = { connection.disconnect() }) {
+            blockingRequest(connection, payload, apiKey)
+        }
+    }
 
+    private fun blockingRequest(connection: HttpURLConnection, payload: ByteArray, apiKey: String): String = try {
         connection.useAndDisconnect {
             outputStream.use { it.write(payload) }
 

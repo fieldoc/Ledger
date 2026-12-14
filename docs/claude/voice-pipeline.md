@@ -30,7 +30,7 @@ One plain `HttpURLConnection` POST to `https://api.anthropic.com/v1/messages` (`
 |---|---|---|---|---|
 | Voice parse, reschedule retry | disabled | low | 4000 | 35 s |
 | Photo capture | disabled | low | 8000 | 60 s |
-| Day plan and adjustments | adaptive | low | 8000 | 90 s (the coordinator gives up at 60 s) |
+| Day plan and adjustments | adaptive | low | 8000 | 90 s (the coordinator gives up at 60 s and closes the request) |
 | Web lookup for day planning | disabled | low | 4000 | 60 s |
 
 - Structured replies use `output_config.format = {type: "json_schema", schema}`. The three schemas are in `ClaudeCaptureRepository`, and every object in them sets `additionalProperties: false`. Claude rejects recursive schemas and numeric or length limits, so photo capture nests subtasks exactly two levels deep. The first call with a new schema is slow while Claude compiles it.

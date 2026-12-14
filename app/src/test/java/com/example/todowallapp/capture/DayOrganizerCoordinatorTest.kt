@@ -14,6 +14,7 @@ import com.example.todowallapp.security.KeyValueStore
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -41,6 +42,7 @@ class DayOrganizerCoordinatorTest {
             requests += requestBody
             val next = queue.removeFirst()
             if (next is Throwable) throw next
+            if (next === Hang) kotlinx.coroutines.awaitCancellation()
             val text = next as String
             return JsonObject().apply {
                 addProperty("stop_reason", "end_turn")
@@ -81,6 +83,9 @@ class DayOrganizerCoordinatorTest {
         override suspend fun deleteEvent(calendarId: String, eventId: String) = Result.success(Unit)
     }
 
+    /** Queue this to make a call wait until it is cancelled, like a slow reply. */
+    private object Hang
+
     private val block = """
         {"title":"Wash the car","startTime":"10:00","endTime":"11:00","category":"PASSIVE",
          "isExistingEvent":false,"confidence":0.9,"flexibility":"FLEXIBLE"}
@@ -108,6 +113,10 @@ class DayOrganizerCoordinatorTest {
     private suspend inline fun <reified T : DayOrganizerState> DayOrganizerCoordinator.awaitState(): T =
         withTimeout(10_000) { state.first { it is T || it is DayOrganizerState.Error && T::class != DayOrganizerState.Error::class } } as? T
             ?: throw AssertionError("expected ${T::class.simpleName}, got ${state.value}")
+
+    /** Waits until Claude has been sent [count] requests, so a cancel really lands mid-request. */
+    private suspend fun waitForRequests(claude: FakeClaude, count: Int) =
+        withTimeout(10_000) { while (claude.requests.size < count) delay(10) }
 
     private fun JsonObject.lastUserText(): String =
         getAsJsonArray("messages").last().asJsonObject.get("content").asString
@@ -343,5 +352,64 @@ class DayOrganizerCoordinatorTest {
         c.setFocusedIndex(-3)
         assertEquals(DayOrganizerState.PartialSuccess.ROW_RETRY, (c.state.value as DayOrganizerState.PartialSuccess).focusedIndex)
         c.cancel()
+    }
+
+    // ── Cancel while Claude is thinking ───────────────────────────────
+
+    @Test
+    fun `cancel on the first plan closes the planner and stops the wait`() = runBlocking {
+        val hang = FakeClaude(Hang)
+        val c = coordinator(hang)
+        c.start(this)
+        c.awaitState<DayOrganizerState.Processing>()
+        waitForRequests(hang, 1)
+
+        assertTrue(c.cancelProcessing())
+
+        assertEquals(DayOrganizerState.Idle, c.state.value)
+    }
+
+    @Test
+    fun `cancel on a change goes back to the plan and the change is forgotten`() = runBlocking {
+        val claude = FakeClaude(reply(null, true), Hang, reply(null, true))
+        val c = coordinator(claude)
+        c.start(this)
+        val plan = c.awaitState<DayOrganizerState.PlanReady>().plan
+        c.adjustPlan("move it later")
+        c.awaitState<DayOrganizerState.Processing>()
+        waitForRequests(claude, 2)
+
+        assertTrue(c.cancelProcessing())
+
+        assertEquals(plan, (c.state.value as DayOrganizerState.PlanReady).plan)
+        // The cancelled change is not in the conversation, and did not use up an allowance.
+        c.adjustPlan("move it earlier")
+        withTimeout(10_000) { c.state.first { it is DayOrganizerState.PlanReady && claude.requests.size == 3 } }
+        assertEquals(3, claude.requests[2].getAsJsonArray("messages").size())
+    }
+
+    @Test
+    fun `cancel on an answer goes back to the question`() = runBlocking {
+        val claude = FakeClaude(reply("Which chores?", false), Hang)
+        val c = coordinator(claude)
+        c.start(this)
+        c.awaitState<DayOrganizerState.AwaitingAnswer>()
+        c.answerQuestion("laundry")
+        c.awaitState<DayOrganizerState.Processing>()
+        waitForRequests(claude, 2)
+
+        assertTrue(c.cancelProcessing())
+
+        assertEquals("Which chores?", (c.state.value as DayOrganizerState.AwaitingAnswer).question)
+        c.cancel()
+    }
+
+    @Test
+    fun `cancel does nothing when Claude is not being waited on`() = runBlocking {
+        val c = coordinator(FakeClaude(reply(null, true)))
+        c.start(this)
+        c.awaitState<DayOrganizerState.PlanReady>()
+        assertEquals(false, c.cancelProcessing())
+        assertTrue(c.state.value is DayOrganizerState.PlanReady)
     }
 }

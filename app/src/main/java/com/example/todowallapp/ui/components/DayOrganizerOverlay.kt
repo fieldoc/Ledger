@@ -102,7 +102,7 @@ fun DayOrganizerOverlay(
         ) {
             when (state) {
                 is DayOrganizerState.Processing -> {
-                    ProcessingContent(isAdjustment = state.isAdjustment)
+                    ProcessingContent(isAdjustment = state.isAdjustment, onCancel = onCancel)
                 }
                 is DayOrganizerState.AwaitingAnswer -> {
                     QuestionContent(
@@ -164,7 +164,8 @@ fun DayOrganizerOverlay(
 @Composable
 private fun ProcessingContent(
     isAdjustment: Boolean = false,
-    label: String? = null
+    label: String? = null,
+    onCancel: (() -> Unit)? = null
 ) {
     val colors = LocalWallColors.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -182,6 +183,16 @@ private fun ProcessingContent(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+        if (onCancel != null) {
+            // The one row, so the encoder can always leave: it is focused from the start.
+            Spacer(Modifier.height(Spacing.l))
+            OverlayActionButton(
+                label = "Cancel",
+                isPrimary = false,
+                isFocused = true,
+                onClick = onCancel
+            )
+        }
     }
 }
 

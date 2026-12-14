@@ -1598,8 +1598,12 @@ class TaskWallViewModel(
         voiceCaptureManager.startListening()
     }
 
+    /**
+     * Cancel on any planner card. While Claude is thinking it stops the request and goes back to
+     * the plan or question that was on screen; everywhere else it closes the planner.
+     */
     fun cancelDayOrganizer() {
-        dayOrganizerCoordinator.cancel()
+        if (!dayOrganizerCoordinator.cancelProcessing()) dayOrganizerCoordinator.cancel()
         restoreVoicePipelineCallback()
     }
 
