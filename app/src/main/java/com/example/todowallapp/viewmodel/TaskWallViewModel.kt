@@ -293,6 +293,8 @@ class TaskWallViewModel(
 
     private var autoSyncJob: Job? = null
     private val refreshMutex = Mutex()
+    // A refresh asked for while a sync is running: one more pass runs when that sync ends.
+    private val syncRerun = SyncRerun()
     private val consecutiveSyncFailures = AtomicInteger(0)
     private val isReauthenticating = AtomicBoolean(false)
     private val signInMutex = Mutex()
@@ -808,10 +810,19 @@ class TaskWallViewModel(
         }
     }
 
-    private suspend fun performRefresh(showSyncIndicator: Boolean): Boolean {
+    /**
+     * @param queueIfBusy when a sync is already running, remember the request and run one more
+     *   pass when it ends. The re-sign-in retry runs inside the sync's own lock and passes false.
+     */
+    private suspend fun performRefresh(showSyncIndicator: Boolean, queueIfBusy: Boolean = true): Boolean {
         if (_uiState.value.authState !is AuthState.Authenticated) return false
 
-        if (refreshMutex.isLocked) return false
+        if (refreshMutex.isLocked) {
+            // The running sync may have read the lists before the change that asked for this
+            // refresh was saved, so dropping it left a just-saved voice task missing for 5 minutes.
+            if (queueIfBusy) syncRerun.request()
+            return false
+        }
 
         if (!isOnline.value) {
             if (showSyncIndicator) {
@@ -826,25 +837,36 @@ class TaskWallViewModel(
         }
 
         return refreshMutex.withLock {
-            if (showSyncIndicator) {
-                _uiState.update { it.copy(isSyncing = true) }
-            }
-            try {
-                suspendRunCatching { syncTasksAndCalendar() }.getOrElse { error ->
-                    // Auth errors are re-thrown from loadTaskLists/loadTasksForAllLists
-                    if (isAuthFailure(error)) {
-                        Log.w(TAG, "Auth error during sync, attempting re-authentication", error)
-                        _uiState.update { it.copy(isSyncing = false) }
-                        val renewed = attemptReauthAndRetry { performRefresh(showSyncIndicator) }
-                        if (!renewed) consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
-                    } else {
-                        consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
+            runPassesWhileRequested(
+                rerun = syncRerun,
+                maxExtraPasses = 1,
+                canRun = { isOnline.value }
+            ) { syncPass(showSyncIndicator) }
+        }
+    }
+
+    /** One locked sync pass, with the sync indicator and the re-sign-in on an expired token. */
+    private suspend fun syncPass(showSyncIndicator: Boolean): Boolean {
+        if (showSyncIndicator) {
+            _uiState.update { it.copy(isSyncing = true) }
+        }
+        return try {
+            suspendRunCatching { syncTasksAndCalendar() }.getOrElse { error ->
+                // Auth errors are re-thrown from loadTaskLists/loadTasksForAllLists
+                if (isAuthFailure(error)) {
+                    Log.w(TAG, "Auth error during sync, attempting re-authentication", error)
+                    _uiState.update { it.copy(isSyncing = false) }
+                    val renewed = attemptReauthAndRetry {
+                        performRefresh(showSyncIndicator, queueIfBusy = false)
                     }
-                    false
+                    if (!renewed) consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
+                } else {
+                    consecutiveSyncFailures.updateAndGet { (it + 1).coerceAtMost(3) }
                 }
-            } finally {
-                _uiState.update { it.copy(isSyncing = false) }
+                false
             }
+        } finally {
+            _uiState.update { it.copy(isSyncing = false) }
         }
     }
 
