@@ -113,7 +113,7 @@ internal fun FolderSection(
         label = "folderHeaderFocusFill"
     )
     val headerFocusBorder by animateColorAsState(
-        targetValue = if (isHeaderSelected && !isAmbientMode) colors.borderFocused else Color.Transparent,
+        targetValue = if (isHeaderSelected && !isAmbientMode) colors.accentPrimary else Color.Transparent,
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
         label = "folderHeaderFocusBorder"
     )
@@ -164,7 +164,7 @@ internal fun FolderSection(
                     )
                     .clip(FolderHeaderShape)
                     .drawBehind { drawRect(headerFocusFill) }
-                    .border(1.dp, headerFocusBorder, FolderHeaderShape)
+                    .border(2.dp, headerFocusBorder, FolderHeaderShape)
                     .clickable(onClick = onHeaderClick)
                     .padding(horizontal = 16.dp, vertical = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
