@@ -267,6 +267,7 @@ class TaskWallViewModel(
         private const val NEW_EVENT_HIGHLIGHT_MS = 3_000L
         private const val TRANSIENT_MESSAGE_MS = 2_000L
         private const val PLANNER_NOTICE_MS = 6_000L
+        const val DIDNT_CATCH_MESSAGE = "Didn't catch that. Try again."
         const val CALENDAR_LOAD_FAILED_MESSAGE = "Couldn't load these days."
         private const val PROMOTION_ANCHOR_EXPIRY_MS = 7_200_000L
         private const val SESSION_EXPIRED_MESSAGE = "Session expired. Sign in again."
@@ -1591,24 +1592,52 @@ class TaskWallViewModel(
     private fun listenForDayPlannerReply(onText: (String) -> Unit) {
         val vs = voiceCaptureManager.state.value
         if (vs is VoiceInputState.Listening || vs is VoiceInputState.Processing) return
+        // An error left by an earlier capture is not this one's.
+        if (vs is VoiceInputState.Error) voiceCaptureManager.resetToIdle()
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
 
         // Temporarily replace the callback to route to the day planner
         val originalCallback = voiceCaptureManager.rawResultCallback
+        var delivered = false
         voiceCaptureManager.rawResultCallback = { rawText ->
+            delivered = true
             voiceCaptureManager.rawResultCallback = originalCallback
             voiceCaptureManager.resetToIdle()
             onText(rawText)
         }
         voiceCaptureManager.startListening()
+
+        // A capture that ends with nothing heard never calls back. Say so in the card, and give the
+        // recognizer back, so the next voice command does not land in the planner.
+        plannerReplyWatch?.cancel()
+        plannerReplyWatch = viewModelScope.launch {
+            var heard = false
+            voiceCaptureManager.state.collect { s ->
+                if (delivered) {
+                    plannerReplyWatch?.cancel()
+                    return@collect
+                }
+                if (s is VoiceInputState.Listening) heard = true
+                val ended = s is VoiceInputState.Error || (s is VoiceInputState.Idle && heard)
+                if (ended) {
+                    voiceCaptureManager.rawResultCallback = originalCallback
+                    voiceCaptureManager.resetToIdle()
+                    showPlannerNotice(DIDNT_CATCH_MESSAGE)
+                    plannerReplyWatch?.cancel()
+                }
+            }
+        }
     }
+
+    private var plannerReplyWatch: Job? = null
 
     /**
      * Cancel on any planner card. While Claude is thinking it stops the request and goes back to
      * the plan or question that was on screen; everywhere else it closes the planner.
      */
     fun cancelDayOrganizer() {
+        plannerReplyWatch?.cancel()
         if (!dayOrganizerCoordinator.cancelProcessing()) dayOrganizerCoordinator.cancel()
         restoreVoicePipelineCallback()
     }
