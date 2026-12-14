@@ -7,14 +7,18 @@ import com.example.todowallapp.data.model.sortTasksForDisplay
  * The lists the phone shows after a refresh. A list whose tasks could not be read keeps the tasks
  * it had ([local]); one with nothing to keep is left out, never shown as empty. The same rule as
  * the wall's, so "Nothing due today" is never said about a list that just could not be read.
+ * A task in [inFlightIds] (a tick or untick still saving, or one made after this fetch began) keeps its
+ * copy from [local], so an older refresh cannot draw it back (see [InFlightChanges]).
  * Lists with open tasks come first, then by title.
  */
 internal fun buildPhoneLists(
     fetched: List<FetchedList>,
-    local: List<TaskListWithTasks>
+    local: List<TaskListWithTasks>,
+    inFlightIds: Set<String> = emptySet()
 ): List<TaskListWithTasks> {
-    val sorted = fetched.map { list -> list.copy(tasks = list.tasks?.let { sortTasksForDisplay(it) }) }
-    return mergeFetchedLists(sorted, local)
+    val merged = keepInFlightTasks(mergeFetchedLists(fetched, local), local, inFlightIds)
+    return merged
+        .map { list -> list.copy(tasks = sortTasksForDisplay(list.tasks)) }
         .sortedWith(
             compareBy<TaskListWithTasks> { it.tasks.none { task -> !task.isCompleted } }
                 .thenBy { it.taskList.title.lowercase() }

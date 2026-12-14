@@ -175,6 +175,10 @@ class PhoneCaptureViewModel(
     private val _undoState = MutableStateFlow<PhoneUndoState?>(null)
     // Saves for one task run in order, so a quick second tap cannot race the first.
     private val taskSaves = KeyedMutex()
+    // The wall's protection, on the phone: a task with a save in flight is not drawn over by a
+    // refresh, and only the newest refresh writes its answer.
+    private val inFlightChanges = InFlightChanges()
+    private val loadGate = LatestRequestGate()
     private var undoTimeoutJob: Job? = null
 
     private val commitOrchestrator = CaptureCommitOrchestrator(
@@ -369,10 +373,12 @@ class PhoneCaptureViewModel(
     /**
      * Shows a finished load. The time "Updated" counts from moves only when every list loaded; a
      * list that failed keeps its last tasks, and the quiet line on Today says the data is older.
+     * A null answer was overtaken by a newer refresh, which will write instead, so nothing is drawn.
      */
-    private fun applyTaskLoad(result: Result<PhoneTaskLoad>) {
+    private fun applyTaskLoad(result: Result<PhoneTaskLoad?>) {
         result.fold(
             onSuccess = { load ->
+                if (load == null) return@fold
                 _uiState.update {
                     it.copy(
                         taskLists = load.lists,
@@ -411,6 +417,8 @@ class PhoneCaptureViewModel(
             ?: return
 
         val isCompleting = !task.isCompleted
+        // Until the save returns, a refresh must not draw the old state back over the tick.
+        inFlightChanges.begin(task.id)
         showTask(task.id) {
             if (isCompleting) it.copy(isCompleted = true, completedAt = LocalDateTime.now())
             else it.copy(isCompleted = false, completedAt = null)
@@ -419,7 +427,9 @@ class PhoneCaptureViewModel(
         viewModelScope.launch {
             taskSaves.withLock(task.id) {
                 if (!isCompleting) {
-                    tasksRepository.uncompleteTask(taskListId, task.id).fold(
+                    val reopened = tasksRepository.uncompleteTask(taskListId, task.id)
+                    inFlightChanges.end(task.id)
+                    reopened.fold(
                         onSuccess = { refreshTaskListsWithIndicator() },
                         onFailure = {
                             showTask(task.id) { task }
@@ -431,7 +441,9 @@ class PhoneCaptureViewModel(
                     return@withLock
                 }
                 // The one shared step: completes the task and makes the next occurrence of a repeating one.
-                tasksRepository.completeWithNextCopy(taskListId, task).fold(
+                val completed = tasksRepository.completeWithNextCopy(taskListId, task)
+                inFlightChanges.end(task.id)
+                completed.fold(
                     onSuccess = { completion ->
                         _undoState.value = PhoneUndoState(task, taskListId, completion.nextCopy?.id)
                         _uiState.value = _uiState.value.copy(undoTask = task)
@@ -470,11 +482,14 @@ class PhoneCaptureViewModel(
             .flatMap { it.tasks.asSequence() }
             .firstOrNull { it.id == undo.task.id && it.isCompleted }
             ?: undo.task.copy(isCompleted = true, completedAt = LocalDateTime.now())
+        inFlightChanges.begin(undo.task.id)
         showTask(undo.task.id) { undo.task }
         viewModelScope.launch {
             taskSaves.withLock(undo.task.id) {
                 // Puts the task back and deletes the next occurrence its completion made.
-                tasksRepository.undoCompletionWithCopy(undo.taskListId, undo.task.id, undo.nextCopyId).fold(
+                val undoResult = tasksRepository.undoCompletionWithCopy(undo.taskListId, undo.task.id, undo.nextCopyId)
+                inFlightChanges.end(undo.task.id)
+                undoResult.fold(
                     onSuccess = { undone ->
                         if (undone.nextCopyError != null) {
                             _uiState.value = _uiState.value.copy(
@@ -1311,8 +1326,11 @@ class PhoneCaptureViewModel(
     /** What one pass over every list brought back. [allLoaded] is false if any list could not be read. */
     private class PhoneTaskLoad(val lists: List<TaskListWithTasks>, val allLoaded: Boolean)
 
-    private suspend fun loadTaskLists(): Result<PhoneTaskLoad> {
-        return suspendRunCatching {
+    /** Success with null: a newer load was started meanwhile, so this answer is dropped. */
+    private suspend fun loadTaskLists(): Result<PhoneTaskLoad?> {
+        val ticket = loadGate.begin()
+        val changeMark = inFlightChanges.mark()
+        val result = suspendRunCatching {
             val lists = tasksRepository.getTaskLists().getOrThrow()
             val fetched = coroutineScope {
                 lists.map { list ->
@@ -1321,11 +1339,19 @@ class PhoneCaptureViewModel(
                 }
             }.awaitAll()
 
+            if (!loadGate.isLatest(ticket)) return@suspendRunCatching null
+            // No suspension from here to the caller's write, so the screen cannot change between
+            // reading it and drawing the merge.
             PhoneTaskLoad(
-                lists = buildPhoneLists(fetched, local = _uiState.value.taskLists),
+                lists = buildPhoneLists(
+                    fetched,
+                    local = _uiState.value.taskLists,
+                    inFlightIds = inFlightChanges.protectedSince(changeMark)
+                ),
                 allLoaded = fetched.all { it.tasks != null }
             )
         }
+        return if (result.isFailure && !loadGate.isLatest(ticket)) Result.success(null) else result
     }
 
     override fun onCleared() {

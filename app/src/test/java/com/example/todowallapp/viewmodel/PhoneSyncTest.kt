@@ -82,4 +82,46 @@ class PhoneSyncTest {
         assertTrue(shouldRefreshNow(lastGoodSyncMillis = 60_000L, nowMillis = 100_000L, minGapMillis = 30_000L, busy = false))
         assertTrue(shouldRefreshNow(lastGoodSyncMillis = null, nowMillis = 100_000L, minGapMillis = 30_000L, busy = false))
     }
+
+    @Test
+    fun `a task with a save in flight keeps its ticked state when an older refresh lands`() {
+        // The refresh read the list before the tick was saved, so Google still says open.
+        val local = listOf(TaskListWithTasks(list("a"), listOf(task("t1", done = true), task("t2"))))
+        val fetched = listOf(FetchedList(list("a"), tasks = listOf(task("t1", done = false), task("t2"))))
+
+        val shown = buildPhoneLists(fetched, local, inFlightIds = setOf("t1"))
+
+        assertTrue(shown.single().tasks.first { it.id == "t1" }.isCompleted)
+        assertFalse(shown.single().tasks.first { it.id == "t2" }.isCompleted)
+    }
+
+    @Test
+    fun `a task nothing is saving takes the fetched state`() {
+        val local = listOf(TaskListWithTasks(list("a"), listOf(task("t1", done = true))))
+        val fetched = listOf(FetchedList(list("a"), tasks = listOf(task("t1", done = false))))
+
+        val shown = buildPhoneLists(fetched, local, inFlightIds = emptySet())
+
+        assertFalse(shown.single().tasks.single().isCompleted)
+    }
+
+    @Test
+    fun `a protected task Google no longer has is not put back`() {
+        val local = listOf(TaskListWithTasks(list("a"), listOf(task("gone", done = true))))
+        val fetched = listOf(FetchedList(list("a"), tasks = listOf(task("other"))))
+
+        val shown = buildPhoneLists(fetched, local, inFlightIds = setOf("gone"))
+
+        assertEquals(listOf("other"), shown.single().tasks.map { it.id })
+    }
+
+    @Test
+    fun `a ticked task is sorted among the done ones after the merge`() {
+        val local = listOf(TaskListWithTasks(list("a"), listOf(task("t1", done = true), task("t2"))))
+        val fetched = listOf(FetchedList(list("a"), tasks = listOf(task("t1"), task("t2"))))
+
+        val shown = buildPhoneLists(fetched, local, inFlightIds = setOf("t1"))
+
+        assertEquals(listOf("t2", "t1"), shown.single().tasks.map { it.id })
+    }
 }
