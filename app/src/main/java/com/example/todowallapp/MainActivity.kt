@@ -496,6 +496,13 @@ private fun WallModeContent(
         wallIdle.onPageShown(pagerState.currentPage, System.currentTimeMillis())
     }
 
+    // The undo toast is drawn only on the tasks page. A completion made from the calendar page
+    // must not leave an undo waiting that the next click on the tasks page would trigger unseen,
+    // so changing page closes it.
+    LaunchedEffect(pagerState.currentPage) {
+        viewModel.dismissUndo()
+    }
+
     LaunchedEffect(uiState.promotionDraft?.task?.id) {
         promotionFocusRow = 0
         promotionIsAdjusting = false
