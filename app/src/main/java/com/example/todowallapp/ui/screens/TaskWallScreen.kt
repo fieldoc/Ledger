@@ -528,7 +528,10 @@ internal fun TaskWallScreen(
     }
 
 
+    var lastFocusOrder by remember { mutableStateOf(focusOrder) }
     LaunchedEffect(focusOrder, focusIndexByKey) {
+        val orderBefore = lastFocusOrder
+        lastFocusOrder = focusOrder
         if (focusOrder.isEmpty()) {
             selectedFocusKey = null
             if (!isLoading) {
@@ -549,6 +552,12 @@ internal fun TaskWallScreen(
                     node.type == FocusNodeType.COMPLETED_TASK
             }?.key ?: focusOrder.first().key
             return@LaunchedEffect
+        }
+
+        // A task just completed leaves the open list. Focus stays in the open list, on the task
+        // that took its place, instead of riding down into Completed with the card.
+        selectedFocusKey?.let { key ->
+            focusKeyAfterCompletion(orderBefore, focusOrder, key)?.let { selectedFocusKey = it }
         }
 
         if (selectedFocusKey !in focusIndexByKey) {

@@ -5,6 +5,7 @@ import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -121,5 +122,52 @@ class TaskWallFocusModelTest {
         assertTrue(isInSleepSchedule(1, 5, currentHour = 1))
         assertTrue(isInSleepSchedule(1, 5, currentHour = 4))
         assertFalse(isInSleepSchedule(1, 5, currentHour = 5))
+    }
+
+    private fun order(vararg tasks: Task) =
+        buildFocusOrder(buildFolderSectionModels(listOf(list("a", *tasks))), expandedFolderId = "a")
+
+    @Test
+    fun completingTheFocusedTask_keepsFocusOnTheTaskThatTookItsPlace() {
+        val before = order(task("1", position = "01"), task("2", position = "02"), task("3", position = "03"))
+        val after = order(task("1", position = "01", done = true), task("2", position = "02"), task("3", position = "03"))
+
+        assertEquals("task-a-2", focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun completingTheLastOpenTask_movesFocusUpToTheOneAboveIt() {
+        val before = order(task("1", position = "01"), task("2", position = "02"))
+        val after = order(task("1", position = "01"), task("2", position = "02", done = true))
+
+        assertEquals("task-a-1", focusKeyAfterCompletion(before, after, "task-a-2"))
+    }
+
+    @Test
+    fun completingTheOnlyOpenTask_movesFocusToTheFolderHeader() {
+        val before = order(task("1"))
+        val after = order(task("1", done = true))
+
+        assertEquals("folder-a", focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun focusDoesNotMoveWhenTheTaskIsStillOpenOrWasAlreadyCompleted() {
+        val open = order(task("1"), task("2"))
+        val done = order(task("1", done = true), task("2"))
+
+        assertNull(focusKeyAfterCompletion(open, open, "task-a-1"))
+        assertNull(focusKeyAfterCompletion(done, done, "task-a-1"))
+        // Un-completing a task: it goes from Completed to open, and focus stays with it.
+        assertNull(focusKeyAfterCompletion(done, open, "task-a-1"))
+    }
+
+    @Test
+    fun focusOnAButtonOrHeaderIsLeftAlone() {
+        val before = order(task("1"))
+        val after = order(task("1", done = true))
+
+        assertNull(focusKeyAfterCompletion(before, after, SettingsButtonKey))
+        assertNull(focusKeyAfterCompletion(before, after, "folder-a"))
     }
 }

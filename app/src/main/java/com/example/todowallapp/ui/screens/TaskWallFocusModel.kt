@@ -215,6 +215,39 @@ internal fun buildPendingTaskGroups(tasks: List<Task>, subtaskProgressByParentId
     return groups
 }
 
+/**
+ * Where encoder focus goes when the focused open task has just been completed, or null when it
+ * has not been ([selectedKey] still names an open task, or is not a task in [previous]).
+ *
+ * A completed task moves to the Completed section, and focus used to ride down with it, nine
+ * detents away from the open list. Instead focus stays where it was in the open list: on the
+ * task that took its place, or the one above it when it was last, or the folder header when
+ * nothing open is left. [previous] and [current] are the focus orders before and after.
+ */
+internal fun focusKeyAfterCompletion(
+    previous: List<FocusNode>,
+    current: List<FocusNode>,
+    selectedKey: String
+): String? {
+    val before = previous.firstOrNull { it.key == selectedKey } ?: return null
+    if (before.type != FocusNodeType.PENDING_PARENT && before.type != FocusNodeType.PENDING_CHILD) return null
+    val after = current.firstOrNull { it.key == selectedKey } ?: return null
+    if (after.type != FocusNodeType.COMPLETED_TASK) return null
+
+    val stillOpen = current
+        .filter { it.type == FocusNodeType.PENDING_PARENT || it.type == FocusNodeType.PENDING_CHILD }
+        .map { it.key }
+        .toSet()
+    val openBefore = previous.filter {
+        it.folderId == before.folderId &&
+            (it.type == FocusNodeType.PENDING_PARENT || it.type == FocusNodeType.PENDING_CHILD)
+    }
+    val at = openBefore.indexOfFirst { it.key == selectedKey }
+    val next = openBefore.drop(at + 1).firstOrNull { it.key in stillOpen }
+    val above = openBefore.take(at).lastOrNull { it.key in stillOpen }
+    return (next ?: above)?.key ?: folderHeaderKey(before.folderId)
+}
+
 internal fun buildFocusOrder(models: List<FolderSectionModel>, expandedFolderId: String?): List<FocusNode> {
     val focusOrder = mutableListOf<FocusNode>()
     focusOrder += FocusNode(key = VoiceButtonKey, folderId = "", type = FocusNodeType.VOICE_BUTTON)
