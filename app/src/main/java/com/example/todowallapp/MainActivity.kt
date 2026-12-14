@@ -211,7 +211,6 @@ fun TaskWallApp(
     var isDarkTheme by remember { mutableStateOf(true) }
     var signInError by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
-    var weatherApiKeyPresent by remember { mutableStateOf(weatherKeyStore.hasApiKey()) }
 
     val scanLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -366,32 +365,11 @@ fun TaskWallApp(
                         themeMode = themeMode,
                         accountEmail = authState.account.email,
                         syncIntervalMinutes = syncIntervalMinutes,
-                        weatherLocation = weatherKeyStore.getLocation() ?: "",
-                        weatherApiKeyPresent = weatherApiKeyPresent,
                         onLaunchScanner = { request -> scanLauncher.launch(request) },
                         onThemeModeChange = { mode ->
                             wallViewModel.updateThemeSettings(mode, lightStartHour, lightEndHour)
                         },
                         onSyncIntervalChange = wallViewModel::updateSyncInterval,
-                        onSaveWeatherLocation = { location ->
-                            weatherKeyStore.setLocation(location)
-                            wallViewModel.refreshWeather()
-                        },
-                        onSaveWeatherApiKey = { key ->
-                            weatherKeyStore.setApiKey(key)
-                            weatherApiKeyPresent = true
-                            wallViewModel.refreshWeather()
-                        },
-                        onClearWeatherApiKey = {
-                            weatherKeyStore.clearApiKey()
-                            weatherApiKeyPresent = false
-                        },
-                        onSearchCities = { query ->
-                            weatherRepository.searchCities(query).map { suggestion ->
-                                listOfNotNull(suggestion.name, suggestion.state, suggestion.country)
-                                    .joinToString(", ")
-                            }
-                        },
                         onSwitchMode = { scope.launch { modeRepository.setModePreference(null) } },
                         calendarAvailable = wallUiState.hasCalendarScope,
                         onRequestCalendarAccess = {
@@ -1003,15 +981,9 @@ private fun PhoneModeContent(
     themeMode: ThemeMode,
     accountEmail: String?,
     syncIntervalMinutes: Int,
-    weatherLocation: String,
-    weatherApiKeyPresent: Boolean,
     onLaunchScanner: (IntentSenderRequest) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSyncIntervalChange: (Int) -> Unit,
-    onSaveWeatherLocation: (String) -> Unit,
-    onSaveWeatherApiKey: (String) -> Unit,
-    onClearWeatherApiKey: () -> Unit,
-    onSearchCities: suspend (String) -> List<String>,
     onSwitchMode: () -> Unit,
     calendarAvailable: Boolean,
     onRequestCalendarAccess: () -> Unit,
@@ -1132,8 +1104,6 @@ private fun PhoneModeContent(
                     claudeKeyPresent = phoneUiState.claudeKeyPresent,
                     isValidatingKey = phoneUiState.isValidatingKey,
                     error = phoneUiState.error,
-                    weatherLocation = weatherLocation,
-                    weatherApiKeyPresent = weatherApiKeyPresent,
                     onThemeModeChange = onThemeModeChange,
                     onSyncIntervalChange = onSyncIntervalChange,
                     wakeHour = phoneUiState.wakeHour,
@@ -1141,10 +1111,6 @@ private fun PhoneModeContent(
                     onDayHoursChange = phoneViewModel::updateDayHours,
                     onSaveClaudeKey = phoneViewModel::validateAndSaveClaudeKey,
                     onClearClaudeKey = phoneViewModel::clearClaudeKey,
-                    onSaveWeatherLocation = onSaveWeatherLocation,
-                    onSaveWeatherApiKey = onSaveWeatherApiKey,
-                    onClearWeatherApiKey = onClearWeatherApiKey,
-                    onSearchCities = onSearchCities,
                     onSwitchMode = onSwitchMode,
                     onSignOut = onSignOut,
                     modifier = settingsModifier,
