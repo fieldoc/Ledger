@@ -186,6 +186,7 @@ internal fun TaskWallScreen(
     lastSyncTime: LocalDateTime? = null,
     lastSyncSuccess: Boolean? = null,
     undoVisible: Boolean = false,
+    undoSerial: Long = 0L,
     undoMessage: String? = null,
     onUndo: () -> Unit = {},
     onDismissUndo: () -> Unit = {},
@@ -890,6 +891,7 @@ internal fun TaskWallScreen(
     // A key-down this screen swallowed (a wake, the tail of a double-click, an undo) must not
     // have its key-up act either. Every action here runs on key-down.
     var swallowNextKeyUp by remember { mutableStateOf(false) }
+    val undoClickCapture = remember { UndoClickCapture() }
     // Read at the moment the deferred single click fires, not when the click arrived.
     val modalOverlayOpenNow by rememberUpdatedState(isModalOverlayOpen)
 
@@ -984,10 +986,14 @@ internal fun TaskWallScreen(
                     swallowNextKeyUp = true
                     return@onKeyEvent true
                 }
-                // Undo toast intercept: a click while undo is visible undoes and does nothing else.
-                // It acts on key-down and swallows the key-up; it used to undo on key-up while
-                // the key-down had already armed a completion of the focused task.
-                if (undoVisible && !isModalOverlayOpen && isClickDown) {
+                // A turn ends the undo capture for the toast showing (UndoClickCapture).
+                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key in ROTATION_KEYS) {
+                    undoClickCapture.onRotation(undoSerial.takeIf { undoVisible })
+                }
+                // Undo toast intercept: after a completion, a click with no turn since undoes and
+                // does nothing else. It acts on key-down and swallows the key-up; it used to undo
+                // on key-up while the key-down had already armed a completion of the focused task.
+                if (undoClickCapture.capturesClick(undoVisible, undoSerial) && !isModalOverlayOpen && isClickDown) {
                     cancelPendingClickJob()
                     clickDetector.onClickConsumed(eventTimeMs)
                     swallowNextKeyUp = true

@@ -151,6 +151,33 @@ internal class EncoderClickDetector(private val windowMs: Long = DOUBLE_CLICK_WI
     }
 }
 
+/** The four keys a turn of the encoder arrives as. */
+internal val ROTATION_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+
+/**
+ * Decides whether a click is Undo while the undo toast is showing.
+ *
+ * Right after a completion a click with no turn since is Undo: the owner just clicked, so a
+ * second click means "no, undo that". Any turn ends that for the toast on screen. It stays
+ * visible and still works by touch, but a click now acts on whatever has focus, so turning to
+ * the next task and clicking completes it, and a click on a header button runs the button.
+ *
+ * Each completion gets its own [serial], so a completion after a turn is captured afresh.
+ * No clock and no Compose: callers pass the serial of the toast now showing.
+ */
+internal class UndoClickCapture {
+    private var turnedAwayFrom: Long? = null
+
+    /** A turn of the encoder while the toast with [shownSerial] is showing (null when none is). */
+    fun onRotation(shownSerial: Long?) {
+        if (shownSerial != null) turnedAwayFrom = shownSerial
+    }
+
+    /** True when a click should undo: a toast is showing and no turn has happened since it appeared. */
+    fun capturesClick(toastVisible: Boolean, shownSerial: Long): Boolean =
+        toastVisible && turnedAwayFrom != shownSerial
+}
+
 /** [currentHour] is a parameter so tests can pin the clock; production callers use the default. */
 internal fun isInSleepSchedule(startHour: Int, endHour: Int, currentHour: Int = LocalTime.now().hour): Boolean {
     return if (startHour > endHour) {

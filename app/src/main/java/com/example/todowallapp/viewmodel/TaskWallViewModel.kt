@@ -128,7 +128,9 @@ enum class UndoAction { COMPLETE, DELETE }
 data class UndoState(
     val task: Task,
     val taskListId: String,
-    val action: UndoAction = UndoAction.COMPLETE
+    val action: UndoAction = UndoAction.COMPLETE,
+    /** Counts up with each undo offered, so the wall can tell one completion's toast from the next. */
+    val serial: Long = 0L
 )
 
 /**
@@ -161,6 +163,7 @@ class TaskWallViewModel(
     private val _undoState = MutableStateFlow<UndoState?>(null)
     val undoState: StateFlow<UndoState?> = _undoState.asStateFlow()
     private var undoTimeoutJob: Job? = null
+    private var undoSerial = 0L
     // The next occurrence a completion made, by the id of the task completed, so Undo can delete
     // it. Touched on the main thread only.
     private val nextCopies = HashMap<String, String>()
@@ -979,7 +982,7 @@ class TaskWallViewModel(
 
     /** Shows the undo snackbar for [task] and hides it again after [UNDO_TIMEOUT_MS]. */
     private fun showUndo(task: Task, taskListId: String, action: UndoAction) {
-        _undoState.value = UndoState(task = task, taskListId = taskListId, action = action)
+        _undoState.value = UndoState(task = task, taskListId = taskListId, action = action, serial = ++undoSerial)
         undoTimeoutJob?.cancel()
         undoTimeoutJob = viewModelScope.launch {
             delay(UNDO_TIMEOUT_MS)

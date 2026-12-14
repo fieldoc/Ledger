@@ -597,6 +597,7 @@ private fun WallModeContent(
                         lastSyncTime = uiState.lastSyncTime,
                         lastSyncSuccess = uiState.lastSyncSuccess,
                         undoVisible = undoState != null,
+                        undoSerial = undoState?.serial ?: 0L,
                         undoMessage = undoState?.let { undo ->
                             when (undo.action) {
                                 UndoAction.COMPLETE -> undo.task.title
