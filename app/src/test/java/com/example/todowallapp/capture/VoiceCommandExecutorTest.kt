@@ -412,6 +412,20 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
+    fun `an event goes to the calendar in the options, and to primary when none is given`() = runTest {
+        calendarExecutor.add(
+            response(VoiceIntent.ADD, timed("Dentist")),
+            options().copy(calendarAvailable = true, calendarId = "wall-cal")
+        )
+        calendarExecutor.add(
+            response(VoiceIntent.ADD, timed("Haircut")),
+            options().copy(calendarAvailable = true)
+        )
+
+        assertEquals(listOf("wall-cal", "primary"), calendar.created.map { it.calendarId })
+    }
+
+    @Test
     fun `without calendar access a timed item is saved as a task that keeps its time`() = runTest {
         val outcome = calendarExecutor.add(
             response(VoiceIntent.ADD, timed("Driftwood bar with Austin and Nathan")),
@@ -448,7 +462,12 @@ class VoiceCommandExecutorTest {
     }
 
     private class FakeCalendarRepository : CalendarRepository {
-        data class Created(val title: String, val start: LocalDateTime, val end: LocalDateTime)
+        data class Created(
+            val title: String,
+            val start: LocalDateTime,
+            val end: LocalDateTime,
+            val calendarId: String = "primary"
+        )
 
         val created = mutableListOf<Created>()
         var failCreate: Throwable? = null
@@ -478,7 +497,7 @@ class VoiceCommandExecutorTest {
             description: String?
         ): Result<CalendarEvent> {
             failCreate?.let { return Result.failure(it) }
-            created += Created(title, startDateTime, endDateTime)
+            created += Created(title, startDateTime, endDateTime, calendarId)
             return Result.success(CalendarEvent(id = "e${created.size}", title = title))
         }
 

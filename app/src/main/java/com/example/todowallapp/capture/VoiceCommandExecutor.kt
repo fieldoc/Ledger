@@ -52,6 +52,8 @@ data class VoiceTarget(val taskId: String, val taskListId: String)
  * @property calendarAvailable true when the signed-in account lets the app write calendar
  *   events. An item with a clock time is then saved as an event; without it the item is saved
  *   as a task with the time on the end of its title.
+ * @property calendarId the calendar a voice-made event is written to: the one the wall is set
+ *   to show. Null means the primary calendar, which is what the phone uses.
  */
 data class VoiceAddOptions(
     val overrideListId: String?,
@@ -59,6 +61,7 @@ data class VoiceAddOptions(
     val resolveKnownListId: (String?) -> String?,
     val openTasks: List<ExistingTaskRef> = emptyList(),
     val calendarAvailable: Boolean = false,
+    val calendarId: String? = null,
 )
 
 /**
@@ -150,7 +153,8 @@ class VoiceCommandExecutor(
                 calendar.createEvent(
                     title = task.title,
                     startDateTime = startAt,
-                    endDateTime = startAt.plus(DEFAULT_EVENT_LENGTH)
+                    endDateTime = startAt.plus(DEFAULT_EVENT_LENGTH),
+                    calendarId = options.calendarId ?: CalendarRepository.PRIMARY_CALENDAR_ID
                 )
                     .onSuccess { savedCount++ }
                     .onFailure {

@@ -1196,7 +1196,9 @@ class TaskWallViewModel(
         lists = _uiState.value.allTaskLists,
         onScreenListId = _uiState.value.selectedTaskListId,
         overrideListId = overrideListId,
-        calendarAvailable = _uiState.value.hasCalendarScope
+        calendarAvailable = _uiState.value.hasCalendarScope,
+        // The event goes where the wall's calendar page looks, so it shows up there.
+        calendarId = _uiState.value.selectedCalendarId
     )
 
     private suspend fun addTasksFromVoice(response: ParsedVoiceResponse, overrideListId: String?) {

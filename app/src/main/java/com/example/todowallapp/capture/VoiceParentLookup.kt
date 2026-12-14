@@ -44,6 +44,7 @@ fun buildVoiceAddOptions(
     onScreenListId: String?,
     overrideListId: String?,
     calendarAvailable: Boolean,
+    calendarId: String? = null,
 ): VoiceAddOptions {
     val knownIds = lists.map { it.taskList.id }.toSet()
     return VoiceAddOptions(
@@ -52,6 +53,7 @@ fun buildVoiceAddOptions(
         resolveKnownListId = { id -> id?.takeIf { it in knownIds } },
         openTasks = openTopLevelTasks(lists),
         calendarAvailable = calendarAvailable,
+        calendarId = calendarId,
     )
 }
 
