@@ -1789,6 +1789,7 @@ internal fun TaskWallScreen(
             onRetryVoice = onRetryVoice,
             onDismissVoiceError = onDismissVoiceError,
             onToggleNewList = onToggleVoiceNewList,
+            calendarAvailable = hasCalendarScope,
             draftScrollState = voiceDraftScrollState
         )
 

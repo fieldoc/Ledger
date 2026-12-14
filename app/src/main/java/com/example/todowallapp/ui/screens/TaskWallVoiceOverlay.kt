@@ -77,6 +77,9 @@ internal fun TaskWallVoiceOverlay(
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
     onToggleNewList: () -> Unit = {},
+    // False when the account has not granted calendar access: a timed item is then saved as a
+    // task with the time in its title, and the card must say so.
+    calendarAvailable: Boolean = true,
     // Held by the screen so the encoder can scroll a long draft (see voicePreviewTurn).
     draftScrollState: ScrollState = rememberScrollState()
 ) {
@@ -206,8 +209,9 @@ internal fun TaskWallVoiceOverlay(
                                         if (task.dueDate != null || task.preferredTime != null || task.startTime != null) {
                                             Spacer(modifier = Modifier.height(Spacing.xs))
                                             val dueParts = buildList {
-                                                // A clock time means it is headed for the calendar.
-                                                task.timeLabel()?.let { add("$it \u00B7 calendar") }
+                                                task.timeLabel()?.let {
+                                                    add(draftTimeNote(it, calendarAvailable && response.intent == VoiceIntent.ADD))
+                                                }
                                                 task.dueDate?.let { add(if (task.startTime != null) "$it" else "Due: $it") }
                                                 if (task.startTime == null) task.preferredTime?.let { add(it.name.lowercase()) }
                                             }
@@ -553,3 +557,11 @@ internal fun VoiceNewListRow(
         )
     }
 }
+
+/**
+ * The first part of a draft line for an item with a clock time. A timed item becomes a calendar
+ * event only when calendar access is on; otherwise it is saved as a task with the time on the end
+ * of its title, and the card says that instead of "calendar".
+ */
+internal fun draftTimeNote(timeLabel: String, goesToCalendar: Boolean): String =
+    if (goesToCalendar) "$timeLabel \u00B7 calendar" else "$timeLabel \u00B7 saved as a task with the time in the title"
