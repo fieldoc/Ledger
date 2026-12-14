@@ -120,6 +120,7 @@ fun DayOrganizerOverlay(
                         plan = state.plan,
                         focusedIndex = state.focusedIndex,
                         pendingRemoveIndex = state.pendingRemoveIndex,
+                        canAccept = state.canAccept,
                         taskNameById = taskNameById,
                         notice = notice,
                         onAccept = onAccept,
@@ -200,6 +201,7 @@ private fun ProcessingContent(
 private fun PlanPreviewContent(
     plan: DayPlan,
     focusedIndex: Int,
+    canAccept: Boolean,
     pendingRemoveIndex: Int?,
     taskNameById: Map<String, String>,
     notice: String?,
@@ -317,11 +319,16 @@ private fun PlanPreviewContent(
             horizontalArrangement = Arrangement.spacedBy(Spacing.s, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val actions = listOf("Accept" to onAccept, "Adjust" to onAdjust, "Cancel" to onCancel)
+            // Accept is only offered while the plan still adds something.
+            val actions = if (canAccept) {
+                listOf("Accept" to onAccept, "Adjust" to onAdjust, "Cancel" to onCancel)
+            } else {
+                listOf("Adjust" to onAdjust, "Cancel" to onCancel)
+            }
             actions.forEachIndexed { index, (label, action) ->
                 OverlayActionButton(
                     label = label,
-                    isPrimary = index == 0,
+                    isPrimary = label == "Accept",
                     isFocused = blockCount + index == focusedIndex,
                     onClick = action
                 )

@@ -58,11 +58,28 @@ sealed class DayOrganizerState {
             const val ROW_COUNT = 3
         }
     }
+    /**
+     * The plan, with rows for the encoder: one per block, then Accept, Adjust and Cancel. Accept is
+     * only there while the plan still adds something; with nothing left to add it is not offered.
+     */
     data class PlanReady(
         val plan: DayPlan,
         val focusedIndex: Int = 0,
         val pendingRemoveIndex: Int? = null
-    ) : DayOrganizerState()
+    ) : DayOrganizerState() {
+        val canAccept: Boolean get() = plan.blocks.any { !it.isExistingEvent }
+        val rowsAfterBlocks: Int get() = if (canAccept) 3 else 2
+        val rowCount: Int get() = plan.blocks.size + rowsAfterBlocks
+
+        fun rowAt(index: Int): PlanReadyRow {
+            val after = index - plan.blocks.size
+            return when {
+                after < 0 -> PlanReadyRow.BLOCK
+                canAccept -> listOf(PlanReadyRow.ACCEPT, PlanReadyRow.ADJUST, PlanReadyRow.CANCEL).getOrElse(after) { PlanReadyRow.CANCEL }
+                else -> listOf(PlanReadyRow.ADJUST, PlanReadyRow.CANCEL).getOrElse(after) { PlanReadyRow.CANCEL }
+            }
+        }
+    }
     data class Confirming(val current: Int = 0, val total: Int = 0) : DayOrganizerState()
 
     /**
@@ -182,6 +199,9 @@ class DayOrganizerCoordinator(
 
     /** The question on screen when an answer was sent, so Cancel while thinking can show it again. */
     private var lastQuestion: String? = null
+
+    /** Blocks he removed by hand since the plan last came from Claude (see PlanRemovals.kt). */
+    private val removedBlocks: MutableList<PlanBlock> = mutableListOf()
 
     /**
      * What Cancel does while Claude is thinking: puts the screen back where it was before the
@@ -436,6 +456,7 @@ class DayOrganizerCoordinator(
         adjustmentAttempts = 0
         lastAnswer = null
         lastQuestion = null
+        removedBlocks.clear()
         returnFromProcessing = null
         lastCreatedEventIds.clear()
         scope = null
@@ -453,7 +474,7 @@ class DayOrganizerCoordinator(
 
     fun setFocusedIndex(index: Int) {
         when (val s = _state.value) {
-            is DayOrganizerState.PlanReady -> _state.value = s.copy(focusedIndex = index)
+            is DayOrganizerState.PlanReady -> _state.value = s.copy(focusedIndex = index.coerceIn(0, s.rowCount - 1))
             is DayOrganizerState.AwaitingAnswer -> _state.value = s.copy(
                 focusedIndex = index.coerceIn(0, DayOrganizerState.AwaitingAnswer.ROW_COUNT - 1)
             )
@@ -481,12 +502,12 @@ class DayOrganizerCoordinator(
         val newBlocks = s.plan.blocks.toMutableList().also { it.removeAt(index) }
         val newPlan = s.plan.copy(blocks = newBlocks)
         currentPlan = newPlan
-        // If the removed block was at or past the end, clamp focus to last block
-        val newFocusIndex = if (s.focusedIndex >= newBlocks.size) newBlocks.size.coerceAtLeast(0) else s.focusedIndex
-        _state.value = s.copy(
-            plan = newPlan,
-            focusedIndex = newFocusIndex,
-            pendingRemoveIndex = null
+        removedBlocks.add(s.plan.blocks[index])
+        val after = s.copy(plan = newPlan, pendingRemoveIndex = null)
+        // Focus moves to the next block, else the one before, else Cancel. With nothing left to
+        // add, Accept is no longer offered.
+        _state.value = after.copy(
+            focusedIndex = focusAfterRemoval(index, newBlocks.size, after.rowsAfterBlocks)
         )
     }
 
@@ -616,7 +637,7 @@ class DayOrganizerCoordinator(
         _state.value = DayOrganizerState.Processing(isAdjustment = true)
 
         // Append the user adjustment turn optimistically
-        val userTurn = "user" to "Adjust the plan: $trimmed"
+        val userTurn = "user" to "Adjust the plan: $trimmed${removedBlocksNote(removedBlocks)}"
         conversationTurns.add(userTurn)
         returnFromProcessing = {
             if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
@@ -654,7 +675,10 @@ class DayOrganizerCoordinator(
                     // Store model response for future turns
                     conversationTurns.add("assistant" to responseJson)
 
-                    val updatedPlan = claudeCaptureRepository.parseDayPlanResponse(responseJson, previousPlan.targetDate, planKnownTasks)
+                    val parsed = claudeCaptureRepository.parseDayPlanResponse(responseJson, previousPlan.targetDate, planKnownTasks)
+                    // Claude was told what he removed; anything that still comes back is dropped.
+                    val updatedPlan = parsed.copy(blocks = dropRemovedBlocks(parsed.blocks, removedBlocks))
+                    removedBlocks.clear()
                     currentPlan = updatedPlan
                     _state.value = DayOrganizerState.PlanReady(plan = updatedPlan)
                 }.onFailure { e ->

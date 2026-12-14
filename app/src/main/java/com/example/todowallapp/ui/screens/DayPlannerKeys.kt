@@ -2,6 +2,7 @@ package com.example.todowallapp.ui.screens
 
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.PlannerErrorRow
+import com.example.todowallapp.capture.PlanReadyRow
 import com.example.todowallapp.data.model.PlanBlock
 
 /**
@@ -55,20 +56,19 @@ internal fun plannerKeyAction(state: DayOrganizerState, key: PlannerKey): Planne
 
         is DayOrganizerState.PlanReady -> {
             val blockCount = state.plan.blocks.size
-            val rowCount = blockCount + 3
             when (key) {
-                PlannerKey.NEXT -> PlannerAction.MoveFocus((state.focusedIndex + 1).coerceAtMost(rowCount - 1))
+                PlannerKey.NEXT -> PlannerAction.MoveFocus((state.focusedIndex + 1).coerceAtMost(state.rowCount - 1))
                 PlannerKey.PREVIOUS -> PlannerAction.MoveFocus((state.focusedIndex - 1).coerceAtLeast(0))
                 PlannerKey.CLICK -> {
                     val fi = state.focusedIndex
-                    when {
+                    when (state.rowAt(fi)) {
                         // First click marks the block, second click removes it.
-                        fi < blockCount ->
+                        PlanReadyRow.BLOCK ->
                             if (state.pendingRemoveIndex == fi) PlannerAction.RemoveBlock(fi)
                             else PlannerAction.MarkBlock(fi)
-                        fi == blockCount -> PlannerAction.Accept
-                        fi == blockCount + 1 -> PlannerAction.Adjust
-                        else -> PlannerAction.Cancel
+                        PlanReadyRow.ACCEPT -> PlannerAction.Accept
+                        PlanReadyRow.ADJUST -> PlannerAction.Adjust
+                        PlanReadyRow.CANCEL -> PlannerAction.Cancel
                     }
                 }
                 PlannerKey.BACK -> PlannerAction.Cancel

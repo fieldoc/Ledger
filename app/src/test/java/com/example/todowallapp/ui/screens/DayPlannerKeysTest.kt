@@ -44,6 +44,15 @@ class DayPlannerKeysTest {
     }
 
     @Test
+    fun `a plan with nothing left to add has no Accept row`() {
+        val empty = planReady(0, focused = 0)
+        assertEquals(PlannerAction.Adjust, plannerKeyAction(empty, PlannerKey.CLICK))
+        assertEquals(PlannerAction.MoveFocus(1), plannerKeyAction(empty, PlannerKey.NEXT))
+        assertEquals(PlannerAction.MoveFocus(1), plannerKeyAction(empty.copy(focusedIndex = 1), PlannerKey.NEXT))
+        assertEquals(PlannerAction.Cancel, plannerKeyAction(empty.copy(focusedIndex = 1), PlannerKey.CLICK))
+    }
+
+    @Test
     fun `turning stops at the first and last rows`() {
         assertEquals(PlannerAction.MoveFocus(0), plannerKeyAction(planReady(3, focused = 0), PlannerKey.PREVIOUS))
         assertEquals(PlannerAction.MoveFocus(5), plannerKeyAction(planReady(3, focused = 5), PlannerKey.NEXT))
