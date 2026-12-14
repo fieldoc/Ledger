@@ -339,7 +339,21 @@ class PhoneCaptureViewModel(
         _uiState.value = _uiState.value.copy(undoTask = null)
         viewModelScope.launch {
             // Puts the task back and deletes the next occurrence its completion made.
-            tasksRepository.undoCompletionWithCopy(undo.taskListId, undo.task.id, undo.nextCopyId)
+            tasksRepository.undoCompletionWithCopy(undo.taskListId, undo.task.id, undo.nextCopyId).fold(
+                onSuccess = { undone ->
+                    if (undone.nextCopyError != null) {
+                        _uiState.value = _uiState.value.copy(
+                            infoMessage = "Undone, but the next \"${undo.task.title}\" is still there. Delete it by hand."
+                        )
+                    }
+                },
+                onFailure = {
+                    // Google still has it done, and the screen still shows it done.
+                    _uiState.value = _uiState.value.copy(
+                        infoMessage = "Couldn't undo that. \"${undo.task.title}\" is still marked done."
+                    )
+                }
+            )
             refreshTaskListsWithIndicator()
         }
     }
@@ -351,6 +365,11 @@ class PhoneCaptureViewModel(
                 ?.taskList?.id ?: return@launch
             tasksRepository.deleteTask(taskListId, task.id).onSuccess {
                 refreshTaskListsWithIndicator()
+            }.onFailure {
+                // Shown as a snackbar, so it appears on whichever tab the delete was made from.
+                _uiState.value = _uiState.value.copy(
+                    infoMessage = "Couldn't delete \"${task.title}\". Check the connection and try again."
+                )
             }
         }
     }

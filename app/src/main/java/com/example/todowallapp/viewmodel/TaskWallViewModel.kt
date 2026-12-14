@@ -938,7 +938,10 @@ class TaskWallViewModel(
                         dueDate = undo.task.dueDate,
                         parentId = undo.task.parentId,
                         notes = encodedNotes.ifEmpty { null }
-                    ).onSuccess { refresh() }
+                    ).onSuccess { refresh() }.onFailure { error ->
+                        if (retryAfterAuthFailure(error)) return@onFailure
+                        reportActionFailure("Couldn't bring back \"${undo.task.title}\". It is still deleted.")
+                    }
                 }
             }
         }
@@ -952,30 +955,36 @@ class TaskWallViewModel(
         viewModelScope.launch {
             val taskListId = findTaskListIdForTask(original.id) ?: return@launch
             val restored = original.copy(isCompleted = false, completedAt = null)
+            // What is on screen now, so a failed undo can put exactly that back.
+            val stillDone = findTask(original.id)?.takeIf { it.isCompleted }
+                ?: original.copy(isCompleted = true, completedAt = LocalDateTime.now())
             val copyId = nextCopies.remove(original.id)
 
             // Optimistic update
             inFlightChanges.begin(original.id)
             copyId?.let { inFlightChanges.begin(it) }
             applyTaskUpdate(original.id) { restored }
-            copyId?.let { applyTaskRemoval(it) }
 
             val result = tasksRepository.undoCompletionWithCopy(taskListId, original.id, copyId)
 
+            result.onSuccess { undone ->
+                applyTaskUpdate(original.id) { undone.restored }
+                // The copy is gone from Google; a sync that began earlier must not bring it back.
+                if (copyId != null && undone.nextCopyError == null) applyTaskRemoval(copyId)
+            }
             inFlightChanges.end(original.id)
             copyId?.let { inFlightChanges.end(it) }
             result.onSuccess { undone ->
-                applyTaskUpdate(original.id) { undone.restored }
                 if (undone.nextCopyError != null) {
                     reportActionFailure("Undone, but the next \"${original.title}\" is still there. Delete it by hand.")
                     performRefresh(showSyncIndicator = false)
                 }
             }
             result.onFailure { error ->
-                // Revert on failure
-                applyTaskUpdate(original.id) { original }
+                // Google still has it done, so the screen shows it done.
+                applyTaskUpdate(original.id) { stillDone }
                 if (retryAfterAuthFailure(error)) return@launch
-                reportActionFailure("Failed to uncomplete task: ${error.message}")
+                reportActionFailure("Couldn't undo that. \"${original.title}\" is still marked done.")
             }
         }
     }
@@ -1022,7 +1031,7 @@ class TaskWallViewModel(
                 // Revert on failure
                 applyTaskUpdate(task.id) { task }
                 if (retryAfterAuthFailure(error)) return@launch
-                _uiState.update { it.copy(error = "Failed to uncomplete task: ${error.message}") }
+                reportActionFailure("Couldn't mark that as not done. Check the connection and try again.")
             }
         }
     }
