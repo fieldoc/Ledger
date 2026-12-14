@@ -225,8 +225,9 @@ fun CalendarScreen(
     var selectedEventId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     // The header control that holds encoder focus, or null while focus is in the grid.
-    // Order and rules: see CalendarHeaderStop and calendarHeaderStep.
-    var headerFocus by remember { mutableStateOf<CalendarHeaderStop?>(null) }
+    // Order and rules: see CalendarHeaderStop and calendarHeaderStep. Focus starts on the
+    // Tasks/Calendar switcher each time the page opens, as on the tasks page.
+    var headerFocus by remember { mutableStateOf<CalendarHeaderStop?>(CalendarHeaderStop.PAGE_SWITCHER) }
     var showTaskPicker by remember { mutableStateOf(false) }
     var taskPickerSlotTime by remember { mutableStateOf<LocalDateTime?>(null) }
     var taskPickerFocusIndex by remember { mutableIntStateOf(0) }
@@ -325,7 +326,10 @@ fun CalendarScreen(
     var hasKeyFocus by remember { mutableStateOf(false) }
     // Entering the page puts the selection back on today (MainActivity), so nothing is chosen yet.
     LaunchedEffect(isCalendarPageShowing) {
-        if (isCalendarPageShowing) selectionMemory.onPageEntered()
+        if (isCalendarPageShowing) {
+            selectionMemory.onPageEntered()
+            headerFocus = CalendarHeaderStop.PAGE_SWITCHER
+        }
     }
     LaunchedEffect(
         configuration.orientation,
