@@ -223,7 +223,7 @@ class TaskWallViewModel(
         val eventCount: Int,
         val eventIds: List<String>,
         val calendarId: String,
-        /** Each offer gets its own number, so a click after a turn is told apart (UndoClickCapture). */
+        /** Each offer gets its own number, so the focus stop on the toast is told apart from the last one (UndoFocus). */
         val serial: Long = 0L,
         /**
          * True for the one offer to try again after an undo that could not remove every event.

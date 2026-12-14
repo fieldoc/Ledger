@@ -82,7 +82,6 @@ import com.example.todowallapp.ui.screens.SignInScreen
 import com.example.todowallapp.ui.screens.AmbientTier
 import com.example.todowallapp.ui.screens.AmbientTierEffects
 import com.example.todowallapp.ui.screens.TaskWallScreen
-import com.example.todowallapp.ui.screens.UndoClickCapture
 import com.example.todowallapp.ui.screens.isInSleepSchedule
 import com.example.todowallapp.ui.screens.shouldRollCalendarToToday
 import com.example.todowallapp.ui.screens.WALL_IDLE_LOG_TAG
@@ -413,8 +412,6 @@ private fun WallModeContent(
     val hasSeenPlanDayHint by viewModel.hasSeenPlanDayHint.collectAsStateWithLifecycle()
     val planUndoState by viewModel.planUndoState.collectAsStateWithLifecycle()
     val plannerNotice by viewModel.dayPlannerNotice.collectAsStateWithLifecycle()
-    // One click-to-undo window for the plan toast, shared by both pages.
-    val planUndoCapture = remember { UndoClickCapture() }
     val recentlyCreatedEventIds by viewModel.recentlyCreatedEventIds.collectAsStateWithLifecycle()
     val energyProfile by viewModel.energyProfile.collectAsStateWithLifecycle()
     var weatherApiKeyPresent by remember { mutableStateOf(weatherKeyStore.hasApiKey()) }
@@ -673,7 +670,6 @@ private fun WallModeContent(
                         planUndoState = planUndoState,
                         onUndoPlanAcceptance = { viewModel.undoPlanAcceptance() },
                         onDismissPlanUndo = { viewModel.dismissPlanUndo() },
-                        planUndoCapture = planUndoCapture,
                         onSetPendingRemoveBlock = { viewModel.setPendingRemoveBlock(it) },
                         onConfirmRemoveBlock = { viewModel.confirmRemoveBlock(it) },
                         taskNameById = viewModel.taskNameById.collectAsStateWithLifecycle().value,
@@ -826,7 +822,6 @@ private fun WallModeContent(
                         planUndoState = planUndoState,
                         onUndoPlanAcceptance = { viewModel.undoPlanAcceptance() },
                         onDismissPlanUndo = { viewModel.dismissPlanUndo() },
-                        planUndoCapture = planUndoCapture,
                         transientMessage = uiState.transientMessage,
                         plannerNotice = plannerNotice,
                         modifier = Modifier.fillMaxSize()

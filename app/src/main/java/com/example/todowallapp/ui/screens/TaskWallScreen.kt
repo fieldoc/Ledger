@@ -247,9 +247,6 @@ internal fun TaskWallScreen(
     planUndoState: TaskWallViewModel.PlanUndoState? = null,
     onUndoPlanAcceptance: () -> Unit = {},
     onDismissPlanUndo: () -> Unit = {},
-    // Held by MainActivity and shared with the calendar page, so a turn made on one page still
-    // ends the click-to-undo window on the other.
-    planUndoCapture: UndoClickCapture = remember { UndoClickCapture() },
     // Something outside this screen owns the encoder (the promotion sheet), so the screen must
     // not take key focus back while it is open.
     externalOverlayOpen: Boolean = false,
@@ -276,6 +273,14 @@ internal fun TaskWallScreen(
         }
     }
     var selectedFocusKey by remember { mutableStateOf<String?>(null) }
+    // The undo toasts showing, top of the stack first, and which one (if any) the encoder is on.
+    // A toast is a focus stop one detent counter-clockwise from where focus was (see UndoFocus).
+    var undoFocus by remember { mutableStateOf(UndoFocus()) }
+    val undoToastIds = listOfNotNull(
+        planUndoState?.let { planUndoStopId(it.serial) },
+        if (undoVisible) taskUndoStopId(undoSerial) else null
+    )
+    val focusedUndoToast = undoFocus.focusedAmong(undoToastIds)
     val ownIdleState = rememberAmbientTierState()
     val ambient = wallIdle ?: ownIdleState
     val ownsIdleState = wallIdle == null
@@ -488,13 +493,13 @@ internal fun TaskWallScreen(
     // Breadcrumb: derive current folder name and task title from focus state
     // Segments, outermost first: list, then the parent task when the focused task is a subtask,
     // then the focused task. Null when focus is not on a task (header buttons, folder headers).
-    val breadcrumbInfo by remember(focusOrder, focusIndexByKey, sectionModels) {
+    val breadcrumbInfo by remember(focusOrder, focusIndexByKey, sectionModels, focusedUndoToast) {
         derivedStateOf {
             val node = selectedFocusKey
                 ?.let { key -> focusIndexByKey[key] }
                 ?.let(focusOrder::getOrNull)
             val task = node?.task
-            if (isViewSwitcherFocused || node == null || task == null || task.title.isEmpty() ||
+            if (isViewSwitcherFocused || focusedUndoToast != null || node == null || task == null || task.title.isEmpty() ||
                 node.type == FocusNodeType.SETTINGS_BUTTON || node.type == FocusNodeType.VOICE_BUTTON || node.type == FocusNodeType.SEARCH_BUTTON
             ) {
                 null
@@ -862,6 +867,11 @@ internal fun TaskWallScreen(
         showRecurrencePicker || reorderModeTaskId != null || showSettings ||
         voiceState !is VoiceInputState.Idle || dayOrganizerState !is DayOrganizerState.Idle
 
+    // An overlay that takes the encoder ends the toast's focus, so no glow sits behind it.
+    LaunchedEffect(isModalOverlayOpen) {
+        if (isModalOverlayOpen) undoFocus = undoFocus.copy(focused = null)
+    }
+
     // See the key focus note above. Settings and the promotion sheet hold their own focus while
     // open; every other overlay is driven from this screen's key handler, so taking focus back
     // while one of those is open is harmless.
@@ -912,7 +922,6 @@ internal fun TaskWallScreen(
     // Until when every key-down is the rest of the gesture that woke the wall (all of a turn's
     // detents, not just the first), as on the calendar page.
     var wakeGuardUntilMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
-    val undoClickCapture = remember { UndoClickCapture() }
     // Read at the moment the deferred single click fires, not when the click arrived.
     val modalOverlayOpenNow by rememberUpdatedState(isModalOverlayOpen)
     // The delayed single click reads these when it fires, not when the click arrived, so a sync
@@ -1036,33 +1045,36 @@ internal fun TaskWallScreen(
                     swallowNextKeyUp = true
                     return@onKeyEvent true
                 }
-                // A turn ends the undo capture for the toast showing (UndoClickCapture).
-                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key in ROTATION_KEYS) {
-                    undoClickCapture.onRotation(undoSerial.takeIf { undoVisible })
-                    planUndoCapture.onRotation(planUndoState?.serial)
-                }
-                // Undo toast intercept: after a completion, a click with no turn since undoes and
-                // does nothing else. It acts on key-down and swallows the key-up; it used to undo
-                // on key-up while the key-down had already armed a completion of the focused task.
-                if (undoClickCapture.capturesClick(undoVisible, undoSerial) && !isModalOverlayOpen && isClickDown) {
-                    cancelPendingClickJob()
-                    clickDetector.onClickConsumed(eventTimeMs)
-                    swallowNextKeyUp = true
-                    onUndo()
-                    return@onKeyEvent true
-                }
-                // The same for the plan toast: after Accept, a click with no turn since undoes the
-                // plan's events (8 s). It is checked after the task toast, which is the newer
-                // action whenever both are showing.
-                if (planUndoState != null &&
-                    planUndoCapture.capturesClick(true, planUndoState.serial) &&
-                    !isModalOverlayOpen && isClickDown
-                ) {
-                    cancelPendingClickJob()
-                    clickDetector.onClickConsumed(eventTimeMs)
-                    swallowNextKeyUp = true
-                    onUndoPlanAcceptance()
-                    return@onKeyEvent true
+                // The undo toast is a focus stop of its own (see UndoFocus). A turn counter-clockwise
+                // from where focus was puts the glow on the toast, and a click there undoes. A click
+                // anywhere else acts on what has focus; it is never taken for Undo. Acts on key-down
+                // and swallows the key-up.
+                if (!isModalOverlayOpen && undoToastIds.isNotEmpty()) {
+                    if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key in ROTATION_KEYS) {
+                        val result = undoFocusTurn(
+                            state = undoFocus,
+                            toasts = undoToastIds,
+                            focusKey = if (isViewSwitcherFocused) "view-switcher" else selectedFocusKey ?: "none",
+                            counterClockwise = isCounterClockwiseKey(keyEvent.key)
+                        )
+                        undoFocus = result.state
+                        if (result.turn != UndoTurn.NOT_HANDLED) {
+                            cancelPendingClickJob()
+                            clickDetector.cancelArmed()
+                            performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                            return@onKeyEvent true
+                        }
+                    } else if (isClickDown) {
+                        val toast = undoFocusClick(undoFocus, undoToastIds)
+                        if (toast != null) {
+                            cancelPendingClickJob()
+                            clickDetector.onClickConsumed(eventTimeMs)
+                            swallowNextKeyUp = true
+                            undoFocus = undoFocus.copy(focused = null)
+                            if (toast == taskUndoStopId(undoSerial)) onUndo() else onUndoPlanAcceptance()
+                            return@onKeyEvent true
+                        }
+                    }
                 }
                 // A click that an overlay below will use (run a row, close it) is not the first
                 // click of a pair on the list behind it.
@@ -1458,11 +1470,11 @@ internal fun TaskWallScreen(
                     },
                     isAmbientMode = isAmbientMode,
                     // Same coral glow and 2 dp edge as a focused task card, shared with the calendar page.
-                    modifier = Modifier.wallPillFocus(focused = isViewSwitcherFocused && !isAmbientMode)
+                    modifier = Modifier.wallPillFocus(focused = isViewSwitcherFocused && !isAmbientMode && focusedUndoToast == null)
                 )
                 if (!isAmbientMode && voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
                     VoiceShortcutButton(
-                        isFocused = !isViewSwitcherFocused && selectedFocusKey == VoiceButtonKey,
+                        isFocused = !isViewSwitcherFocused && focusedUndoToast == null && selectedFocusKey == VoiceButtonKey,
                         onClick = {
                             wakeUp()
                             isViewSwitcherFocused = false
@@ -1490,7 +1502,7 @@ internal fun TaskWallScreen(
                 if (error != null && !isAmbientMode) ErrorBadge(error = error, onDismiss = onDismissError)
                 if (!isAmbientMode) {
                     SearchShortcutButton(
-                        isFocused = !isViewSwitcherFocused && selectedFocusKey == SearchButtonKey,
+                        isFocused = !isViewSwitcherFocused && focusedUndoToast == null && selectedFocusKey == SearchButtonKey,
                         onClick = {
                             wakeUp()
                             isViewSwitcherFocused = false
@@ -1500,7 +1512,7 @@ internal fun TaskWallScreen(
                         }
                     )
                     SettingsShortcutButton(
-                        isFocused = !isViewSwitcherFocused && selectedFocusKey == SettingsButtonKey,
+                        isFocused = !isViewSwitcherFocused && focusedUndoToast == null && selectedFocusKey == SettingsButtonKey,
                         onClick = {
                             wakeUp()
                             isViewSwitcherFocused = false
@@ -1635,7 +1647,7 @@ internal fun TaskWallScreen(
                                 model = model,
                                 isExpanded = model.taskList.id == expandedFolderId,
                                 // No task shows focus while the view switcher holds it.
-                                selectedFocusKey = if (!isViewSwitcherFocused && selectedFolderId == model.taskList.id) selectedFocusKey else null,
+                                selectedFocusKey = if (!isViewSwitcherFocused && focusedUndoToast == null && selectedFolderId == model.taskList.id) selectedFocusKey else null,
                                 isAmbientMode = isAmbientMode,
                                 scheduledTaskIds = scheduledTaskIds,
                                 scheduledTaskTimes = scheduledTaskTimes,
@@ -1824,7 +1836,8 @@ internal fun TaskWallScreen(
             UndoToast(
                 visible = planUndoState != null,
                 overrideMessage = planUndoState?.let { it.message ?: planAddedMessage(it.eventCount) },
-            actionLabel = if (planUndoState?.isRetry == true) "Try again" else "Undo",
+                actionLabel = if (planUndoState?.isRetry == true) "Try again" else "Undo",
+                focused = planUndoState != null && focusedUndoToast == planUndoStopId(planUndoState.serial),
                 onUndo = onUndoPlanAcceptance,
                 onDismiss = onDismissPlanUndo
             )
@@ -1841,6 +1854,7 @@ internal fun TaskWallScreen(
             UndoToast(
                 visible = undoVisible,
                 taskTitle = undoMessage,
+                focused = undoVisible && focusedUndoToast == taskUndoStopId(undoSerial),
                 onUndo = onUndo,
                 onDismiss = onDismissUndo
             )

@@ -172,32 +172,90 @@ internal fun taskForDeferredClick(
     return latestOrder.firstOrNull { it.key == clickedKey }?.task
 }
 
+/** True for the two keys a counter-clockwise turn of the encoder arrives as. */
+internal fun isCounterClockwiseKey(key: Key): Boolean = key == Key.DirectionUp || key == Key.DirectionLeft
+
 /** The four keys a turn of the encoder arrives as. */
 internal val ROTATION_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
 
-/**
- * Decides whether a click is Undo while the undo toast is showing.
- *
- * Right after a completion a click with no turn since is Undo: the owner just clicked, so a
- * second click means "no, undo that". Any turn ends that for the toast on screen. It stays
- * visible and still works by touch, but a click now acts on whatever has focus, so turning to
- * the next task and clicking completes it, and a click on a header button runs the button.
- *
- * Each completion gets its own [serial], so a completion after a turn is captured afresh.
- * No clock and no Compose: callers pass the serial of the toast now showing.
- */
-class UndoClickCapture {
-    private var turnedAwayFrom: Long? = null
+internal fun taskUndoStopId(serial: Long): String = "task-undo-$serial"
+internal fun planUndoStopId(serial: Long): String = "plan-undo-$serial"
 
-    /** A turn of the encoder while the toast with [shownSerial] is showing (null when none is). */
-    fun onRotation(shownSerial: Long?) {
-        if (shownSerial != null) turnedAwayFrom = shownSerial
+/**
+ * The undo toast as a focus stop of its own (decision R1). A click while a task has focus always
+ * acts on that task; Undo is never taken from a click aimed at something else.
+ *
+ * While a toast is showing it sits one counter-clockwise detent before whatever had focus when it
+ * appeared (the anchor). Turning counter-clockwise from the anchor puts the focus glow on the
+ * toast and a click there undoes. Turning clockwise from the toast goes back to the anchor. When
+ * the toast times out, or is replaced, focus is back on the anchor. With both a plan toast and a
+ * task toast showing, the stops run plan, task, then the anchor (the order they stack on screen).
+ *
+ * [anchor] is learned at the first turn after a toast appears, which is after the screen has
+ * moved focus on by itself, so after a completion the anchor is the next open task. No clock and
+ * no Compose: callers pass the ids of the toasts showing ([taskUndoStopId], [planUndoStopId]),
+ * top of the stack first, and a key naming what has focus.
+ */
+internal data class UndoFocus(
+    val anchor: String? = null,
+    val focused: String? = null,
+    val seen: List<String> = emptyList()
+) {
+    /** The toast that holds focus among those showing, or null (focus is on the anchor's side). */
+    fun focusedAmong(toasts: List<String>): String? = focused?.takeIf { it in toasts }
+}
+
+internal enum class UndoTurn {
+    /** Not ours: the turn moves focus as it always does. */
+    NOT_HANDLED,
+    /** Focus moved onto a toast (or up from one toast to the one above). */
+    TO_TOAST,
+    /** Counter-clockwise on the top toast: nothing is before it, so focus stays. */
+    STAYS_ON_TOAST,
+    /** Clockwise from the last toast: focus is back where it was. */
+    BACK_TO_ANCHOR
+}
+
+internal data class UndoTurnResult(val state: UndoFocus, val turn: UndoTurn)
+
+/**
+ * A turn of the encoder. [focusKey] names what has focus now (the view switcher, a header button,
+ * a task, a calendar date), so the toast stop is only reachable from the anchor.
+ */
+internal fun undoFocusTurn(
+    state: UndoFocus,
+    toasts: List<String>,
+    focusKey: String,
+    counterClockwise: Boolean
+): UndoTurnResult {
+    val focused = state.focusedAmong(toasts)
+    // A toast that was not showing at the last turn is new, so the anchor is learned afresh.
+    val anchor = if (toasts.isEmpty() || (focused == null && toasts.any { it !in state.seen })) null else state.anchor
+    val base = UndoFocus(anchor = anchor, focused = focused, seen = toasts)
+    if (toasts.isEmpty()) return UndoTurnResult(base, UndoTurn.NOT_HANDLED)
+
+    if (focused != null) {
+        val at = toasts.indexOf(focused)
+        return if (counterClockwise) {
+            if (at > 0) UndoTurnResult(base.copy(focused = toasts[at - 1]), UndoTurn.TO_TOAST)
+            else UndoTurnResult(base, UndoTurn.STAYS_ON_TOAST)
+        } else {
+            if (at < toasts.lastIndex) UndoTurnResult(base.copy(focused = toasts[at + 1]), UndoTurn.TO_TOAST)
+            else UndoTurnResult(base.copy(focused = null), UndoTurn.BACK_TO_ANCHOR)
+        }
     }
 
-    /** True when a click should undo: a toast is showing and no turn has happened since it appeared. */
-    fun capturesClick(toastVisible: Boolean, shownSerial: Long): Boolean =
-        toastVisible && turnedAwayFrom != shownSerial
+    val here = anchor ?: focusKey
+    val learned = base.copy(anchor = here)
+    return if (counterClockwise && focusKey == here) {
+        UndoTurnResult(learned.copy(focused = toasts.last()), UndoTurn.TO_TOAST)
+    } else {
+        UndoTurnResult(learned, UndoTurn.NOT_HANDLED)
+    }
 }
+
+/** The toast a click should undo: the one with focus, or null when a click acts on whatever else has focus. */
+internal fun undoFocusClick(state: UndoFocus, toasts: List<String>): String? = state.focusedAmong(toasts)
 
 /**
  * Lets one click through and swallows a second press that follows within [windowMs]. For

@@ -195,12 +195,11 @@ fun CalendarScreen(
     // True while an overlay on this page owns the encoder, so the wall's idle timer pauses, as it
     // does for the tasks page's overlays.
     onHoldAwakeChange: (Boolean) -> Unit = {},
-    // Undo for an accepted day plan. Shown on this page as well as the tasks page; a click with no
-    // turn since it appeared undoes it (the capture is shared with the tasks page).
+    // Undo for an accepted day plan. Shown on this page as well as the tasks page. It is a focus
+    // stop one detent counter-clockwise from where focus was; a click on it undoes (UndoFocus).
     planUndoState: TaskWallViewModel.PlanUndoState? = null,
     onUndoPlanAcceptance: () -> Unit = {},
     onDismissPlanUndo: () -> Unit = {},
-    planUndoCapture: UndoClickCapture = remember { UndoClickCapture() },
     // The wall's short messages (undo results, "Removed 5 events"), drawn here as on the tasks page.
     transientMessage: String? = null,
     // A short line for the day planner's card (an answer not heard, a change that failed).
@@ -402,7 +401,13 @@ fun CalendarScreen(
 
     // Only the element that has encoder focus shows the coral ring. While focus is in the
     // header or an overlay, the selected day falls back to a neutral outline.
-    val isContentFocused = headerFocus == null && !showSettings && !showTaskPicker && !showEventAction
+    // While the plan's undo toast holds the encoder, nothing else shows focus.
+    var undoFocus by remember { mutableStateOf(UndoFocus()) }
+    val undoToastIds = listOfNotNull(planUndoState?.let { planUndoStopId(it.serial) })
+    val toastHoldsFocus = undoFocus.focusedAmong(undoToastIds) != null
+    val shownHeaderFocus = headerFocus.takeIf { !toastHoldsFocus }
+    val isContentFocused = headerFocus == null && !showSettings && !showTaskPicker && !showEventAction &&
+        !toastHoldsFocus
 
     // Reset voice error focus when entering Error state
     LaunchedEffect(voiceState) {
@@ -427,18 +432,30 @@ fun CalendarScreen(
                 if (!hasSeenPlanDayHint) onDismissPlanDayHint()
                 if (showPastDayNotice) showPastDayNotice = false
 
-                // Plan undo: a turn ends the click-to-undo window for the toast showing, and a
-                // click with no turn since undoes the plan. Overlays that own the encoder come first.
-                if (keyEvent.key in ROTATION_KEYS) planUndoCapture.onRotation(planUndoState?.serial)
+                // Plan undo toast as a focus stop (see UndoFocus): counter-clockwise from where focus
+                // was puts the glow on it, a click there undoes, clockwise goes back. A click
+                // anywhere else is never Undo. Overlays that own the encoder come first.
                 if (planUndoState != null &&
-                    keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar) &&
-                    planUndoCapture.capturesClick(true, planUndoState.serial) &&
                     voiceState is VoiceInputState.Idle &&
                     dayOrganizerState is DayOrganizerState.Idle &&
                     !showSettings && !showTaskPicker && !showEventAction && !isPromotionDraftOpen
                 ) {
-                    onUndoPlanAcceptance()
-                    return@onKeyEvent true
+                    if (keyEvent.key in ROTATION_KEYS) {
+                        val result = undoFocusTurn(
+                            state = undoFocus,
+                            toasts = undoToastIds,
+                            focusKey = headerFocus?.name ?: "grid:${dateCursor.current}:$threeDayCursor",
+                            counterClockwise = isCounterClockwiseKey(keyEvent.key)
+                        )
+                        undoFocus = result.state
+                        if (result.turn != UndoTurn.NOT_HANDLED) return@onKeyEvent true
+                    } else if (keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar) &&
+                        undoFocusClick(undoFocus, undoToastIds) != null
+                    ) {
+                        undoFocus = undoFocus.copy(focused = null)
+                        onUndoPlanAcceptance()
+                        return@onKeyEvent true
+                    }
                 }
 
                 // Voice overlay active — handle encoder navigation
@@ -822,11 +839,11 @@ fun CalendarScreen(
                         headerFocus = CalendarHeaderStop.PAGE_SWITCHER
                         onSwitchPage(if (key == "tasks") 0 else 1)
                     },
-                    modifier = Modifier.wallPillFocus(focused = headerFocus == CalendarHeaderStop.PAGE_SWITCHER)
+                    modifier = Modifier.wallPillFocus(focused = shownHeaderFocus == CalendarHeaderStop.PAGE_SWITCHER)
                 )
                 if (voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
                     VoiceButton(
-                        isFocused = headerFocus == CalendarHeaderStop.VOICE,
+                        isFocused = shownHeaderFocus == CalendarHeaderStop.VOICE,
                         onClick = startUnifiedVoiceWithPermission
                     )
                 }
@@ -845,7 +862,7 @@ fun CalendarScreen(
                     )
                 }
                 CalendarSettingsButton(
-                    isFocused = headerFocus == CalendarHeaderStop.SETTINGS,
+                    isFocused = shownHeaderFocus == CalendarHeaderStop.SETTINGS,
                     onClick = { showSettings = true }
                 )
             }
@@ -865,8 +882,8 @@ fun CalendarScreen(
             selectedCalendarId = selectedCalendarId,
             hasCalendarScope = hasCalendarScope,
             calendarViewMode = calendarViewMode,
-            isPreviousFocused = headerFocus == CalendarHeaderStop.PREVIOUS,
-            isNextFocused = headerFocus == CalendarHeaderStop.NEXT,
+            isPreviousFocused = shownHeaderFocus == CalendarHeaderStop.PREVIOUS,
+            isNextFocused = shownHeaderFocus == CalendarHeaderStop.NEXT,
             onPrevious = { stepPeriod(forward = false) },
             onNext = { stepPeriod(forward = true) }
         )
@@ -880,7 +897,7 @@ fun CalendarScreen(
             ),
             selectedKey = calendarViewMode.name,
             onSelect = { key -> changeViewModeFromHeader(CalendarViewMode.valueOf(key)) },
-            modifier = Modifier.wallPillFocus(focused = headerFocus == CalendarHeaderStop.VIEW_MODE)
+            modifier = Modifier.wallPillFocus(focused = shownHeaderFocus == CalendarHeaderStop.VIEW_MODE)
         )
 
         when {
@@ -1118,6 +1135,7 @@ fun CalendarScreen(
             visible = planUndoState != null,
             overrideMessage = planUndoState?.let { it.message ?: planAddedMessage(it.eventCount) },
             actionLabel = if (planUndoState?.isRetry == true) "Try again" else "Undo",
+            focused = toastHoldsFocus,
             onUndo = onUndoPlanAcceptance,
             onDismiss = onDismissPlanUndo
         )
