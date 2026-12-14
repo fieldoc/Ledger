@@ -223,6 +223,24 @@ class PhoneCaptureViewModel(
                     closeVoiceSheet()
                     startPlanFromTranscript(transcript)
                 }
+                // The planner borrowed the recognizer for one listen. However that listen ends
+                // without an answer (a silent minute, a stop with nothing heard, the time limit),
+                // it is handed back, so the next voice capture reaches the parser.
+                if (plannerHasRecognizer) {
+                    // The state as it is now, not the one this pass was woken for.
+                    val now = voiceCaptureManager.state.value
+                    when (plannerListenEnd(now, planWaiting = dayPlanIsWaitingOnUser())) {
+                        PlannerListenEnd.KEEP_WAITING -> Unit
+                        PlannerListenEnd.HAND_BACK -> returnRecognizerToVoiceParser()
+                        PlannerListenEnd.HAND_BACK_AND_RETURN_TO_PLAN -> {
+                            returnRecognizerToVoiceParser()
+                            voiceCaptureManager.resetToIdle()
+                            _uiState.update {
+                                it.copy(dayPlanNotice = (now as? VoiceInputState.Error)?.message)
+                            }
+                        }
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -230,6 +248,21 @@ class PhoneCaptureViewModel(
                 _uiState.update { it.copy(dayPlanNotice = message) }
             }
         }
+    }
+
+    /** True while the day planner has the recognizer's result pointed at itself. */
+    private var plannerHasRecognizer = false
+
+    /** Hands the recognizer back to the voice parser after the day planner borrowed it. */
+    private fun returnRecognizerToVoiceParser() {
+        plannerHasRecognizer = false
+        configureVoiceParsing()
+    }
+
+    /** A plan to accept or a question to answer is on the sheet, so a failed listen returns to it. */
+    private fun dayPlanIsWaitingOnUser(): Boolean {
+        val state = dayOrganizerCoordinator.state.value
+        return state is DayOrganizerState.PlanReady || state is DayOrganizerState.AwaitingAnswer
     }
 
     /** Points the recognizer's result at the voice parser. The day planner borrows it while it listens. */
@@ -457,6 +490,8 @@ class PhoneCaptureViewModel(
             return
         }
         _uiState.value = _uiState.value.copy(showVoiceSheet = true)
+        // Whatever the day planner borrowed last time goes back before a normal capture starts.
+        returnRecognizerToVoiceParser()
         // Immediately start listening — no redundant "Start Listening" tap
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
@@ -504,7 +539,7 @@ class PhoneCaptureViewModel(
     fun cancelListeningWhenAppStops() {
         if (voiceCaptureManager.state.value !is VoiceInputState.Listening) return
         cancelVoiceInput()
-        configureVoiceParsing()
+        returnRecognizerToVoiceParser()
     }
 
     fun dismissVoiceError() {
@@ -890,11 +925,22 @@ class PhoneCaptureViewModel(
     fun cancelDayPlan() {
         dayOrganizerCoordinator.cancel()
         voiceCaptureManager.cancel()
-        configureVoiceParsing()
+        returnRecognizerToVoiceParser()
         closeDayPlanSheet()
     }
 
+    /**
+     * Cancel on the planner's listening screen while a plan or question is waiting: stops the
+     * listen and goes back to what was on the sheet, instead of dropping the plan.
+     */
+    fun cancelDayPlanListening() {
+        voiceCaptureManager.cancel()
+        returnRecognizerToVoiceParser()
+    }
+
     private fun closeDayPlanSheet() {
+        // Accept, Cancel, Close or a swipe: whatever the planner last borrowed goes back.
+        returnRecognizerToVoiceParser()
         pendingPlanTranscript = null
         _uiState.update { it.copy(showDayPlanSheet = false, dayPlanNeedsCalendar = false, dayPlanNotice = null) }
     }
@@ -913,8 +959,9 @@ class PhoneCaptureViewModel(
         _uiState.update { it.copy(dayPlanNotice = null) }
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
+        plannerHasRecognizer = true
         voiceCaptureManager.rawResultCallback = { rawText ->
-            configureVoiceParsing()
+            returnRecognizerToVoiceParser()
             voiceCaptureManager.resetToIdle()
             onText(rawText)
         }

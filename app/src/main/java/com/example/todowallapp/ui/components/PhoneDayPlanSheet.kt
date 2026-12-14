@@ -79,6 +79,7 @@ fun PhoneDayPlanSheet(
     onTryCalendarAgain: () -> Unit,
     onPlanAnyway: () -> Unit,
     onCancel: () -> Unit,
+    onCancelListening: () -> Unit,
     amplitudeLevel: Float = 0f
 ) {
     if (!visible) return
@@ -90,6 +91,11 @@ fun PhoneDayPlanSheet(
         confirmValueChange = { value -> value != SheetValue.Hidden || !writing }
     )
     val timeFormat = rememberPhoneTimeFormat()
+    // With a plan or a question on the sheet, Cancel on the listening screens goes back to it
+    // instead of dropping it.
+    val somethingWaiting = organizerState is DayOrganizerState.PlanReady ||
+        organizerState is DayOrganizerState.AwaitingAnswer
+    val cancelListening = if (somethingWaiting) onCancelListening else onCancel
 
     ModalBottomSheet(
         onDismissRequest = { if (!writing) onCancel() },
@@ -129,10 +135,10 @@ fun PhoneDayPlanSheet(
                         modifier = Modifier.size(Spacing.xxl * 3)
                     )
                     MainButton("Stop", onStopListening)
-                    TextButton(onClick = onCancel) { Text("Cancel") }
+                    TextButton(onClick = cancelListening) { Text("Cancel") }
                 }
 
-                voiceState is VoiceInputState.Processing -> Waiting("Thinking", onCancel)
+                voiceState is VoiceInputState.Processing -> Waiting("Thinking", cancelListening)
 
                 voiceState is VoiceInputState.Error -> {
                     SheetTitle("Something went wrong")

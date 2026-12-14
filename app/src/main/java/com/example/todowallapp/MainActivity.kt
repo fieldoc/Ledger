@@ -1156,6 +1156,7 @@ private fun PhoneModeContent(
         onTryCalendarAgain = phoneViewModel::retryDayPlanStep,
         onPlanAnyway = phoneViewModel::planDayAnyway,
         onCancel = phoneViewModel::cancelDayPlan,
+        onCancelListening = phoneViewModel::cancelDayPlanListening,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
     )
 }
