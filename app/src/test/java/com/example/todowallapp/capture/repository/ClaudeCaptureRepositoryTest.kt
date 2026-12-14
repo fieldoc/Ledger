@@ -216,6 +216,26 @@ class ClaudeCaptureRepositoryTest {
     }
 
     @Test
+    fun `a voice reply that is not valid JSON is a BadResponse, not an unknown error`() = runBlocking {
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String =
+                    claudeTextResponse("Sure, I added that for you.")
+            }
+        )
+
+        val error = repository.parseVoiceInputV2(
+            apiKey = "test-key",
+            rawText = "buy milk",
+            existingLists = listOf(ExistingListRef("list1", "Home")),
+            todayDate = LocalDate.parse("2026-04-02"),
+            currentTime = LocalTime.of(10, 0)
+        ).exceptionOrNull()
+
+        assertTrue("got $error", error is ClaudeError.BadResponse)
+    }
+
+    @Test
     fun `a subtask id is kept as the target of a complete but dropped as the parent of an add`() = runBlocking {
         fun reply(intent: String) = claudeTextResponse(
             """{"intent": "$intent", "tasks": [{

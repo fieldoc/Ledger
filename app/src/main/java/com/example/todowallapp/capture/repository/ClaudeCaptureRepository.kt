@@ -621,7 +621,25 @@ class ClaudeCaptureRepository(
 
     // ── Response parsers ──────────────────────────────────────────────
 
+    /**
+     * Reads a voice reply. Text that is not the JSON object asked for is a [ClaudeError.BadResponse],
+     * like a reply that stopped on max_tokens, so the user reads "Claude sent something
+     * unexpected" and not "Couldn't reach Claude".
+     */
     private fun parseVoiceResponseJson(
+        rawJson: String,
+        rawTranscript: String,
+        existingLists: List<ExistingListRef>,
+        existingTasks: List<ExistingTaskRef>
+    ): ParsedVoiceResponse = try {
+        readVoiceResponseJson(rawJson, rawTranscript, existingLists, existingTasks)
+    } catch (e: ClaudeError) {
+        throw e
+    } catch (e: RuntimeException) {
+        throw ClaudeError.BadResponse("Voice reply was not usable JSON: ${e.message}")
+    }
+
+    private fun readVoiceResponseJson(
         rawJson: String,
         rawTranscript: String,
         existingLists: List<ExistingListRef>,
