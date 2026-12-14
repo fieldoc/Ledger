@@ -34,6 +34,8 @@ import com.example.todowallapp.capture.repository.CaptureCommitOrchestrator
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.capture.VoiceAddOptions
+import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
 import com.example.todowallapp.capture.repository.PendingCaptureStore
 import com.example.todowallapp.capture.repository.TaskCommitGateway
@@ -462,6 +464,7 @@ class PhoneCaptureViewModel(
     }
 
     fun hideVoiceSheet() {
+        abandonRunningVoiceSave()
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
         voiceCaptureManager.cancel()
@@ -487,6 +490,7 @@ class PhoneCaptureViewModel(
     }
 
     fun cancelVoiceInput() {
+        abandonRunningVoiceSave()
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
         voiceCaptureManager.cancel()
@@ -528,103 +532,156 @@ class PhoneCaptureViewModel(
         // Leave Preview before the first API call, so a second tap cannot save everything twice.
         voiceCaptureManager.setProcessing()
 
+        voiceSaveRunning = true
+        voiceSaveAbandoned = false
         viewModelScope.launch {
-            when (response.intent) {
-                VoiceIntent.ADD -> {
-                    when (val outcome = voiceCommandExecutor.add(response, addOptions)) {
-                        VoiceOutcome.Done -> finishVoiceCommand()
-                        VoiceOutcome.NothingToDo -> voiceCaptureManager.setError(
-                            "Nothing was saved — your task lists haven't loaded yet"
-                        )
-                        is VoiceOutcome.Failed -> {
-                            if (outcome.unsaved.isEmpty()) {
-                                // Every task saved; only a new list could not be made.
-                                finishVoiceCommand()
-                            } else {
-                                // Put the unsaved tasks back on the card so the next tap
-                                // retries just those.
-                                refreshTaskListsWithIndicator()
-                                val total = response.tasks.count { it.title.isNotBlank() }
-                                voiceCaptureManager.showPreview(
-                                    response.copy(
-                                        tasks = outcome.unsaved,
-                                        clarification = "Couldn't save ${outcome.unsaved.size} of $total — tap to try again"
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
+            try {
+                runVoiceSave(response, addOptions)
+            } finally {
+                voiceSaveRunning = false
+                voiceSaveAbandoned = false
+            }
+        }
+    }
 
-                VoiceIntent.COMPLETE -> {
-                    val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
-                        ?: run {
-                            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
-                            return@launch
-                        }
-                    val task = _uiState.value.taskLists.asSequence()
-                        .flatMap { it.tasks.asSequence() }
-                        .firstOrNull { it.id == target.taskId }
-                    voiceCommandExecutor.complete(target, task).fold(
-                        onSuccess = { completion ->
-                            if (completion.nextCopyError != null && task != null) {
-                                _uiState.value = _uiState.value.copy(infoMessage = nextCopyFailedMessage(task))
-                            }
-                            finishVoiceCommand()
-                        },
-                        onFailure = { voiceCaptureManager.setError("Failed to complete task") }
+    /**
+     * True while a confirmed voice command is being saved. A save cannot be stopped half way
+     * (what Google already has cannot be taken back), so Cancel or a swipe during it only marks
+     * it [voiceSaveAbandoned]: it finishes, and says how it went in a snackbar, or opens a draft of
+     * what did not save, instead of acting on a sheet he has already left.
+     */
+    private var voiceSaveRunning = false
+    private var voiceSaveAbandoned = false
+
+    private fun abandonRunningVoiceSave() {
+        if (voiceSaveRunning) voiceSaveAbandoned = true
+    }
+
+    /** The command saved: closes the sheet, or says so in a snackbar if he left it during the save. */
+    private fun finishVoiceSave(response: ParsedVoiceResponse) {
+        if (!voiceSaveAbandoned) {
+            finishVoiceCommand()
+            return
+        }
+        refreshTaskListsWithIndicator()
+        val message = voiceFinishedAfterCancelMessage(response.intent, response.tasks.firstOrNull()?.dueDate)
+        // A warning already waiting (the next copy of a repeating task) is the more useful line.
+        _uiState.update { if (it.infoMessage == null) it.copy(infoMessage = message) else it }
+    }
+
+    /** The command failed: an error on the sheet, or a snackbar if he left the sheet during the save. */
+    private fun voiceSaveFailed(message: String) {
+        if (!voiceSaveAbandoned) {
+            voiceCaptureManager.setError(message)
+        } else {
+            _uiState.update { it.copy(infoMessage = message) }
+        }
+    }
+
+    private suspend fun runVoiceSave(response: ParsedVoiceResponse, addOptions: VoiceAddOptions) {
+        when (response.intent) {
+            VoiceIntent.ADD -> {
+                when (val outcome = voiceCommandExecutor.add(response, addOptions)) {
+                    VoiceOutcome.Done -> finishVoiceSave(response)
+                    VoiceOutcome.NothingToDo -> voiceSaveFailed(
+                        "Nothing was saved — your task lists haven't loaded yet"
                     )
-                }
-
-                VoiceIntent.DELETE -> {
-                    val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
-                        ?: run {
-                            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
-                            return@launch
-                        }
-                    when (voiceCommandExecutor.delete(target)) {
-                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to delete task")
-                        else -> finishVoiceCommand()
-                    }
-                }
-
-                VoiceIntent.RESCHEDULE -> {
-                    // Same write as the wall's reschedule, through the shared executor.
-                    val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
-                        ?: run {
-                            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
-                            return@launch
-                        }
-                    val dueDate = response.tasks.firstOrNull()?.dueDate
-                    when (voiceCommandExecutor.reschedule(target, dueDate)) {
-                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to reschedule task")
-                        else -> {
-                            finishVoiceCommand()
-                            _uiState.update { it.copy(infoMessage = voiceRescheduleMessage(dueDate)) }
+                    is VoiceOutcome.Failed -> {
+                        if (outcome.unsaved.isEmpty()) {
+                            // Every task saved; only a new list could not be made.
+                            finishVoiceSave(response)
+                        } else {
+                            // The unsaved tasks come back as a draft, so the next tap retries
+                            // just those. Where depends on whether he is still on the sheet.
+                            refreshTaskListsWithIndicator()
+                            val total = response.tasks.count { it.title.isNotBlank() }
+                            val retryDraft = response.copy(
+                                tasks = outcome.unsaved,
+                                clarification = "Couldn't save ${outcome.unsaved.size} of $total — tap to try again"
+                            )
+                            when (placeUnsavedVoiceItems(voiceSaveAbandoned, voiceCaptureManager.state.value)) {
+                                UnsavedPlacement.STAY_ON_SHEET -> voiceCaptureManager.showPreview(retryDraft)
+                                UnsavedPlacement.REOPEN_DRAFT -> {
+                                    _uiState.update { it.copy(showVoiceSheet = true) }
+                                    voiceCaptureManager.showPreview(retryDraft)
+                                }
+                                UnsavedPlacement.SNACKBAR -> _uiState.update {
+                                    it.copy(infoMessage = voiceUnsavedMessage(outcome.unsaved.map { task -> task.title }, total))
+                                }
+                            }
                         }
                     }
                 }
+            }
 
-                VoiceIntent.QUERY -> {
-                    closeVoiceSheet()
+            VoiceIntent.COMPLETE -> {
+                val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                    ?: run {
+                        voiceSaveFailed("Couldn't tell which task you meant — try its name again")
+                        return
+                    }
+                val task = _uiState.value.taskLists.asSequence()
+                    .flatMap { it.tasks.asSequence() }
+                    .firstOrNull { it.id == target.taskId }
+                voiceCommandExecutor.complete(target, task).fold(
+                    onSuccess = { completion ->
+                        if (completion.nextCopyError != null && task != null) {
+                            _uiState.value = _uiState.value.copy(infoMessage = nextCopyFailedMessage(task))
+                        }
+                        finishVoiceSave(response)
+                    },
+                    onFailure = { voiceSaveFailed("Failed to complete task") }
+                )
+            }
+
+            VoiceIntent.DELETE -> {
+                val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                    ?: run {
+                        voiceSaveFailed("Couldn't tell which task you meant — try its name again")
+                        return
+                    }
+                when (voiceCommandExecutor.delete(target)) {
+                    is VoiceOutcome.Failed -> voiceSaveFailed("Failed to delete task")
+                    else -> finishVoiceSave(response)
                 }
+            }
 
-                VoiceIntent.AMEND -> {
-                    when (voiceCommandExecutor.amend(response, addOptions)) {
-                        is VoiceOutcome.Done -> finishVoiceCommand()
-                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to save task")
-                        is VoiceOutcome.NothingToDo ->
-                            voiceCaptureManager.setError("Nothing was saved — try again")
+            VoiceIntent.RESCHEDULE -> {
+                // Same write as the wall's reschedule, through the shared executor.
+                val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                    ?: run {
+                        voiceSaveFailed("Couldn't tell which task you meant — try its name again")
+                        return
+                    }
+                val dueDate = response.tasks.firstOrNull()?.dueDate
+                when (voiceCommandExecutor.reschedule(target, dueDate)) {
+                    is VoiceOutcome.Failed -> voiceSaveFailed("Failed to reschedule task")
+                    else -> {
+                        val leftTheSheet = voiceSaveAbandoned
+                        finishVoiceSave(response)
+                        if (!leftTheSheet) _uiState.update { it.copy(infoMessage = voiceRescheduleMessage(dueDate)) }
                     }
                 }
+            }
 
-                VoiceIntent.DAY_PLAN -> {
-                    // Normally handed to the planner as soon as the parse returns (see init);
-                    // this covers a confirm that gets here first.
-                    val transcript = response.rawTranscript
-                    closeVoiceSheet()
-                    startPlanFromTranscript(transcript)
+            VoiceIntent.QUERY -> {
+                closeVoiceSheet()
+            }
+
+            VoiceIntent.AMEND -> {
+                when (voiceCommandExecutor.amend(response, addOptions)) {
+                    is VoiceOutcome.Done -> finishVoiceSave(response)
+                    is VoiceOutcome.Failed -> voiceSaveFailed("Failed to save task")
+                    is VoiceOutcome.NothingToDo -> voiceSaveFailed("Nothing was saved — try again")
                 }
+            }
+
+            VoiceIntent.DAY_PLAN -> {
+                // Normally handed to the planner as soon as the parse returns (see init);
+                // this covers a confirm that gets here first.
+                val transcript = response.rawTranscript
+                closeVoiceSheet()
+                startPlanFromTranscript(transcript)
             }
         }
     }
@@ -1023,7 +1080,7 @@ class PhoneCaptureViewModel(
     }
 
     fun dismissParsedCapture() {
-        _uiState.value = _uiState.value.copy(parsedCapture = null, error = null)
+        _uiState.value = _uiState.value.copy(parsedCapture = null, error = null, isCommittingCapture = false)
         lastCapturedImageBytes = null
     }
 
@@ -1081,7 +1138,14 @@ class PhoneCaptureViewModel(
 
     fun commitParsedCapture() {
         val parsed = _uiState.value.parsedCapture ?: return
-        val existingLists = _uiState.value.taskLists.map { ExistingListRef(it.taskList.id, it.taskList.title) }
+        // A list a failed save already made is not in the loaded lists yet; it is named here so
+        // trying again saves into it instead of making it a second time.
+        val loaded = _uiState.value.taskLists.map { ExistingListRef(it.taskList.id, it.taskList.title) }
+        val madeAlready = parsed.lists
+            .filter { it.target == ListTarget.EXISTING && it.existingListId != null }
+            .map { ExistingListRef(it.existingListId!!, it.name) }
+            .filter { made -> loaded.none { it.id == made.id } }
+        val existingLists = loaded + madeAlready
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
@@ -1089,34 +1153,48 @@ class PhoneCaptureViewModel(
                 error = null,
                 infoMessage = null
             )
-            val summary = suspendRunCatching {
-                commitOrchestrator.commit(parsed, existingLists)
-            }
-
-            summary.fold(
-                onSuccess = { commit ->
-                    onCommitSucceeded(commit)
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isCommittingCapture = false,
-                        error = "Failed to commit tasks: ${error.message ?: error.javaClass.simpleName}"
-                    )
+            try {
+                val summary = suspendRunCatching {
+                    commitOrchestrator.commit(parsed, existingLists)
                 }
-            )
+
+                summary.fold(
+                    onSuccess = { commit ->
+                        onCommitSucceeded(commit)
+                    },
+                    onFailure = { error ->
+                        _uiState.value = _uiState.value.copy(
+                            isCommittingCapture = false,
+                            error = "Couldn't add the tasks. Check your connection and try again."
+                        )
+                    }
+                )
+            } finally {
+                // However this ends, the "Adding tasks" spinner does not stay on.
+                if (_uiState.value.isCommittingCapture) {
+                    _uiState.update { it.copy(isCommittingCapture = false) }
+                }
+            }
         }
     }
 
     private fun onCommitSucceeded(summary: CaptureCommitSummary) {
-        val createdListsText = if (summary.createdLists.isEmpty()) {
-            "0 lists"
-        } else {
-            "${summary.createdLists.size} lists"
-        }
-        val failureText = if (summary.failures.isEmpty()) {
-            ""
-        } else {
-            ", ${summary.failures.size} failed"
+        val unsavedCount = countDraftTasks(summary.unsaved)
+        val message = photoCommitMessage(
+            createdTasks = summary.createdTasksCount,
+            createdLists = summary.createdLists.size,
+            unsavedTasks = unsavedCount
+        )
+        if (unsavedCount > 0) {
+            // What did not save goes back on the review card, so nothing is lost. The scan stays
+            // in the retry store until everything from it is in.
+            _uiState.value = _uiState.value.copy(
+                isCommittingCapture = false,
+                parsedCapture = ParsedCapture(lists = summary.unsaved),
+                infoMessage = message
+            )
+            refreshTaskListsWithIndicator()
+            return
         }
 
         val pendingId = activePendingCaptureId
@@ -1129,7 +1207,7 @@ class PhoneCaptureViewModel(
         _uiState.value = _uiState.value.copy(
             isCommittingCapture = false,
             parsedCapture = null,
-            infoMessage = "Added ${summary.createdTasksCount} tasks, $createdListsText$failureText"
+            infoMessage = message
         )
         refreshTaskListsWithIndicator()
     }
