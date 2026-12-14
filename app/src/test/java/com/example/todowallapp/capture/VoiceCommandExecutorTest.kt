@@ -412,6 +412,50 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
+    fun `the summary says where each saved item went`() = runTest {
+        val summary = VoiceAddSummary()
+
+        calendarExecutor.add(
+            response(
+                VoiceIntent.ADD,
+                item("Milk", targetListId = "work"),
+                item("Eggs", targetListId = "work"),
+                item("Call mom"),
+                timed("Dentist")
+            ),
+            options().copy(calendarAvailable = true),
+            summary
+        )
+
+        val titles = mapOf("work" to "Errands", "default" to "Home")
+        assertEquals("Added 2 to Errands, 1 to Home, 1 to calendar", voiceAddMessage(summary) { titles[it] })
+    }
+
+    @Test
+    fun `the summary counts a new list by its name and leaves out what failed`() = runTest {
+        val summary = VoiceAddSummary()
+        tasks.failCreateTask = IOException("offline")
+
+        executor.add(response(VoiceIntent.ADD, item("Milk", newListName = "Camping")), options(), summary)
+        assertNull(voiceAddMessage(summary) { null })
+
+        tasks.failCreateTask = null
+        executor.add(response(VoiceIntent.ADD, item("Tent", newListName = "Camping")), options(), summary)
+        assertEquals("Added 1 to Camping", voiceAddMessage(summary) { null })
+    }
+
+    @Test
+    fun `the message is shortened when items went to more than three places`() {
+        val summary = VoiceAddSummary().apply {
+            tasksPerList["a"] = 2
+            tasksPerList["b"] = 1
+            tasksPerList["c"] = 1
+            events = 1
+        }
+        assertEquals("Added 5 across 4 places", voiceAddMessage(summary) { it })
+    }
+
+    @Test
     fun `an event goes to the calendar in the options, and to primary when none is given`() = runTest {
         calendarExecutor.add(
             response(VoiceIntent.ADD, timed("Dentist")),

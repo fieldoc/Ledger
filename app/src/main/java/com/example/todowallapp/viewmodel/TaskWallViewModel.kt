@@ -24,6 +24,8 @@ import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.capture.VoiceCommandExecutor
 import com.example.todowallapp.capture.completeWithNextCopy
 import com.example.todowallapp.capture.undoCompletionWithCopy
+import com.example.todowallapp.capture.voiceAddMessage
+import com.example.todowallapp.capture.VoiceAddSummary
 import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.repository.ExistingListRef
@@ -1228,10 +1230,16 @@ class TaskWallViewModel(
     )
 
     private suspend fun addTasksFromVoice(response: ParsedVoiceResponse, overrideListId: String?) {
-        when (val outcome = voiceCommandExecutor.add(response, voiceAddOptions(overrideListId))) {
+        val summary = VoiceAddSummary()
+        when (val outcome = voiceCommandExecutor.add(response, voiceAddOptions(overrideListId), summary)) {
             VoiceOutcome.Done -> {
                 finishVoiceCommand()
                 refresh()
+                // One calm line saying where things went, since the folder may be closed and
+                // an event is on another page.
+                val lists = _uiState.value.allTaskLists
+                voiceAddMessage(summary) { id -> lists.firstOrNull { it.taskList.id == id }?.taskList?.title }
+                    ?.let(::setTransientMessage)
                 // An item with a clock time was saved as an event, so the calendar page
                 // needs it too.
                 if (_uiState.value.hasCalendarScope && response.tasks.any { it.startTime != null }) {

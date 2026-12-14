@@ -65,6 +65,45 @@ data class VoiceAddOptions(
 )
 
 /**
+ * Where an ADD put what it saved, for the one calm line the wall shows afterwards. Pass one to
+ * [VoiceCommandExecutor.add]; it counts only what was really created.
+ */
+class VoiceAddSummary {
+    /** Tasks created per list id, in the order the lists were first used. */
+    val tasksPerList: MutableMap<String, Int> = linkedMapOf()
+
+    /** Names of the lists this ADD made, by list id (they are not on screen yet). */
+    val createdListNames: MutableMap<String, String> = mutableMapOf()
+
+    /** Calendar events created. */
+    var events: Int = 0
+
+    internal fun taskSaved(listId: String) {
+        tasksPerList[listId] = (tasksPerList[listId] ?: 0) + 1
+    }
+}
+
+/**
+ * The line shown after a voice add, such as "Added 2 to Errands, 1 to calendar". [titleOf]
+ * gives a list's name from its id (null when unknown). More than three places is shortened to
+ * a count so the line stays short.
+ */
+fun voiceAddMessage(summary: VoiceAddSummary, titleOf: (String) -> String?): String? {
+    val parts = buildList {
+        summary.tasksPerList.forEach { (listId, count) ->
+            val title = summary.createdListNames[listId] ?: titleOf(listId) ?: "your tasks"
+            add(count to title)
+        }
+        if (summary.events > 0) add(summary.events to "calendar")
+    }
+    if (parts.isEmpty()) return null
+    if (parts.size > 3) {
+        return "Added ${parts.sumOf { it.first }} across ${parts.size} places"
+    }
+    return "Added " + parts.joinToString(", ") { (count, title) -> "$count to $title" }
+}
+
+/**
  * Runs the Tasks API side of a voice command for both the wall and phone ViewModels, and
  * the one Calendar write: an added item that was given a clock time becomes an event.
  *
@@ -120,7 +159,11 @@ class VoiceCommandExecutor(
      * When not one task was created and nothing failed, the outcome is
      * [VoiceOutcome.NothingToDo], never Done: the caller must not tell the user it saved.
      */
-    suspend fun add(draft: ParsedVoiceResponse, options: VoiceAddOptions): VoiceOutcome {
+    suspend fun add(
+        draft: ParsedVoiceResponse,
+        options: VoiceAddOptions,
+        summary: VoiceAddSummary? = null,
+    ): VoiceOutcome {
         val response = draft.withNewListOfferApplied()
         var firstError: Throwable? = null
         var anyFailed = false
@@ -156,7 +199,10 @@ class VoiceCommandExecutor(
                     endDateTime = startAt.plus(DEFAULT_EVENT_LENGTH),
                     calendarId = options.calendarId ?: CalendarRepository.PRIMARY_CALENDAR_ID
                 )
-                    .onSuccess { savedCount++ }
+                    .onSuccess {
+                        savedCount++
+                        summary?.let { s -> s.events++ }
+                    }
                     .onFailure {
                         recordFailure(it)
                         unsaved += task
@@ -170,6 +216,7 @@ class VoiceCommandExecutor(
                     createdLists[name] ?: tasks.createTaskList(name).fold(
                         onSuccess = { created ->
                             createdLists[name] = created.id
+                            summary?.createdListNames?.put(created.id, name)
                             created.id
                         },
                         onFailure = {
@@ -189,7 +236,10 @@ class VoiceCommandExecutor(
             if (parent == null && parentKey != null) {
                 // No such task yet: make it once, in the list chosen for the child.
                 parent = tasks.createTask(taskListId = chosenListId, title = task.sharedParentName.orEmpty().trim()).fold(
-                    onSuccess = { created -> VoiceParent(created.id, chosenListId) },
+                    onSuccess = { created ->
+                        summary?.taskSaved(chosenListId)
+                        VoiceParent(created.id, chosenListId)
+                    },
                     onFailure = {
                         recordFailure(it)
                         null
@@ -217,6 +267,7 @@ class VoiceCommandExecutor(
             createTask(listId, task, parentId)
                 .onSuccess { created ->
                     savedCount++
+                    summary?.taskSaved(listId)
                     if (parentId == null) {
                         // Later children that name this task as their parent reuse it.
                         createdParents.putIfAbsent(
