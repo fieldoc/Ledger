@@ -219,7 +219,8 @@ class VoiceCaptureManager(private val context: Context) {
     }
 
     private fun restartRecognizer() {
-        mainHandler.removeCallbacks(timeoutRunnable)
+        // The 120 s cap ([timeoutRunnable]) is posted once, in startListening(), and is not
+        // touched here: restarting a segment must not give the session more time.
         // Keep streams muted across the restart — the session is still active,
         // so any early unmute lets the next segment-end chime play and the user
         // perceives it as being cut off. Unmute only when listening truly ends
@@ -235,7 +236,6 @@ class VoiceCaptureManager(private val context: Context) {
         newRecognizer.setRecognitionListener(listener)
         speechRecognizer = newRecognizer
         newRecognizer.startListening(buildSpeechIntent())
-        mainHandler.postDelayed(timeoutRunnable, LISTENING_TIMEOUT_MS)
     }
 
     /**
@@ -381,7 +381,6 @@ class VoiceCaptureManager(private val context: Context) {
 
                 override fun onResults(results: Bundle?) {
                     if (stale()) return
-                    mainHandler.removeCallbacks(timeoutRunnable)
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -433,6 +432,7 @@ class VoiceCaptureManager(private val context: Context) {
 
             speechRecognizer?.setRecognitionListener(activeListener)
             speechRecognizer?.startListening(buildSpeechIntent())
+            // One timer for the whole session, started here and never re-armed.
             mainHandler.postDelayed(timeoutRunnable, LISTENING_TIMEOUT_MS)
             // Start idle check polling
             mainHandler.postDelayed(idleCheckRunnable, IDLE_CHECK_INTERVAL_MS)
