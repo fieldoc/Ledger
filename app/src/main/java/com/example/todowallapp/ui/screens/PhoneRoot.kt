@@ -80,7 +80,7 @@ internal fun countLabel(count: Int, one: String, many: String): String =
  *
  * Completing a task offers Undo in the snackbar for as long as the ViewModel keeps the undo open (5 s),
  * and so does accepting a day plan (8 s);
- * info messages show there too.
+ * info messages show there too, and an error shows there on the Lists and Settings tabs (on Today it is a card).
  *
  * Each tab keeps its state while the app is open: an opened list stays open and every tab keeps its
  * scroll position when the user moves to another tab and back. Tapping the Lists tab while it is
@@ -191,6 +191,16 @@ fun PhoneRoot(
         if (infoMessage != null) {
             scope.launch { snackbar.showSnackbar(infoMessage) }
             currentDismissMessage()
+        }
+    }
+
+    // An error (a failed delete, a scan that would not read) is a card on Today. On the other tabs
+    // there is no card, so it shows as a snackbar there, where he is looking when it happens.
+    val error = uiState.error
+    val currentTab by rememberUpdatedState(tab)
+    LaunchedEffect(error) {
+        if (error != null && currentTab != PhoneTab.TODAY) {
+            scope.launch { snackbar.showSnackbar(error) }
         }
     }
 
