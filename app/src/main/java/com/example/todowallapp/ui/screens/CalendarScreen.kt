@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -236,6 +237,9 @@ fun CalendarScreen(
     var showEventAction by remember { mutableStateOf(false) }
     var eventActionTarget by remember { mutableStateOf<CalendarEvent?>(null) }
     var eventActionFocus by remember { mutableIntStateOf(0) }
+    // When an encoder click opened the event menu, so the tail of that click (a double press)
+    // cannot run its first row, "Complete task".
+    var eventMenuOpenedAtMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var voicePreviewFocus by remember { mutableIntStateOf(0) }
     var voiceErrorFocus by remember { mutableIntStateOf(0) } // 0=Retry, 1=Dismiss
 
@@ -623,6 +627,8 @@ fun CalendarScreen(
                             return@onKeyEvent true
                         }
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
+                            val sinceOpenMs = keyEvent.nativeKeyEvent.eventTime - eventMenuOpenedAtMs
+                            if (sinceOpenMs in 0 until DOUBLE_CLICK_WINDOW_MS) return@onKeyEvent true
                             val target = actionTarget
                             when (eventActionFocus) {
                                 0 -> target.sourceTaskId?.let { onCompletePromotedTask(it) }
@@ -743,6 +749,16 @@ fun CalendarScreen(
                             ?.getOrNull(threeDaySlotIndex)
                         if (slot != null && slot.events.isEmpty()) {
                             openTaskPicker(slot.start)
+                        } else {
+                            // A scheduled task on this row opens its menu (Complete, Reschedule,
+                            // Remove, Cancel), as a tap on the block does. An ordinary event has
+                            // no menu.
+                            slot?.events?.firstOrNull { it.isPromotedTask }?.let { event ->
+                                eventActionTarget = event
+                                eventActionFocus = 0
+                                showEventAction = true
+                                eventMenuOpenedAtMs = keyEvent.nativeKeyEvent.eventTime
+                            }
                         }
                     } else {
                         return@onKeyEvent false
