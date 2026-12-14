@@ -112,6 +112,7 @@ import com.example.todowallapp.ui.components.TaskDetailOverlay
 import com.example.todowallapp.ui.components.ViewSwitcherOption
 import com.example.todowallapp.ui.components.ViewSwitcherPill
 import com.example.todowallapp.ui.components.SettingsPanel
+import com.example.todowallapp.ui.components.TransientMessageToast
 import com.example.todowallapp.ui.components.UndoToast
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.utils.AppHapticPattern
@@ -1822,34 +1823,8 @@ internal fun TaskWallScreen(
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Transient message toast
-            AnimatedVisibility(
-                visible = transientMessage != null,
-                enter = fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 2 },
-                exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { it / 2 }
-            ) {
-                transientMessage?.let { message ->
-                    // The gap lives inside the animated content so it leaves with the toast.
-                    Box(modifier = Modifier.padding(bottom = ToastStackGap)) {
-                        Box(
-                            modifier = Modifier
-                                .background(
-                                    colors.surfaceCard.copy(alpha = 0.95f),
-                                    MaterialTheme.shapes.medium
-                                )
-                                .padding(horizontal = 20.dp, vertical = 12.dp)
-                        ) {
-                            Text(
-                                message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
+            // Transient message toast. The calendar page draws the same one.
+            TransientMessageToast(message = transientMessage, bottomGap = ToastStackGap)
 
             // Plan undo toast — above the task undo toast
             UndoToast(

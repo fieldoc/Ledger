@@ -54,6 +54,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.planAddedMessage
+import com.example.todowallapp.ui.components.TransientMessageToast
 import com.example.todowallapp.ui.components.UndoToast
 import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.capture.visibleNewListOffer
@@ -192,7 +193,9 @@ fun CalendarScreen(
     planUndoState: TaskWallViewModel.PlanUndoState? = null,
     onUndoPlanAcceptance: () -> Unit = {},
     onDismissPlanUndo: () -> Unit = {},
-    planUndoCapture: UndoClickCapture = remember { UndoClickCapture() }
+    planUndoCapture: UndoClickCapture = remember { UndoClickCapture() },
+    // The wall's short messages (undo results, "Removed 5 events"), drawn here as on the tasks page.
+    transientMessage: String? = null
 ) {
     val startDayOrganizerWithPermission = rememberMicPermissionAction(
         onGranted = onStartDayOrganizer,
@@ -1094,6 +1097,7 @@ fun CalendarScreen(
             .padding(bottom = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        TransientMessageToast(message = transientMessage)
         UndoToast(
             visible = planUndoState != null,
             overrideMessage = planUndoState?.let { it.message ?: planAddedMessage(it.eventCount) },

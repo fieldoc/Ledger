@@ -830,6 +830,7 @@ private fun WallModeContent(
                         onUndoPlanAcceptance = { viewModel.undoPlanAcceptance() },
                         onDismissPlanUndo = { viewModel.dismissPlanUndo() },
                         planUndoCapture = planUndoCapture,
+                        transientMessage = uiState.transientMessage,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
