@@ -1983,65 +1983,78 @@ class TaskWallViewModel(
         }
     }
 
+    /** True from the Confirm press until the create call returns, so a second press adds nothing. */
+    private var promotionConfirmInFlight = false
+
     fun confirmPromotion() {
         val draft = _uiState.value.promotionDraft ?: return
+        if (promotionConfirmInFlight) return
+        promotionConfirmInFlight = true
         viewModelScope.launch {
-            if (_uiState.value.authState !is AuthState.Authenticated) return@launch
-            if (!_uiState.value.hasCalendarScope) {
-                _uiState.update { it.copy(
-                    calendarError = "Calendar access needed - press Enter to grant",
-                    promotionDraft = null
-                ) }
-                return@launch
+            try {
+                confirmPromotionInternal(draft)
+            } finally {
+                promotionConfirmInFlight = false
             }
-
-            _uiState.update { it.copy(isCalendarLoading = true, calendarError = null) }
-
-            val result = calendarRepository.createEvent(
-                task = draft.task,
-                startDateTime = draft.startDateTime,
-                endDateTime = draft.endDateTime,
-                calendarId = draft.calendarId
-            )
-
-            result.fold(
-                onSuccess = { event ->
-                    loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
-                    _uiState.update { state ->
-                        val updatedScheduleMap = state.scheduledTaskEventIds.toMutableMap()
-                        updatedScheduleMap[draft.task.id] = event.id
-                        val updatedScheduleTimes = state.scheduledTaskTimes.toMutableMap()
-                        updatedScheduleTimes[draft.task.id] = draft.startDateTime
-                        promotionAnchor = PromotionAnchor(
-                            previousEventTitle = event.title,
-                            endsAt = event.endDateTime ?: draft.endDateTime
-                        )
-                        state.copy(
-                            promotionDraft = null,
-                            scheduledTaskEventIds = updatedScheduleMap,
-                            scheduledTaskTimes = updatedScheduleTimes,
-                            promotionSuccessMessage = "Scheduled \"${draft.task.title}\" at ${
-                                draft.startDateTime.format(promotionTimeFormatter)
-                            }"
-                        )
-                    }
-                    schedulePromotionAnchorExpiry()
-                },
-                onFailure = { error ->
-                    if (isCalendarForbidden(error)) {
-                        handleCalendarForbidden(error)
-                        return@fold
-                    }
-                    val message = error.message?.let { ": $it" } ?: ""
-                    _uiState.update { it.copy(
-                        promotionDraft = null,
-                        isCalendarLoading = false,
-                        promotionSuccessMessage = null,
-                        calendarError = "Failed to create calendar event${message}"
-                    ) }
-                }
-            )
         }
+    }
+
+    private suspend fun confirmPromotionInternal(draft: PromotionDraft) {
+        if (_uiState.value.authState !is AuthState.Authenticated) return
+        if (!_uiState.value.hasCalendarScope) {
+            _uiState.update { it.copy(
+                calendarError = "Calendar access needed - press Enter to grant",
+                promotionDraft = null
+            ) }
+            return
+        }
+
+        _uiState.update { it.copy(isCalendarLoading = true, calendarError = null) }
+
+        val result = calendarRepository.createEvent(
+            task = draft.task,
+            startDateTime = draft.startDateTime,
+            endDateTime = draft.endDateTime,
+            calendarId = draft.calendarId
+        )
+
+        result.fold(
+            onSuccess = { event ->
+                loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
+                _uiState.update { state ->
+                    val updatedScheduleMap = state.scheduledTaskEventIds.toMutableMap()
+                    updatedScheduleMap[draft.task.id] = event.id
+                    val updatedScheduleTimes = state.scheduledTaskTimes.toMutableMap()
+                    updatedScheduleTimes[draft.task.id] = draft.startDateTime
+                    promotionAnchor = PromotionAnchor(
+                        previousEventTitle = event.title,
+                        endsAt = event.endDateTime ?: draft.endDateTime
+                    )
+                    state.copy(
+                        promotionDraft = null,
+                        scheduledTaskEventIds = updatedScheduleMap,
+                        scheduledTaskTimes = updatedScheduleTimes,
+                        promotionSuccessMessage = "Scheduled \"${draft.task.title}\" at ${
+                            draft.startDateTime.format(promotionTimeFormatter)
+                        }"
+                    )
+                }
+                schedulePromotionAnchorExpiry()
+            },
+            onFailure = { error ->
+                if (isCalendarForbidden(error)) {
+                    handleCalendarForbidden(error)
+                    return@fold
+                }
+                val message = error.message?.let { ": $it" } ?: ""
+                _uiState.update { it.copy(
+                    promotionDraft = null,
+                    isCalendarLoading = false,
+                    promotionSuccessMessage = null,
+                    calendarError = "Failed to create calendar event${message}"
+                ) }
+            }
+        )
     }
 
     fun clearPromotionSuccessMessage() {

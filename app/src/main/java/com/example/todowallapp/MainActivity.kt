@@ -942,12 +942,14 @@ private fun WallModeContent(
                     isAdjusting = promotionIsAdjusting
                 ),
                 onFocusRow = { row ->
-                    promotionFocusRow = row.coerceIn(0, 3)
+                    promotionFocusRow = row.coerceIn(0, 4)
                     promotionIsAdjusting = false
                 },
-                onAdjustDuration = { viewModel.cyclePromotionDuration(forward = true) },
-                onAdjustStartTime = { viewModel.shiftPromotionStartByMinutes(15) },
-                onAdjustCalendar = { viewModel.cyclePromotionCalendar(forward = true) },
+                onAdjustDuration = { forward -> viewModel.cyclePromotionDuration(forward = forward) },
+                onAdjustStartTime = { forward ->
+                    viewModel.shiftPromotionStartByMinutes(if (forward) 15 else -15)
+                },
+                onAdjustCalendar = { forward -> viewModel.cyclePromotionCalendar(forward = forward) },
                 onToggleAdjusting = { promotionIsAdjusting = !promotionIsAdjusting },
                 onConfirm = {
                     promotionIsAdjusting = false

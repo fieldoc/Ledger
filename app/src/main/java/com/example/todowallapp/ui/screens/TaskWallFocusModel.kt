@@ -178,6 +178,24 @@ class UndoClickCapture {
         toastVisible && turnedAwayFrom != shownSerial
 }
 
+/**
+ * Lets one click through and swallows a second press that follows within [windowMs]. For
+ * one-shot saving or destructive rows that are not task clicks (the schedule sheet's Confirm,
+ * Settings' sign out), where a double press must not run the action twice. Each swallowed press
+ * extends the window, so the tail of a fast burst is all dropped. No Compose, no clock: callers
+ * pass the time.
+ */
+internal class OneShotClickGuard(private val windowMs: Long = DOUBLE_CLICK_WINDOW_MS) {
+    private var lastPressMs: Long = Long.MIN_VALUE
+
+    /** True when this press should act; false when it is the second half of a double press. */
+    fun accept(nowMs: Long): Boolean {
+        val tooSoon = lastPressMs != Long.MIN_VALUE && nowMs - lastPressMs < windowMs
+        lastPressMs = nowMs
+        return !tooSoon
+    }
+}
+
 /** [currentHour] is a parameter so tests can pin the clock; production callers use the default. */
 internal fun isInSleepSchedule(startHour: Int, endHour: Int, currentHour: Int = LocalTime.now().hour): Boolean {
     return if (startHour > endHour) {

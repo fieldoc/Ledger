@@ -53,6 +53,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.ThemeMode
+import com.example.todowallapp.ui.screens.OneShotClickGuard
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.ui.theme.LocalWallColors
 import kotlinx.coroutines.delay
@@ -251,7 +252,12 @@ fun SettingsPanel(
         onSyncIntervalChange(next)
     }
 
+    // The two rows below ask for a deliberate second click. A fast double press is one gesture,
+    // so its second half must not count as that confirmation.
+    val confirmGuard = remember { OneShotClickGuard() }
+
     fun triggerSwitchMode() {
+        if (!confirmGuard.accept(System.currentTimeMillis())) return
         if (switchModeConfirmPending) {
             switchModeConfirmPending = false
             onSwitchMode()
@@ -262,6 +268,7 @@ fun SettingsPanel(
     }
 
     fun triggerSignOut() {
+        if (!confirmGuard.accept(System.currentTimeMillis())) return
         if (signOutConfirmPending) {
             signOutConfirmPending = false
             onSignOut()
