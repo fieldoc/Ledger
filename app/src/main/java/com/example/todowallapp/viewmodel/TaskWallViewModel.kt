@@ -174,8 +174,8 @@ class TaskWallViewModel(
     private var undoTimeoutJob: Job? = null
     private var undoSerial = 0L
     // The next occurrence a completion made, by the id of the task completed, so Undo can delete
-    // it. Touched on the main thread only.
-    private val nextCopies = HashMap<String, String>()
+    // it. Kept only while that completion's Undo is on offer. Touched on the main thread only.
+    private val nextCopies = NextCopyLedger()
     // The last failure message from something the user did. A sync does not wipe it; the error
     // badge clears it after 10 s.
     private var actionError: String? = null
@@ -957,7 +957,7 @@ class TaskWallViewModel(
                     inFlightChanges.end(task.id)
                     // Not drawn done if an Undo is already waiting: it has put the task back.
                     if (task.id !in undoWaiting) applyTaskUpdate(task.id) { completion.serverTask }
-                    completion.nextCopy?.let { nextCopies[task.id] = it.id }
+                    rememberNextCopy(task.id, completion.nextCopy?.id)
                 }
                 saved.onFailure { inFlightChanges.end(task.id) }
                 saved
@@ -979,6 +979,7 @@ class TaskWallViewModel(
                 // Revert on failure
                 applyTaskUpdate(task.id) { task }
                 _undoState.value = null
+                nextCopies.forgetExcept(undoWaiting)
                 undoTimeoutJob?.cancel()
                 if (retryAfterAuthFailure(error)) return@launch
                 reportActionFailure(
@@ -1041,7 +1042,7 @@ class TaskWallViewModel(
             // Waits for the completion's own save when it is still on its way, so this one is
             // sent after it. The copy that completion made is known only once it has finished.
             val result = taskSaves.withLock(original.id) {
-                val copyId = nextCopies.remove(original.id)
+                val copyId = nextCopies.take(original.id)
                 copyId?.let { inFlightChanges.begin(it) }
                 applyTaskUpdate(original.id) { restored }
                 undoWaiting -= original.id
@@ -1072,12 +1073,26 @@ class TaskWallViewModel(
 
     /** Shows the undo snackbar for [task] and hides it again after [UNDO_TIMEOUT_MS]. */
     private fun showUndo(task: Task, taskListId: String, action: UndoAction) {
+        // The earlier offer is replaced, so its completion's copy can no longer be undone.
+        nextCopies.forgetExcept(undoWaiting)
         _undoState.value = UndoState(task = task, taskListId = taskListId, action = action, serial = ++undoSerial)
         undoTimeoutJob?.cancel()
         undoTimeoutJob = viewModelScope.launch {
             delay(UNDO_TIMEOUT_MS)
             _undoState.value = null
+            nextCopies.forgetExcept(undoWaiting)
         }
+    }
+
+    /**
+     * Remembers the next copy a completion of [taskId] made, only while that completion's Undo is
+     * still on offer or already waiting for the save. A completion that made no copy clears any
+     * earlier record, so a later Undo cannot delete a copy from an earlier completion.
+     */
+    private fun rememberNextCopy(taskId: String, copyId: String?) {
+        val offer = _undoState.value
+        val offerOpen = offer != null && offer.action == UndoAction.COMPLETE && offer.task.id == taskId
+        nextCopies.record(taskId, copyId, undoCanUseIt = offerOpen || taskId in undoWaiting)
     }
 
     /**
@@ -1086,6 +1101,7 @@ class TaskWallViewModel(
     fun dismissUndo() {
         undoTimeoutJob?.cancel()
         _undoState.value = null
+        nextCopies.forgetExcept(undoWaiting)
     }
 
     /**
@@ -1284,7 +1300,7 @@ class TaskWallViewModel(
                 // Set undo state like encoder completion does, with the next copy it made
                 if (actualTask != null) {
                     showUndo(actualTask, target.taskListId, UndoAction.COMPLETE)
-                    completion.nextCopy?.let { nextCopies[actualTask.id] = it.id }
+                    rememberNextCopy(actualTask.id, completion.nextCopy?.id)
                     if (completion.nextCopyError != null) {
                         reportActionFailure(
                             "Marked done, but couldn't make the next \"${actualTask.title}\". It won't come back on its own."
