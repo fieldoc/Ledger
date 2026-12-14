@@ -917,6 +917,11 @@ internal fun TaskWallScreen(
     val undoClickCapture = remember { UndoClickCapture() }
     // Read at the moment the deferred single click fires, not when the click arrived.
     val modalOverlayOpenNow by rememberUpdatedState(isModalOverlayOpen)
+    // The delayed single click reads these when it fires, not when the click arrived, so a sync
+    // inside the 350 ms cannot redirect it to another task (see taskForDeferredClick).
+    val latestFocusOrder by rememberUpdatedState(focusOrder)
+    val latestSelectedFocusKey by rememberUpdatedState(selectedFocusKey)
+    val latestOnTaskToggle by rememberUpdatedState(onTaskToggle)
     val plannerHandlers = PlannerHandlers(
         onMoveFocus = onDayOrganizerFocusChange,
         onSetPendingRemove = onSetPendingRemoveBlock,
@@ -1375,6 +1380,7 @@ internal fun TaskWallScreen(
                                         }
                                         EncoderClickDetector.Decision.ARM -> {
                                             val armedAt = eventTimeMs
+                                            val clickedKey = focusedNode.key
                                             cancelPendingClickJob()
                                             pendingClickJob = clickScope.launch {
                                                 delay(DOUBLE_CLICK_WINDOW_MS)
@@ -1384,7 +1390,16 @@ internal fun TaskWallScreen(
                                                     ambient.tier == AmbientTier.ACTIVE &&
                                                     !modalOverlayOpenNow
                                                 ) {
-                                                    selectCurrent()
+                                                    val task = taskForDeferredClick(
+                                                        clickedKey = clickedKey,
+                                                        selectedKey = latestSelectedFocusKey,
+                                                        latestOrder = latestFocusOrder
+                                                    )
+                                                    if (task != null) {
+                                                        wakeUp()
+                                                        performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+                                                        latestOnTaskToggle(task)
+                                                    }
                                                 }
                                             }
                                         }

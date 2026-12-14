@@ -151,6 +151,23 @@ internal class EncoderClickDetector(private val windowMs: Long = DOUBLE_CLICK_WI
     }
 }
 
+/**
+ * The task a delayed single click should complete, or null when it should do nothing.
+ *
+ * The click is read 350 ms after it arrives, and a sync can land in between. So it acts on the
+ * task that had focus at the moment of the click ([clickedKey]), and only if that task is still
+ * the focused one and still in the latest focus order. If a sync removed it (focus has moved
+ * on), the click does nothing rather than completing whichever task took its place.
+ */
+internal fun taskForDeferredClick(
+    clickedKey: String,
+    selectedKey: String?,
+    latestOrder: List<FocusNode>
+): Task? {
+    if (selectedKey != clickedKey) return null
+    return latestOrder.firstOrNull { it.key == clickedKey }?.task
+}
+
 /** The four keys a turn of the encoder arrives as. */
 internal val ROTATION_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
 

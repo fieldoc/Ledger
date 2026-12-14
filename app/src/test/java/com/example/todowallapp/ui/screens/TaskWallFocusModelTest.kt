@@ -170,4 +170,31 @@ class TaskWallFocusModelTest {
         assertNull(focusKeyAfterCompletion(before, after, SettingsButtonKey))
         assertNull(focusKeyAfterCompletion(before, after, "folder-a"))
     }
+
+    @Test
+    fun deferredClick_actsOnTheTaskThatWasFocusedAtTheClick() {
+        val order = buildFocusOrder(buildFolderSectionModels(listOf(list("a", task("1"), task("2")))), "a")
+
+        val acted = taskForDeferredClick(taskFocusKey("a", "2"), taskFocusKey("a", "2"), order)
+
+        assertEquals("2", acted?.id)
+    }
+
+    @Test
+    fun deferredClick_doesNothingWhenASyncRemovedTheFocusedTask() {
+        // Task 1 was clicked. A sync removed it, and focus fell back to the first task, now 2.
+        val after = buildFocusOrder(buildFolderSectionModels(listOf(list("a", task("2"), task("3")))), "a")
+
+        val acted = taskForDeferredClick(taskFocusKey("a", "1"), taskFocusKey("a", "2"), after)
+
+        assertNull(acted)
+    }
+
+    @Test
+    fun deferredClick_doesNothingWhenFocusMovedOnEvenIfTheTaskSurvives() {
+        val order = buildFocusOrder(buildFolderSectionModels(listOf(list("a", task("1"), task("2")))), "a")
+
+        assertNull(taskForDeferredClick(taskFocusKey("a", "1"), taskFocusKey("a", "2"), order))
+        assertNull(taskForDeferredClick(taskFocusKey("a", "1"), null, order))
+    }
 }
