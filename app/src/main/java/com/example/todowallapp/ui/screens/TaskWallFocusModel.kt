@@ -165,7 +165,7 @@ internal val ROTATION_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.Direc
  * Each completion gets its own [serial], so a completion after a turn is captured afresh.
  * No clock and no Compose: callers pass the serial of the toast now showing.
  */
-internal class UndoClickCapture {
+class UndoClickCapture {
     private var turnedAwayFrom: Long? = null
 
     /** A turn of the encoder while the toast with [shownSerial] is showing (null when none is). */

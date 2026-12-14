@@ -210,7 +210,14 @@ class TaskWallViewModel(
 
     // Plan undo state
     /** [calendarId] is the calendar the plan's events were created in, so undo deletes from there. */
-    data class PlanUndoState(val eventCount: Int, val eventIds: List<String>, val calendarId: String)
+    data class PlanUndoState(
+        val eventCount: Int,
+        val eventIds: List<String>,
+        val calendarId: String,
+        /** Each offer gets its own number, so a click after a turn is told apart (UndoClickCapture). */
+        val serial: Long = 0L
+    )
+    private var planUndoSerial = 0L
     private val _planUndoState = MutableStateFlow<PlanUndoState?>(null)
     val planUndoState: StateFlow<PlanUndoState?> = _planUndoState.asStateFlow()
     private var planUndoTimeoutJob: Job? = null
@@ -1449,7 +1456,8 @@ class TaskWallViewModel(
                     _planUndoState.value = PlanUndoState(
                         eventCount = count,
                         eventIds = createdIds,
-                        calendarId = dayOrganizerCoordinator.getTargetCalendarId()
+                        calendarId = dayOrganizerCoordinator.getTargetCalendarId(),
+                        serial = ++planUndoSerial
                     )
                     planUndoTimeoutJob?.cancel()
                     planUndoTimeoutJob = viewModelScope.launch {

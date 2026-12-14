@@ -68,4 +68,20 @@ class UndoClickCaptureTest {
 
         assertTrue(capture.capturesClick(toastVisible = true, shownSerial = 1))
     }
+
+    @Test
+    fun theSamePlanCaptureServesBothPages_aTurnOnEitherEndsIt() {
+        // MainActivity holds one capture for the plan toast and gives it to both pages.
+        val planCapture = UndoClickCapture()
+
+        // Accepted on the calendar page: toast 7 shows and a click would undo.
+        assertTrue(planCapture.capturesClick(toastVisible = true, shownSerial = 7))
+
+        // A turn there ends the window, and the tasks page sees that too.
+        planCapture.onRotation(shownSerial = 7)
+        assertFalse(planCapture.capturesClick(toastVisible = true, shownSerial = 7))
+
+        // A plan accepted later gets a new number and is captured afresh.
+        assertTrue(planCapture.capturesClick(toastVisible = true, shownSerial = 8))
+    }
 }

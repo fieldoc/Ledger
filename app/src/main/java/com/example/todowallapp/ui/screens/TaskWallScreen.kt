@@ -123,6 +123,7 @@ import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.viewmodel.narrowTaskListsToMatches
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.planAddedMessage
 import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState
@@ -243,6 +244,9 @@ internal fun TaskWallScreen(
     planUndoState: TaskWallViewModel.PlanUndoState? = null,
     onUndoPlanAcceptance: () -> Unit = {},
     onDismissPlanUndo: () -> Unit = {},
+    // Held by MainActivity and shared with the calendar page, so a turn made on one page still
+    // ends the click-to-undo window on the other.
+    planUndoCapture: UndoClickCapture = remember { UndoClickCapture() },
     // Something outside this screen owns the encoder (the promotion sheet), so the screen must
     // not take key focus back while it is open.
     externalOverlayOpen: Boolean = false,
@@ -998,6 +1002,7 @@ internal fun TaskWallScreen(
                 // A turn ends the undo capture for the toast showing (UndoClickCapture).
                 if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key in ROTATION_KEYS) {
                     undoClickCapture.onRotation(undoSerial.takeIf { undoVisible })
+                    planUndoCapture.onRotation(planUndoState?.serial)
                 }
                 // Undo toast intercept: after a completion, a click with no turn since undoes and
                 // does nothing else. It acts on key-down and swallows the key-up; it used to undo
@@ -1007,6 +1012,19 @@ internal fun TaskWallScreen(
                     clickDetector.onClickConsumed(eventTimeMs)
                     swallowNextKeyUp = true
                     onUndo()
+                    return@onKeyEvent true
+                }
+                // The same for the plan toast: after Accept, a click with no turn since undoes the
+                // plan's events (8 s). It is checked after the task toast, which is the newer
+                // action whenever both are showing.
+                if (planUndoState != null &&
+                    planUndoCapture.capturesClick(true, planUndoState.serial) &&
+                    !isModalOverlayOpen && isClickDown
+                ) {
+                    cancelPendingClickJob()
+                    clickDetector.onClickConsumed(eventTimeMs)
+                    swallowNextKeyUp = true
+                    onUndoPlanAcceptance()
                     return@onKeyEvent true
                 }
                 // A click that an overlay below will use (run a row, close it) is not the first
@@ -1836,7 +1854,7 @@ internal fun TaskWallScreen(
             // Plan undo toast — above the task undo toast
             UndoToast(
                 visible = planUndoState != null,
-                overrideMessage = planUndoState?.let { "Added ${it.eventCount} events to calendar" },
+                overrideMessage = planUndoState?.let { planAddedMessage(it.eventCount) },
                 onUndo = onUndoPlanAcceptance,
                 onDismiss = onDismissPlanUndo
             )

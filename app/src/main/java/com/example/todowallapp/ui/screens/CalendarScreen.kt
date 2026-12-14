@@ -53,6 +53,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.planAddedMessage
+import com.example.todowallapp.ui.components.UndoToast
+import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.CalendarViewMode
@@ -183,7 +186,13 @@ fun CalendarScreen(
     onEnergyProfileChange: (EnergyProfile) -> Unit = {},
     // True while an overlay on this page owns the encoder, so the wall's idle timer pauses, as it
     // does for the tasks page's overlays.
-    onHoldAwakeChange: (Boolean) -> Unit = {}
+    onHoldAwakeChange: (Boolean) -> Unit = {},
+    // Undo for an accepted day plan. Shown on this page as well as the tasks page; a click with no
+    // turn since it appeared undoes it (the capture is shared with the tasks page).
+    planUndoState: TaskWallViewModel.PlanUndoState? = null,
+    onUndoPlanAcceptance: () -> Unit = {},
+    onDismissPlanUndo: () -> Unit = {},
+    planUndoCapture: UndoClickCapture = remember { UndoClickCapture() }
 ) {
     val startDayOrganizerWithPermission = rememberMicPermissionAction(
         onGranted = onStartDayOrganizer,
@@ -377,6 +386,20 @@ fun CalendarScreen(
                 // Dismiss first-use hint on any encoder input
                 if (!hasSeenPlanDayHint) onDismissPlanDayHint()
                 if (showPastDayNotice) showPastDayNotice = false
+
+                // Plan undo: a turn ends the click-to-undo window for the toast showing, and a
+                // click with no turn since undoes the plan. Overlays that own the encoder come first.
+                if (keyEvent.key in ROTATION_KEYS) planUndoCapture.onRotation(planUndoState?.serial)
+                if (planUndoState != null &&
+                    keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar) &&
+                    planUndoCapture.capturesClick(true, planUndoState.serial) &&
+                    voiceState is VoiceInputState.Idle &&
+                    dayOrganizerState is DayOrganizerState.Idle &&
+                    !showSettings && !showTaskPicker && !showEventAction && !isPromotionDraftOpen
+                ) {
+                    onUndoPlanAcceptance()
+                    return@onKeyEvent true
+                }
 
                 // Voice overlay active — handle encoder navigation
                 if (voiceState !is VoiceInputState.Idle) {
@@ -1062,6 +1085,22 @@ fun CalendarScreen(
         onDismissVoiceError = onDismissVoiceError,
         onToggleVoiceNewList = onToggleVoiceNewList
     )
+    // Bottom toast, as on the tasks page: the plan's undo stays reachable here, because Plan my day
+    // from Settings always ends on this page.
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(bottom = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        UndoToast(
+            visible = planUndoState != null,
+            overrideMessage = planUndoState?.let { planAddedMessage(it.eventCount) },
+            onUndo = onUndoPlanAcceptance,
+            onDismiss = onDismissPlanUndo
+        )
+    }
     } // end outer Box
 
     BackHandler(enabled = showSettings) { showSettings = false }
