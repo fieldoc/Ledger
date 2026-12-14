@@ -40,6 +40,10 @@ internal data class FolderSectionModel(
     val completedCount: Int
 ) {
     val pendingCount: Int = pendingGroups.sumOf { group -> 1 + group.children.size }
+
+    /** The first pending task's title, shown faded under a collapsed folder's name (decision 4). */
+    val collapsedPreview: String? =
+        pendingGroups.firstOrNull()?.parent?.title?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 internal enum class FocusNodeType {

@@ -30,6 +30,22 @@ class TaskWallFocusModelTest {
     }
 
     @Test
+    fun collapsedPreview_isTheFirstPendingTaskTitle() {
+        val models = buildFolderSectionModels(
+            listOf(list("a", task("1", position = "01", done = true), task("2", position = "02"), task("3", position = "03")))
+        )
+
+        assertEquals("Task 2", models.single().collapsedPreview)
+    }
+
+    @Test
+    fun collapsedPreview_isNullWhenNothingIsPending() {
+        val models = buildFolderSectionModels(listOf(list("a"), list("b", task("1", done = true))))
+
+        assertTrue(models.all { it.collapsedPreview == null })
+    }
+
+    @Test
     fun collapsedFolder_givesNoTaskNodes() {
         val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2"))))
 

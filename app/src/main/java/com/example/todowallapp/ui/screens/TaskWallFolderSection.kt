@@ -216,6 +216,25 @@ internal fun FolderSection(
                 )
             }
 
+            // Collapsed: the first task as one faded, cut-off line, so the folder says what is in it
+            // without the encoder having to land on it.
+            AnimatedVisibility(
+                visible = !isExpanded && !isAmbientMode && model.collapsedPreview != null,
+                enter = fadeIn(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)),
+                exit = fadeOut(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
+            ) {
+                Text(
+                    text = model.collapsedPreview.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+                )
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
 
             AnimatedVisibility(
