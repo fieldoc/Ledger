@@ -218,8 +218,6 @@ internal fun TaskWallScreen(
     onSignOut: () -> Unit = {},
     onPlanDay: () -> Unit = {},
     hasCalendarScope: Boolean = false,
-    groundingEnabled: Boolean = false,
-    onGroundingToggle: (Boolean) -> Unit = {},
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
     onEnergyProfileChange: (EnergyProfile) -> Unit = {},
     ambientLightMonitoringEnabled: Boolean = true,
@@ -1712,8 +1710,6 @@ internal fun TaskWallScreen(
                 onDismiss = { showSettings = false },
                 onPlanDay = onPlanDay,
                 hasCalendarScope = hasCalendarScope,
-                groundingEnabled = groundingEnabled,
-                onGroundingToggle = onGroundingToggle,
                 energyProfile = energyProfile,
                 onEnergyProfileChange = onEnergyProfileChange
             )

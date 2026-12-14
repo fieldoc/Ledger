@@ -409,7 +409,6 @@ private fun WallModeContent(
     val claudeKeyPresent by viewModel.claudeKeyPresent.collectAsStateWithLifecycle()
     val isValidatingClaudeKey by viewModel.isValidatingClaudeKey.collectAsStateWithLifecycle()
     val claudeKeyError by viewModel.claudeKeyError.collectAsStateWithLifecycle()
-    val groundingEnabled by viewModel.groundingEnabled.collectAsStateWithLifecycle()
     val dayOrganizerState by viewModel.dayOrganizerState.collectAsStateWithLifecycle()
     val hasSeenPlanDayHint by viewModel.hasSeenPlanDayHint.collectAsStateWithLifecycle()
     val planUndoState by viewModel.planUndoState.collectAsStateWithLifecycle()
@@ -648,8 +647,6 @@ private fun WallModeContent(
                             }
                         },
                         hasCalendarScope = uiState.hasCalendarScope,
-                        groundingEnabled = groundingEnabled,
-                        onGroundingToggle = { viewModel.setGroundingEnabled(it) },
                         energyProfile = energyProfile,
                         onEnergyProfileChange = { viewModel.setEnergyProfile(it) },
                         onSetBrightness = onSetBrightness,

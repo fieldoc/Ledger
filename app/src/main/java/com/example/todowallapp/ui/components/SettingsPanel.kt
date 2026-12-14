@@ -69,7 +69,6 @@ private enum class SettingsItemType {
     SYNC_INTERVAL,
     ENERGY_PROFILE,
     CLAUDE_KEY,
-    SEARCH_GROUNDING,
     WEATHER,
     SWITCH_MODE,
     SIGN_OUT,
@@ -114,8 +113,6 @@ fun SettingsPanel(
     onDismiss: () -> Unit,
     onPlanDay: () -> Unit = {},
     hasCalendarScope: Boolean = false,
-    groundingEnabled: Boolean = false,
-    onGroundingToggle: (Boolean) -> Unit = {},
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
     onEnergyProfileChange: (EnergyProfile) -> Unit = {}
 ) {
@@ -129,7 +126,6 @@ fun SettingsPanel(
             add(SettingsItemType.SYNC_INTERVAL)
             add(SettingsItemType.ENERGY_PROFILE)
             add(SettingsItemType.CLAUDE_KEY)
-            if (claudeKeyPresent) add(SettingsItemType.SEARCH_GROUNDING)
             add(SettingsItemType.WEATHER)
             add(SettingsItemType.SWITCH_MODE)
             add(SettingsItemType.SIGN_OUT)
@@ -211,7 +207,6 @@ fun SettingsPanel(
         SettingsItemType.SYNC_INTERVAL -> "Sync interval selected"
         SettingsItemType.ENERGY_PROFILE -> "Energy profile selected"
         SettingsItemType.CLAUDE_KEY -> "Claude API key selected"
-        SettingsItemType.SEARCH_GROUNDING -> "Web lookup selected"
         SettingsItemType.WEATHER -> "Weather settings selected"
         SettingsItemType.SWITCH_MODE -> "Switch mode selected"
         SettingsItemType.SIGN_OUT -> "Sign out selected"
@@ -313,7 +308,6 @@ fun SettingsPanel(
             SettingsItemType.SYNC_INTERVAL -> nextSyncInterval()
             SettingsItemType.ENERGY_PROFILE -> onEnergyProfileChange(energyProfile.next())
             SettingsItemType.CLAUDE_KEY -> { /* typed by touch: field and buttons */ }
-            SettingsItemType.SEARCH_GROUNDING -> onGroundingToggle(!groundingEnabled)
             SettingsItemType.WEATHER -> { /* typed by touch: fields and buttons */ }
             SettingsItemType.SWITCH_MODE -> triggerSwitchMode()
             SettingsItemType.SIGN_OUT -> triggerSignOut()
@@ -566,21 +560,6 @@ fun SettingsPanel(
                     onSave = onSaveClaudeKey,
                     onClear = onClearClaudeKey
                 )
-                if (SettingsItemType.SEARCH_GROUNDING in items) {
-                    SettingsGroupDivider()
-                    SettingsRow(
-                        modifier = rowModifier(SettingsItemType.SEARCH_GROUNDING),
-                        label = "Web lookup",
-                        description = "Lets Claude check the web for weather and local events. Experimental.",
-                        isFocused = focusedItem == SettingsItemType.SEARCH_GROUNDING,
-                        onClick = {
-                            select(SettingsItemType.SEARCH_GROUNDING)
-                            activate(SettingsItemType.SEARCH_GROUNDING)
-                        }
-                    ) {
-                        SettingsStatusChip(text = if (groundingEnabled) "On" else "Off", isOn = groundingEnabled)
-                    }
-                }
             }
 
             SettingsSectionHeader("Weather")
