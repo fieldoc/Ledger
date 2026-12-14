@@ -1823,9 +1823,13 @@ class TaskWallViewModel(
         viewModelScope.launch { loadCalendarRangeInternal(mode, anchor) }
     }
 
+    /** Only the newest calendar load writes its answer (see LatestRequestGate). */
+    private val calendarLoadGate = LatestRequestGate()
+
     private suspend fun loadCalendarRangeInternal(mode: CalendarViewMode, anchor: LocalDate): Boolean {
         if (_uiState.value.authState !is AuthState.Authenticated) return false
         if (!_uiState.value.hasCalendarScope) return false
+        val ticket = calendarLoadGate.begin()
         _uiState.update { it.copy(isCalendarLoading = true, calendarError = null) }
         val calendarId = _uiState.value.selectedCalendarId
 
@@ -1853,7 +1857,12 @@ class TaskWallViewModel(
             }
         }
 
-        return calendarRepository.getEventsForDateRange(start, end, calendarId).fold(
+        val fetched = calendarRepository.getEventsForDateRange(start, end, calendarId)
+        // A newer load started while this one was fetching: its answer replaces this one, so this
+        // one writes nothing. It is not a failure, so a sync does not count it as one.
+        if (!calendarLoadGate.isLatest(ticket)) return true
+
+        return fetched.fold(
             onSuccess = { grouped ->
                 val allEvents = grouped.values.flatten()
                 val promotedEventIds = mutableMapOf<String, String>()
