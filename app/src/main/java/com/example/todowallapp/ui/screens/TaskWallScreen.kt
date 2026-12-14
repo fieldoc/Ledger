@@ -310,6 +310,8 @@ internal fun TaskWallScreen(
     // Hoisted so encoder rotation can scroll long notes; fresh for each task.
     val detailScrollState = remember(detailTask?.id) { ScrollState(0) }
     val detailScrollStepPx = with(LocalDensity.current) { 96.dp.toPx() }
+    // The voice draft's task list. The encoder scrolls it when the draft is longer than the card.
+    val voiceDraftScrollState = remember { ScrollState(0) }
     var showRecurrencePicker by remember { mutableStateOf(false) }
     var recurrencePickerTask by remember { mutableStateOf<Task?>(null) }
     // Screen, focused row, adjust mode and Custom field values; driven by both the
@@ -963,6 +965,7 @@ internal fun TaskWallScreen(
     LaunchedEffect(voiceState is VoiceInputState.Preview, previewTasks) {
         if (voiceState is VoiceInputState.Preview) {
             voicePreviewFocus = VOICE_FOCUS_CONFIRM
+            voiceDraftScrollState.scrollTo(0)
         }
     }
     LaunchedEffect(voiceState) {
@@ -1101,14 +1104,26 @@ internal fun TaskWallScreen(
                         when (keyEvent.key) {
                             Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
                                 val forward = keyEvent.key == Key.DirectionRight || keyEvent.key == Key.DirectionDown
-                                val next = nextVoicePreviewFocus(
+                                val turn = voicePreviewTurn(
                                     current = voicePreviewFocus,
                                     forward = forward,
-                                    hasNewListRow = voiceState.response.visibleNewListOffer() != null
+                                    hasNewListRow = voiceState.response.visibleNewListOffer() != null,
+                                    canScrollDown = voiceDraftScrollState.canScrollForward,
+                                    canScrollUp = voiceDraftScrollState.canScrollBackward
                                 )
-                                if (next != voicePreviewFocus) {
-                                    voicePreviewFocus = next
-                                    performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                when (turn) {
+                                    is VoicePreviewTurn.Focus -> if (turn.row != voicePreviewFocus) {
+                                        voicePreviewFocus = turn.row
+                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                    }
+                                    VoicePreviewTurn.ScrollDown -> {
+                                        clickScope.launch { voiceDraftScrollState.animateScrollBy(detailScrollStepPx) }
+                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                    }
+                                    VoicePreviewTurn.ScrollUp -> {
+                                        clickScope.launch { voiceDraftScrollState.animateScrollBy(-detailScrollStepPx) }
+                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                    }
                                 }
                             }
                             Key.Enter, Key.NumPadEnter -> {
@@ -1758,7 +1773,8 @@ internal fun TaskWallScreen(
             onCancelVoice = onCancelVoice,
             onRetryVoice = onRetryVoice,
             onDismissVoiceError = onDismissVoiceError,
-            onToggleNewList = onToggleVoiceNewList
+            onToggleNewList = onToggleVoiceNewList,
+            draftScrollState = voiceDraftScrollState
         )
 
         // Day organizer overlay (when unified voice routes to day planning)

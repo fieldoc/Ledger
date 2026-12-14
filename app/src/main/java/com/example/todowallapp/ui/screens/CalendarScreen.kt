@@ -47,6 +47,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -241,6 +246,14 @@ fun CalendarScreen(
     // cannot run its first row, "Complete task".
     var eventMenuOpenedAtMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var voicePreviewFocus by remember { mutableIntStateOf(0) }
+    // The voice draft's task list. The encoder scrolls it when the draft is longer than the card.
+    val voiceDraftScrollState = remember { ScrollState(0) }
+    val voiceDraftScrollStepPx = with(LocalDensity.current) { 96.dp.toPx() }
+    val voiceScrollScope = rememberCoroutineScope()
+    val voiceDraftTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasks
+    LaunchedEffect(voiceState is VoiceInputState.Preview, voiceDraftTasks) {
+        if (voiceState is VoiceInputState.Preview) voiceDraftScrollState.scrollTo(0)
+    }
     var voiceErrorFocus by remember { mutableIntStateOf(0) } // 0=Retry, 1=Dismiss
 
     // 3-day view state — columns are [selectedDate, +1, +2]. The cursor is placed where the view
@@ -439,11 +452,23 @@ fun CalendarScreen(
                         is VoiceInputState.Preview -> {
                             val hasNewListRow = voiceState.response.visibleNewListOffer() != null
                             when (keyEvent.key) {
-                                Key.DirectionRight, Key.DirectionDown -> {
-                                    voicePreviewFocus = nextVoicePreviewFocus(voicePreviewFocus, forward = true, hasNewListRow = hasNewListRow)
-                                }
-                                Key.DirectionLeft, Key.DirectionUp -> {
-                                    voicePreviewFocus = nextVoicePreviewFocus(voicePreviewFocus, forward = false, hasNewListRow = hasNewListRow)
+                                Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
+                                    val forward = keyEvent.key == Key.DirectionRight || keyEvent.key == Key.DirectionDown
+                                    when (val turn = voicePreviewTurn(
+                                        current = voicePreviewFocus,
+                                        forward = forward,
+                                        hasNewListRow = hasNewListRow,
+                                        canScrollDown = voiceDraftScrollState.canScrollForward,
+                                        canScrollUp = voiceDraftScrollState.canScrollBackward
+                                    )) {
+                                        is VoicePreviewTurn.Focus -> voicePreviewFocus = turn.row
+                                        VoicePreviewTurn.ScrollDown -> voiceScrollScope.launch {
+                                            voiceDraftScrollState.animateScrollBy(voiceDraftScrollStepPx)
+                                        }
+                                        VoicePreviewTurn.ScrollUp -> voiceScrollScope.launch {
+                                            voiceDraftScrollState.animateScrollBy(-voiceDraftScrollStepPx)
+                                        }
+                                    }
                                 }
                                 Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
                                     when (voicePreviewFocus) {
@@ -1076,7 +1101,8 @@ fun CalendarScreen(
         onCancelVoice = onCancelVoice,
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
-        onToggleVoiceNewList = onToggleVoiceNewList
+        onToggleVoiceNewList = onToggleVoiceNewList,
+        voiceDraftScrollState = voiceDraftScrollState
     )
     // Bottom toast, as on the tasks page: the plan's undo stays reachable here, because Plan my day
     // from Settings always ends on this page.

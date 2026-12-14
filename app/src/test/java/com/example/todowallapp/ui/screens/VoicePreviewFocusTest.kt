@@ -22,4 +22,44 @@ class VoicePreviewFocusTest {
         // Focus left on a row that has gone returns to Confirm.
         assertEquals(VOICE_FOCUS_CONFIRM, nextVoicePreviewFocus(VOICE_FOCUS_NEW_LIST, forward = true, hasNewListRow = false))
     }
+
+    @Test
+    fun `a long draft scrolls down with each clockwise turn before focus moves`() {
+        val turn = voicePreviewTurn(VOICE_FOCUS_CONFIRM, forward = true, hasNewListRow = false, canScrollDown = true, canScrollUp = false)
+        assertEquals(VoicePreviewTurn.ScrollDown, turn)
+    }
+
+    @Test
+    fun `at the bottom of the list a clockwise turn moves focus on`() {
+        val turn = voicePreviewTurn(VOICE_FOCUS_CONFIRM, forward = true, hasNewListRow = false, canScrollDown = false, canScrollUp = true)
+        assertEquals(VoicePreviewTurn.Focus(VOICE_FOCUS_CANCEL), turn)
+    }
+
+    @Test
+    fun `counter-clockwise on the first row scrolls the list back up`() {
+        assertEquals(
+            VoicePreviewTurn.ScrollUp,
+            voicePreviewTurn(VOICE_FOCUS_CONFIRM, forward = false, hasNewListRow = false, canScrollDown = false, canScrollUp = true)
+        )
+        assertEquals(
+            VoicePreviewTurn.ScrollUp,
+            voicePreviewTurn(VOICE_FOCUS_NEW_LIST, forward = false, hasNewListRow = true, canScrollDown = true, canScrollUp = true)
+        )
+    }
+
+    @Test
+    fun `counter-clockwise off the first row still moves focus up`() {
+        assertEquals(
+            VoicePreviewTurn.Focus(VOICE_FOCUS_CONFIRM),
+            voicePreviewTurn(VOICE_FOCUS_CANCEL, forward = false, hasNewListRow = false, canScrollDown = true, canScrollUp = true)
+        )
+    }
+
+    @Test
+    fun `a short draft behaves as before`() {
+        assertEquals(
+            VoicePreviewTurn.Focus(VOICE_FOCUS_CANCEL),
+            voicePreviewTurn(VOICE_FOCUS_CONFIRM, forward = true, hasNewListRow = false, canScrollDown = false, canScrollUp = false)
+        )
+    }
 }

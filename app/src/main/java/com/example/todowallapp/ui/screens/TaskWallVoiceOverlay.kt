@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -75,7 +76,9 @@ internal fun TaskWallVoiceOverlay(
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
-    onToggleNewList: () -> Unit = {}
+    onToggleNewList: () -> Unit = {},
+    // Held by the screen so the encoder can scroll a long draft (see voicePreviewTurn).
+    draftScrollState: ScrollState = rememberScrollState()
 ) {
     val colors = LocalWallColors.current
     AnimatedVisibility(
@@ -175,7 +178,7 @@ internal fun TaskWallVoiceOverlay(
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(draftScrollState)
                             ) {
                                 val subtaskFlags = response.subtaskFlags()
                                 response.tasks.forEachIndexed { index, task ->
@@ -480,6 +483,32 @@ internal fun nextVoicePreviewFocus(current: Int, forward: Boolean, hasNewListRow
     val index = order.indexOf(current)
     if (index < 0) return VOICE_FOCUS_CONFIRM
     return order[(index + if (forward) 1 else -1).coerceIn(0, order.lastIndex)]
+}
+
+/** What one detent does on the draft card. */
+internal sealed interface VoicePreviewTurn {
+    data class Focus(val row: Int) : VoicePreviewTurn
+    data object ScrollDown : VoicePreviewTurn
+    data object ScrollUp : VoicePreviewTurn
+}
+
+/**
+ * One detent on the draft card. A draft longer than the card scrolls with the turn, so every task
+ * can be read before "Add all": clockwise scrolls the list down while there is more below, and
+ * only then moves focus on; counter-clockwise on the first row scrolls it back up. Otherwise
+ * focus moves as [nextVoicePreviewFocus] says.
+ */
+internal fun voicePreviewTurn(
+    current: Int,
+    forward: Boolean,
+    hasNewListRow: Boolean,
+    canScrollDown: Boolean,
+    canScrollUp: Boolean
+): VoicePreviewTurn {
+    if (forward && canScrollDown) return VoicePreviewTurn.ScrollDown
+    val firstRow = if (hasNewListRow) VOICE_FOCUS_NEW_LIST else VOICE_FOCUS_CONFIRM
+    if (!forward && canScrollUp && current == firstRow) return VoicePreviewTurn.ScrollUp
+    return VoicePreviewTurn.Focus(nextVoicePreviewFocus(current, forward, hasNewListRow))
 }
 
 /**

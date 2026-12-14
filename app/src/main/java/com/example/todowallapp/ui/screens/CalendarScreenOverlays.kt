@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -134,7 +134,8 @@ internal fun CalendarOverlayLayer(
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
-    onToggleVoiceNewList: () -> Unit
+    onToggleVoiceNewList: () -> Unit,
+    voiceDraftScrollState: ScrollState
 ) {
     val overlayColors = LocalWallColors.current
     TaskPickerOverlay(
@@ -230,7 +231,8 @@ internal fun CalendarOverlayLayer(
         onCancelVoice = onCancelVoice,
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
-        onToggleNewList = onToggleVoiceNewList
+        onToggleNewList = onToggleVoiceNewList,
+        draftScrollState = voiceDraftScrollState
     )
 }
 
@@ -245,7 +247,8 @@ private fun CalendarVoiceOverlay(
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
-    onToggleNewList: () -> Unit
+    onToggleNewList: () -> Unit,
+    draftScrollState: ScrollState
 ) {
     val colors = LocalWallColors.current
     // Task voice overlay (when unified voice routes to task action)
@@ -348,7 +351,7 @@ private fun CalendarVoiceOverlay(
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(draftScrollState)
                             ) {
                                 response.tasks.forEach { task ->
                                     Text(
