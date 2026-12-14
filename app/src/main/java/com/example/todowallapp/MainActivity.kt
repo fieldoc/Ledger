@@ -274,8 +274,11 @@ fun TaskWallApp(
     }
 
     LaunchedEffect(wallUiState.authState, wallUiState.isLoading, selectedMode) {
-        val sessionReady = wallUiState.authState is AuthState.Authenticated && !wallUiState.isLoading
-        phoneViewModel.setSessionReady(sessionReady)
+        val signedIn = wallUiState.authState is AuthState.Authenticated
+        // Loading again after a calendar grant only pauses the phone's refreshing. Its open
+        // sheet and draft are dropped only when the user is really signed out.
+        phoneViewModel.setSessionReady(signedIn && !wallUiState.isLoading)
+        if (!signedIn) phoneViewModel.clearSession()
         onModeUiChanged(if (wallUiState.authState is AuthState.Authenticated) selectedMode else null)
     }
 

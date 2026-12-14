@@ -92,6 +92,19 @@ data class PhoneCaptureUiState(
     val planUndoRetryMessage: String? = null
 )
 
+/**
+ * The state after signing out: nothing from the old session, but the saved scans waiting to retry
+ * and whether a Claude key is set belong to the device, so they stay.
+ */
+internal fun phoneStateAfterSignOut(
+    current: PhoneCaptureUiState,
+    claudeKeyPresent: Boolean
+): PhoneCaptureUiState = PhoneCaptureUiState(
+    sessionReady = false,
+    pendingCaptures = current.pendingCaptures,
+    claudeKeyPresent = claudeKeyPresent
+)
+
 class PhoneCaptureViewModel(
     private val tasksRepository: TasksRepository,
     private val claudeRepository: ClaudeCaptureRepository,
@@ -231,18 +244,27 @@ class PhoneCaptureViewModel(
         )
     }
 
+    /**
+     * The wall's view model sets "loading" every time it signs in again, including when calendar
+     * access is granted from a draft or the planner. That only pauses refreshing here: an open
+     * sheet, its draft and the lists on screen stay. [clearSession] is what drops them, on sign-out.
+     */
     fun setSessionReady(isReady: Boolean) {
         if (_uiState.value.sessionReady == isReady) return
         _uiState.value = _uiState.value.copy(sessionReady = isReady)
         if (isReady) {
             refreshTaskLists()
-        } else {
-            _uiState.value = PhoneCaptureUiState(
-                sessionReady = false,
-                pendingCaptures = _uiState.value.pendingCaptures,
-                claudeKeyPresent = claudeKeyStore.hasApiKey()
-            )
+            // A plan that was waiting on calendar access carries on now the load is done.
+            resumePlanAfterCalendarGrant()
         }
+    }
+
+    /** Signed out: forgets the lists, any open sheet and anything half-done. */
+    fun clearSession() {
+        _uiState.value = phoneStateAfterSignOut(
+            current = _uiState.value,
+            claudeKeyPresent = claudeKeyStore.hasApiKey()
+        )
     }
 
     fun refreshTaskLists() {
@@ -666,7 +688,17 @@ class PhoneCaptureViewModel(
             return
         }
         refreshTodaySchedule()
+        resumePlanAfterCalendarGrant()
+    }
+
+    /**
+     * Picks up a plan that asked for calendar access. Waits until the session is ready, because
+     * the wall's view model is still loading and setting up the calendar right after a grant;
+     * [setSessionReady] calls this again when that finishes.
+     */
+    private fun resumePlanAfterCalendarGrant() {
         val state = _uiState.value
+        if (!state.sessionReady || !authManager.hasCalendarScope()) return
         if (state.showDayPlanSheet && state.dayPlanNeedsCalendar) {
             _uiState.update { it.copy(dayPlanNeedsCalendar = false) }
             val waiting = pendingPlanTranscript
