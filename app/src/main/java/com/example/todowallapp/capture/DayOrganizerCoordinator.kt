@@ -114,8 +114,12 @@ sealed class DayOrganizerState {
         val focusedIndex: Int = 0
     ) : DayOrganizerState() {
         val rows: List<PlannerErrorRow>
-            get() = if (canRetry) listOf(PlannerErrorRow.RETRY, PlannerErrorRow.DISMISS)
-            else listOf(PlannerErrorRow.DISMISS)
+            get() = when {
+                !canRetry -> listOf(PlannerErrorRow.DISMISS)
+                retry == PlannerRetry.CALENDAR_READ ->
+                    listOf(PlannerErrorRow.RETRY, PlannerErrorRow.PLAN_ANYWAY, PlannerErrorRow.DISMISS)
+                else -> listOf(PlannerErrorRow.RETRY, PlannerErrorRow.DISMISS)
+            }
     }
 }
 
@@ -129,12 +133,20 @@ enum class PlannerRetry {
     WRITE_EVENTS,
     /** Writing again the blocks a Retry failed had left. */
     WRITE_FAILED_BLOCKS,
+    /** Today's events could not be read. Retry reads them again; Plan anyway goes on without them. */
+    CALENDAR_READ,
     /** Nothing to repeat; start again by voice. */
     LISTEN_AGAIN
 }
 
 /** The rows of a planner error card, in order. */
-enum class PlannerErrorRow { RETRY, DISMISS }
+enum class PlannerErrorRow { RETRY, PLAN_ANYWAY, DISMISS }
+
+/**
+ * Thrown by a planner's events provider when the calendar could not be read. An empty list means
+ * "nothing is on today"; this means "we do not know", and the planner must not pretend otherwise.
+ */
+class CalendarReadFailed(cause: Throwable? = null) : Exception("Couldn't read your calendar", cause)
 
 /**
  * A plain sentence for a failed planner request. Raw exception text never reaches the screen:
@@ -197,6 +209,9 @@ class DayOrganizerCoordinator(
     /** The answer last sent to Claude, so Retry can send it again after a failed request. */
     private var lastAnswer: String? = null
 
+    /** Set by [planAnyway]: the first request goes without today's events. */
+    private var planWithoutCalendar = false
+
     /** The question on screen when an answer was sent, so Cancel while thinking can show it again. */
     private var lastQuestion: String? = null
 
@@ -229,6 +244,12 @@ class DayOrganizerCoordinator(
         private const val MAX_ADJUSTMENT_ATTEMPTS = 10
 
         internal const val TIMED_OUT_MESSAGE = "Claude took too long. Try again."
+        internal const val CALENDAR_UNREADABLE_MESSAGE = "Couldn't read your calendar"
+
+        /** Stands in for the event list when the person chose to plan without the calendar. */
+        internal const val CALENDAR_UNKNOWN_NOTE =
+            "(The calendar could not be read, so today's existing events are unknown. Plan without assuming the day is free, and say so in the warning.)"
+
         internal const val ADJUSTMENT_LIMIT_MESSAGE = "That is as many changes as one plan takes. Accept it, or cancel and start again."
 
         /** The answer "Just plan it" sends. */
@@ -259,6 +280,7 @@ class DayOrganizerCoordinator(
     ) {
         if (_state.value !is DayOrganizerState.Idle) return
         this.scope = scope
+        planWithoutCalendar = false
         this.listProvider = listProvider
         this.taskProvider = taskProvider
         this.eventsProvider = eventsProvider
@@ -306,10 +328,21 @@ class DayOrganizerCoordinator(
         val failed = _state.value as? DayOrganizerState.Error ?: return
         if (!failed.canRetry) return
         when (failed.retry) {
-            PlannerRetry.REQUEST -> lastTranscription?.let { handleTranscription(it) }
+            PlannerRetry.REQUEST, PlannerRetry.CALENDAR_READ -> lastTranscription?.let { handleTranscription(it) }
             PlannerRetry.ANSWER -> lastAnswer?.let { handleAnswer(it) }
             else -> Unit
         }
+    }
+
+    /**
+     * "Plan anyway" on the calendar card: plans the day without reading the calendar. Claude is
+     * told the calendar is unknown, so it does not take the day for empty.
+     */
+    fun planAnyway() {
+        val failed = _state.value as? DayOrganizerState.Error ?: return
+        if (failed.retry != PlannerRetry.CALENDAR_READ) return
+        planWithoutCalendar = true
+        lastTranscription?.let { handleTranscription(it) }
     }
 
     suspend fun acceptPlan(): Result<Int> {
@@ -456,6 +489,7 @@ class DayOrganizerCoordinator(
         adjustmentAttempts = 0
         lastAnswer = null
         lastQuestion = null
+        planWithoutCalendar = false
         removedBlocks.clear()
         returnFromProcessing = null
         lastCreatedEventIds.clear()
@@ -544,7 +578,22 @@ class DayOrganizerCoordinator(
                         return@launch
                     }
 
-                    val events = eventsProvider?.invoke() ?: emptyList()
+                    val events = if (planWithoutCalendar) {
+                        listOf(CALENDAR_UNKNOWN_NOTE)
+                    } else {
+                        try {
+                            eventsProvider?.invoke() ?: emptyList()
+                        } catch (e: CalendarReadFailed) {
+                            Log.w(TAG, "Calendar could not be read for the plan", e)
+                            if (_state.value is DayOrganizerState.Idle) return@launch
+                            _state.value = DayOrganizerState.Error(
+                                message = CALENDAR_UNREADABLE_MESSAGE,
+                                canRetry = true,
+                                retry = PlannerRetry.CALENDAR_READ
+                            )
+                            return@launch
+                        }
+                    }
                     val tasks = taskProvider?.invoke() ?: emptyList()
                     val weather = weatherProvider?.invoke()
                     val grounding = groundingContextProvider?.invoke()

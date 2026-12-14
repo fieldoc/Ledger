@@ -29,6 +29,7 @@ internal sealed interface PlannerAction {
     object Adjust : PlannerAction
     object Cancel : PlannerAction
     object Retry : PlannerAction
+    object PlanAnyway : PlannerAction
     data class RetryFailedBlocks(val blocks: List<PlanBlock>) : PlannerAction
     object AnswerQuestion : PlannerAction
     object PlanWithoutAnswer : PlannerAction
@@ -94,6 +95,7 @@ internal fun plannerKeyAction(state: DayOrganizerState, key: PlannerKey): Planne
             PlannerKey.PREVIOUS -> PlannerAction.MoveFocus((state.focusedIndex - 1).coerceAtLeast(0))
             PlannerKey.CLICK -> when (state.rows.getOrNull(state.focusedIndex)) {
                 PlannerErrorRow.RETRY -> PlannerAction.Retry
+                PlannerErrorRow.PLAN_ANYWAY -> PlannerAction.PlanAnyway
                 else -> PlannerAction.Cancel
             }
             PlannerKey.BACK -> PlannerAction.Cancel
@@ -119,6 +121,7 @@ internal class PlannerHandlers(
     val onAdjust: () -> Unit,
     val onCancel: () -> Unit,
     val onRetry: () -> Unit,
+    val onPlanAnyway: () -> Unit = {},
     val onRetryFailedBlocks: (List<PlanBlock>) -> Unit,
     val onAnswerQuestion: () -> Unit,
     val onPlanWithoutAnswer: () -> Unit
@@ -138,6 +141,7 @@ internal fun runPlannerAction(action: PlannerAction, handlers: PlannerHandlers):
         PlannerAction.Adjust -> handlers.onAdjust()
         PlannerAction.Cancel -> handlers.onCancel()
         PlannerAction.Retry -> handlers.onRetry()
+        PlannerAction.PlanAnyway -> handlers.onPlanAnyway()
         is PlannerAction.RetryFailedBlocks -> handlers.onRetryFailedBlocks(action.blocks)
         PlannerAction.AnswerQuestion -> handlers.onAnswerQuestion()
         PlannerAction.PlanWithoutAnswer -> handlers.onPlanWithoutAnswer()

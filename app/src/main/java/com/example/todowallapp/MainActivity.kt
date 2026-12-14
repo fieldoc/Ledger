@@ -591,6 +591,7 @@ private fun WallModeContent(
                         onPlanDayWithoutAnswer = { viewModel.planDayWithoutAnswer() },
                         onCancelDayOrganizer = { viewModel.cancelDayOrganizer() },
                         onRetryDayOrganizer = { viewModel.retryDayOrganizer() },
+                        onPlanAnywayDayOrganizer = { viewModel.planDayAnyway() },
                         onRetryFailedDayPlanBlocks = { blocks -> viewModel.retryFailedDayPlanBlocks(blocks) },
                         onDayOrganizerFocusChange = { index -> viewModel.setDayOrganizerFocus(index) },
                         error = uiState.error,
@@ -798,6 +799,7 @@ private fun WallModeContent(
                         onPlanDayWithoutAnswer = { viewModel.planDayWithoutAnswer() },
                         onCancelDayOrganizer = { viewModel.cancelDayOrganizer() },
                         onRetryDayOrganizer = { viewModel.retryDayOrganizer() },
+                        onPlanAnywayDayOrganizer = { viewModel.planDayAnyway() },
                         onRetryFailedDayPlanBlocks = { blocks -> viewModel.retryFailedDayPlanBlocks(blocks) },
                         onDayOrganizerFocusChange = { index -> viewModel.setDayOrganizerFocus(index) },
                         // Unified voice (task voice from calendar)
@@ -1134,6 +1136,8 @@ private fun PhoneModeContent(
         onAccept = phoneViewModel::acceptDayPlan,
         onRetryFailed = phoneViewModel::retryFailedDayPlanBlocks,
         onStartOver = phoneViewModel::startDayPlanOver,
+        onTryCalendarAgain = phoneViewModel::retryDayPlanStep,
+        onPlanAnyway = phoneViewModel::planDayAnyway,
         onCancel = phoneViewModel::cancelDayPlan,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
     )

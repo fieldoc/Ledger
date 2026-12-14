@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.PlanTimelineRow
+import com.example.todowallapp.capture.PlannerRetry
 import com.example.todowallapp.capture.planTimelineRows
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
@@ -75,6 +76,8 @@ fun PhoneDayPlanSheet(
     onAccept: () -> Unit,
     onRetryFailed: () -> Unit,
     onStartOver: () -> Unit,
+    onTryCalendarAgain: () -> Unit,
+    onPlanAnyway: () -> Unit,
     onCancel: () -> Unit,
     amplitudeLevel: Float = 0f
 ) {
@@ -228,10 +231,18 @@ fun PhoneDayPlanSheet(
                     }
 
                     is DayOrganizerState.Error -> {
-                        SheetTitle("Something went wrong")
-                        SheetBody(organizerState.message, error = true)
-                        MainButton("Start over", onStartOver)
-                        TextButton(onClick = onCancel) { Text("Close") }
+                        if (organizerState.retry == PlannerRetry.CALENDAR_READ) {
+                            SheetTitle(organizerState.message)
+                            SheetBody("You can plan without it, but Claude will not know what is already on today.")
+                            MainButton("Try again", onTryCalendarAgain)
+                            TextButton(onClick = onPlanAnyway) { Text("Plan anyway") }
+                            TextButton(onClick = onCancel) { Text("Close") }
+                        } else {
+                            SheetTitle("Something went wrong")
+                            SheetBody(organizerState.message, error = true)
+                            MainButton("Start over", onStartOver)
+                            TextButton(onClick = onCancel) { Text("Close") }
+                        }
                     }
                 }
             }

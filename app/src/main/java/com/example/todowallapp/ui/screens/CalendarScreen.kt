@@ -162,6 +162,7 @@ fun CalendarScreen(
     onPlanDayWithoutAnswer: () -> Unit = {},
     onCancelDayOrganizer: () -> Unit = {},
     onRetryDayOrganizer: () -> Unit = {},
+    onPlanAnywayDayOrganizer: () -> Unit = {},
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit = {},
     onDayOrganizerFocusChange: (Int) -> Unit = {},
     // Unified voice
@@ -212,6 +213,7 @@ fun CalendarScreen(
         onAdjust = onAdjustDayPlan,
         onCancel = onCancelDayOrganizer,
         onRetry = onRetryDayOrganizer,
+        onPlanAnyway = onPlanAnywayDayOrganizer,
         onRetryFailedBlocks = onRetryFailedDayPlanBlocks,
         onAnswerQuestion = onAnswerDayPlanQuestion,
         onPlanWithoutAnswer = onPlanDayWithoutAnswer
@@ -1040,6 +1042,7 @@ fun CalendarScreen(
         onPlanDayWithoutAnswer = onPlanDayWithoutAnswer,
         onCancelDayOrganizer = onCancelDayOrganizer,
         onRetryDayOrganizer = onRetryDayOrganizer,
+        onPlanAnywayDayOrganizer = onPlanAnywayDayOrganizer,
         onRetryFailedDayPlanBlocks = onRetryFailedDayPlanBlocks,
         onSetPendingRemoveBlock = onSetPendingRemoveBlock,
         onConfirmRemoveBlock = onConfirmRemoveBlock,

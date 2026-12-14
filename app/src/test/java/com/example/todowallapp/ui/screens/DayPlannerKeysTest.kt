@@ -89,6 +89,16 @@ class DayPlannerKeysTest {
     }
 
     @Test
+    fun `an unreadable calendar has Try again, Plan anyway and Dismiss in turn`() {
+        val error = DayOrganizerState.Error("Couldn't read your calendar", canRetry = true, retry = PlannerRetry.CALENDAR_READ)
+
+        assertEquals(PlannerAction.Retry, plannerKeyAction(error, PlannerKey.CLICK))
+        assertEquals(PlannerAction.PlanAnyway, plannerKeyAction(error.copy(focusedIndex = 1), PlannerKey.CLICK))
+        assertEquals(PlannerAction.Cancel, plannerKeyAction(error.copy(focusedIndex = 2), PlannerKey.CLICK))
+        assertEquals(PlannerAction.MoveFocus(2), plannerKeyAction(error.copy(focusedIndex = 1), PlannerKey.NEXT))
+    }
+
+    @Test
     fun `an error with nothing to retry has only Dismiss`() {
         val error = DayOrganizerState.Error("No key.", canRetry = false)
 

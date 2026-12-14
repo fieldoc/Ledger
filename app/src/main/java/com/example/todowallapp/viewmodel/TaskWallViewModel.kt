@@ -13,6 +13,7 @@ import com.example.todowallapp.auth.SignedInAccount
 import com.example.todowallapp.auth.isTransientSignInFailure
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.DayOrganizerCoordinator
+import com.example.todowallapp.capture.CalendarReadFailed
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.PlannerRetry
 import com.example.todowallapp.capture.deletePlanEvents
@@ -265,6 +266,7 @@ class TaskWallViewModel(
         private const val NEW_EVENT_HIGHLIGHT_MS = 3_000L
         private const val TRANSIENT_MESSAGE_MS = 2_000L
         private const val PLANNER_NOTICE_MS = 6_000L
+        const val CALENDAR_LOAD_FAILED_MESSAGE = "Couldn't load these days."
         private const val PROMOTION_ANCHOR_EXPIRY_MS = 7_200_000L
         private const val SESSION_EXPIRED_MESSAGE = "Session expired. Sign in again."
 
@@ -378,11 +380,14 @@ class TaskWallViewModel(
     }
 
     /** Today's events in the calendar the user has selected, as one line each for Claude. */
-    private suspend fun todaysEventSummaries(): List<String> {
+    private suspend fun todaysEventSummaries(mustRead: Boolean = false): List<String> {
         val today = LocalDate.now()
-        val events = calendarRepository.getEventsForDateRange(
+        val read = calendarRepository.getEventsForDateRange(
             today, today, _uiState.value.selectedCalendarId
-        ).getOrElse { emptyMap() }
+        )
+        // The day planner must not take "could not read" for "nothing on today".
+        if (mustRead) read.exceptionOrNull()?.let { throw CalendarReadFailed(it) }
+        val events = read.getOrElse { emptyMap() }
         val fmt = DateTimeFormatter.ofPattern("HH:mm")
         return events[today]?.map { event ->
             if (event.isAllDay) "All day ${event.title} (all-day)"
@@ -1356,7 +1361,7 @@ class TaskWallViewModel(
                     }
                 }.take(40)
             },
-            eventsProvider = { todaysEventSummaries() },
+            eventsProvider = { todaysEventSummaries(mustRead = true) },
             selectedCalendarId = _uiState.value.selectedCalendarId,
             weatherProvider = { todaysWeatherName() },
             wakeHour = _sleepEndHour.value,
@@ -1626,6 +1631,11 @@ class TaskWallViewModel(
         }
     }
 
+    /** "Plan anyway" on the calendar card: plan the day without reading the calendar. */
+    fun planDayAnyway() {
+        dayOrganizerCoordinator.planAnyway()
+    }
+
     fun setDayOrganizerFocus(index: Int) {
         dayOrganizerCoordinator.setFocusedIndex(index)
     }
@@ -1843,7 +1853,8 @@ class TaskWallViewModel(
                 } else {
                     _uiState.update { it.copy(
                         isCalendarLoading = false,
-                        calendarError = error.message
+                        // Days that did not load are not days with nothing on them.
+                        calendarError = CALENDAR_LOAD_FAILED_MESSAGE
                     ) }
                 }
                 false

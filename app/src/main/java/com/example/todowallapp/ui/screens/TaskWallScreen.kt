@@ -171,6 +171,7 @@ internal fun TaskWallScreen(
     onPlanDayWithoutAnswer: () -> Unit = {},
     onCancelDayOrganizer: () -> Unit = {},
     onRetryDayOrganizer: () -> Unit = {},
+    onPlanAnywayDayOrganizer: () -> Unit = {},
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit = {},
     // Moves the day planner's focused row. Without it the encoder cannot leave the
     // first plan block, so MainActivity must pass it (as it does for CalendarScreen).
@@ -918,6 +919,7 @@ internal fun TaskWallScreen(
         onAdjust = onAdjustDayPlan,
         onCancel = onCancelDayOrganizer,
         onRetry = onRetryDayOrganizer,
+        onPlanAnyway = onPlanAnywayDayOrganizer,
         onRetryFailedBlocks = onRetryFailedDayPlanBlocks,
         onAnswerQuestion = onAnswerDayPlanQuestion,
         onPlanWithoutAnswer = onPlanDayWithoutAnswer
@@ -1752,6 +1754,7 @@ internal fun TaskWallScreen(
             onAdjust = onAdjustDayPlan,
             onCancel = onCancelDayOrganizer,
             onRetry = onRetryDayOrganizer,
+            onPlanAnyway = onPlanAnywayDayOrganizer,
             onRetryFailed = onRetryFailedDayPlanBlocks,
             onSetPendingRemove = onSetPendingRemoveBlock,
             onConfirmRemoveBlock = onConfirmRemoveBlock,

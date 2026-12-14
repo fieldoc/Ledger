@@ -412,4 +412,58 @@ class DayOrganizerCoordinatorTest {
         assertEquals(false, c.cancelProcessing())
         assertTrue(c.state.value is DayOrganizerState.PlanReady)
     }
+
+    // ── A calendar that could not be read ─────────────────────────────
+
+    private fun DayOrganizerCoordinator.startWith(scope: CoroutineScope, events: suspend () -> List<String>) = generatePlan(
+        transcription = "plan my day, some time on my car and a few chores",
+        scope = scope,
+        listProvider = { emptyList() },
+        taskProvider = { emptyList() },
+        eventsProvider = events
+    )
+
+    @Test
+    fun `an unreadable calendar stops the planner with a choice, and Claude is not asked`() = runBlocking {
+        val claude = FakeClaude(reply(null, true))
+        val c = coordinator(claude)
+        c.startWith(this) { throw CalendarReadFailed() }
+
+        val error = c.awaitState<DayOrganizerState.Error>()
+        assertEquals("Couldn't read your calendar", error.message)
+        assertEquals(PlannerRetry.CALENDAR_READ, error.retry)
+        assertEquals(
+            listOf(PlannerErrorRow.RETRY, PlannerErrorRow.PLAN_ANYWAY, PlannerErrorRow.DISMISS),
+            error.rows
+        )
+        assertEquals(0, claude.requests.size)
+    }
+
+    @Test
+    fun `Try again reads the calendar again`() = runBlocking {
+        var reads = 0
+        val c = coordinator(FakeClaude(reply(null, true)))
+        c.startWith(this) { if (reads++ == 0) throw CalendarReadFailed() else listOf("09:00-10:00 Dentist") }
+        c.awaitState<DayOrganizerState.Error>()
+
+        c.retryFailedStep()
+
+        c.awaitState<DayOrganizerState.PlanReady>()
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `Plan anyway plans without the calendar and tells Claude it is unknown`() = runBlocking {
+        val claude = FakeClaude(reply(null, true))
+        val c = coordinator(claude)
+        c.startWith(this) { throw CalendarReadFailed() }
+        c.awaitState<DayOrganizerState.Error>()
+
+        c.planAnyway()
+
+        c.awaitState<DayOrganizerState.PlanReady>()
+        val sent = claude.requests.single().toString()
+        assertTrue(sent.contains("calendar could not be read"))
+        assertTrue(!sent.contains("No existing events"))
+    }
 }

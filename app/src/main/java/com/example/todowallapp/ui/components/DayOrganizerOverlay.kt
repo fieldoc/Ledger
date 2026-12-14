@@ -55,6 +55,7 @@ fun DayOrganizerOverlay(
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onPlanAnyway: () -> Unit = {},
     onRetryFailed: (List<PlanBlock>) -> Unit = {},
     onSetPendingRemove: (Int?) -> Unit = {},
     onConfirmRemoveBlock: (Int) -> Unit = {},
@@ -153,6 +154,7 @@ fun DayOrganizerOverlay(
                         rows = state.rows,
                         focusedIndex = state.focusedIndex,
                         onRetry = onRetry,
+                        onPlanAnyway = onPlanAnyway,
                         onDismiss = onCancel
                     )
                 }
@@ -731,6 +733,7 @@ private fun ErrorContent(
     rows: List<PlannerErrorRow>,
     focusedIndex: Int,
     onRetry: () -> Unit,
+    onPlanAnyway: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = LocalWallColors.current
@@ -773,6 +776,12 @@ private fun ErrorContent(
                         isPrimary = true,
                         isFocused = index == focusedIndex,
                         onClick = onRetry
+                    )
+                    PlannerErrorRow.PLAN_ANYWAY -> OverlayActionButton(
+                        label = "Plan anyway",
+                        isPrimary = false,
+                        isFocused = index == focusedIndex,
+                        onClick = onPlanAnyway
                     )
                     PlannerErrorRow.DISMISS -> OverlayActionButton(
                         label = "Dismiss",

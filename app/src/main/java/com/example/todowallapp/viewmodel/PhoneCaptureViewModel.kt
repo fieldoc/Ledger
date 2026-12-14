@@ -10,6 +10,7 @@ import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.buildVoiceAddOptions
 import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.auth.AuthManager
+import com.example.todowallapp.capture.CalendarReadFailed
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.deletePlanEvents
@@ -617,7 +618,10 @@ class PhoneCaptureViewModel(
                 _uiState.value.taskLists.map { ExistingListRef(id = it.taskList.id, title = it.taskList.title) }
             },
             taskProvider = { openVoiceTaskRefs(_uiState.value.taskLists).take(PLAN_TASK_REF_LIMIT) },
-            eventsProvider = { plannerEventLines(fetchTodayEvents().getOrElse { emptyList() }) },
+            // A calendar that could not be read stops the planner with a choice, not a day it takes for free.
+            eventsProvider = {
+                plannerEventLines(fetchTodayEvents().getOrElse { throw CalendarReadFailed(it) })
+            },
             weatherProvider = null,
             wakeHour = wakeHour,
             sleepHour = sleepHour
@@ -746,6 +750,16 @@ class PhoneCaptureViewModel(
             }
             refreshTodaySchedule()
         }
+    }
+
+    /** "Try again" on the calendar card: reads the calendar and plans again. */
+    fun retryDayPlanStep() {
+        dayOrganizerCoordinator.retryFailedStep()
+    }
+
+    /** "Plan anyway" on the calendar card: plans without today's events. */
+    fun planDayAnyway() {
+        dayOrganizerCoordinator.planAnyway()
     }
 
     /** "Start over" after a planner error: forgets the conversation and listens again. */
