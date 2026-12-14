@@ -56,14 +56,17 @@ class UndoFocusTest {
     }
 
     @Test
-    fun counterClockwiseOnTheToastStaysOnIt() {
+    fun counterClockwiseOnTheToastReleasesItSoTheTurnMovesOneItemUp() {
         val toasts = listOf(task1)
         val onToast = turn(UndoFocus(), toasts, "task-B", ccw = true).state
 
         val again = turn(onToast, toasts, "task-B", ccw = true)
 
-        assertEquals(UndoTurn.STAYS_ON_TOAST, again.turn)
-        assertEquals(task1, again.state.focusedAmong(toasts))
+        // Not ours: the normal turn runs and moves focus one item up from task-B.
+        assertEquals(UndoTurn.NOT_HANDLED, again.turn)
+        assertNull(again.state.focusedAmong(toasts))
+        // A click now acts on what has focus, never on the toast.
+        assertNull(undoFocusClick(again.state, toasts))
     }
 
     @Test
@@ -128,7 +131,7 @@ class UndoFocusTest {
     }
 
     @Test
-    fun withBothToastsTheStopsRunPlanThenTaskThenTheAnchor() {
+    fun withBothToastsCounterClockwiseGoesTaskThenPlanThenReleases() {
         val toasts = listOf(plan1, task1)
 
         val onTask = turn(UndoFocus(), toasts, "task-B", ccw = true)
@@ -137,6 +140,10 @@ class UndoFocusTest {
         val onPlan = turn(onTask.state, toasts, "task-B", ccw = true)
         assertEquals(UndoTurn.TO_TOAST, onPlan.turn)
         assertEquals(plan1, undoFocusClick(onPlan.state, toasts))
+
+        val released = turn(onPlan.state, toasts, "task-B", ccw = true)
+        assertEquals(UndoTurn.NOT_HANDLED, released.turn)
+        assertNull(undoFocusClick(released.state, toasts))
 
         val backToTask = turn(onPlan.state, toasts, "task-B", ccw = false)
         assertEquals(task1, backToTask.state.focusedAmong(toasts))

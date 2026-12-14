@@ -206,12 +206,13 @@ internal data class UndoFocus(
 }
 
 internal enum class UndoTurn {
-    /** Not ours: the turn moves focus as it always does. */
+    /**
+     * Not ours: the turn moves focus as it always does. This includes counter-clockwise on the top
+     * toast, which releases it (focus returns to the anchor) and lets the turn move one item up.
+     */
     NOT_HANDLED,
     /** Focus moved onto a toast (or up from one toast to the one above). */
     TO_TOAST,
-    /** Counter-clockwise on the top toast: nothing is before it, so focus stays. */
-    STAYS_ON_TOAST,
     /** Clockwise from the last toast: focus is back where it was. */
     BACK_TO_ANCHOR
 }
@@ -238,7 +239,7 @@ internal fun undoFocusTurn(
         val at = toasts.indexOf(focused)
         return if (counterClockwise) {
             if (at > 0) UndoTurnResult(base.copy(focused = toasts[at - 1]), UndoTurn.TO_TOAST)
-            else UndoTurnResult(base, UndoTurn.STAYS_ON_TOAST)
+            else UndoTurnResult(base.copy(focused = null), UndoTurn.NOT_HANDLED)
         } else {
             if (at < toasts.lastIndex) UndoTurnResult(base.copy(focused = toasts[at + 1]), UndoTurn.TO_TOAST)
             else UndoTurnResult(base.copy(focused = null), UndoTurn.BACK_TO_ANCHOR)

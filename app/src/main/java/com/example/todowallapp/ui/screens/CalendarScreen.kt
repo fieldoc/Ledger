@@ -433,7 +433,8 @@ fun CalendarScreen(
                 if (showPastDayNotice) showPastDayNotice = false
 
                 // Plan undo toast as a focus stop (see UndoFocus): counter-clockwise from where focus
-                // was puts the glow on it, a click there undoes, clockwise goes back. A click
+                // was puts the glow on it, a click there undoes, clockwise goes back, and a further
+                // counter-clockwise turn releases it and moves one item up. A click
                 // anywhere else is never Undo. Overlays that own the encoder come first.
                 if (planUndoState != null &&
                     voiceState is VoiceInputState.Idle &&

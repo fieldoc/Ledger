@@ -1046,7 +1046,8 @@ internal fun TaskWallScreen(
                     return@onKeyEvent true
                 }
                 // The undo toast is a focus stop of its own (see UndoFocus). A turn counter-clockwise
-                // from where focus was puts the glow on the toast, and a click there undoes. A click
+                // from where focus was puts the glow on the toast, and a click there undoes. A further
+                // counter-clockwise turn releases the toast and moves one item up. A click
                 // anywhere else acts on what has focus; it is never taken for Undo. Acts on key-down
                 // and swallows the key-up.
                 if (!isModalOverlayOpen && undoToastIds.isNotEmpty()) {
