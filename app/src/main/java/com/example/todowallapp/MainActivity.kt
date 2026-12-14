@@ -408,6 +408,7 @@ private fun WallModeContent(
     val dayOrganizerState by viewModel.dayOrganizerState.collectAsStateWithLifecycle()
     val hasSeenPlanDayHint by viewModel.hasSeenPlanDayHint.collectAsStateWithLifecycle()
     val planUndoState by viewModel.planUndoState.collectAsStateWithLifecycle()
+    val plannerNotice by viewModel.dayPlannerNotice.collectAsStateWithLifecycle()
     // One click-to-undo window for the plan toast, shared by both pages.
     val planUndoCapture = remember { UndoClickCapture() }
     val recentlyCreatedEventIds by viewModel.recentlyCreatedEventIds.collectAsStateWithLifecycle()
@@ -515,12 +516,6 @@ private fun WallModeContent(
         val message = uiState.promotionSuccessMessage ?: return@LaunchedEffect
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         viewModel.clearPromotionSuccessMessage()
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.dayOrganizerAdjustmentErrors.collect { errorMessage ->
-            Toast.makeText(context, "Adjustment failed: $errorMessage", Toast.LENGTH_SHORT).show()
-        }
     }
 
     val pendingTasksByList = remember(uiState.allTaskLists) {
@@ -656,6 +651,7 @@ private fun WallModeContent(
                         onEnergyProfileChange = { viewModel.setEnergyProfile(it) },
                         onSetBrightness = onSetBrightness,
                         transientMessage = uiState.transientMessage,
+                        plannerNotice = plannerNotice,
                         // Search, filter, reorder, priority, recurrence
                         isSearchActive = uiState.isSearchActive,
                         searchQuery = uiState.searchQuery,
@@ -831,6 +827,7 @@ private fun WallModeContent(
                         onDismissPlanUndo = { viewModel.dismissPlanUndo() },
                         planUndoCapture = planUndoCapture,
                         transientMessage = uiState.transientMessage,
+                        plannerNotice = plannerNotice,
                         modifier = Modifier.fillMaxSize()
                     )
                 }

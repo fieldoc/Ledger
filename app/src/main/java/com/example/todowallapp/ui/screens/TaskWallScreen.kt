@@ -223,6 +223,8 @@ internal fun TaskWallScreen(
     ambientLightMonitoringEnabled: Boolean = true,
     onSetBrightness: (Float) -> Unit = {},
     transientMessage: String? = null,
+    // A short line for the day planner's card (an answer not heard, a change that failed).
+    plannerNotice: String? = null,
     // Search, filter, reorder, priority, recurrence
     isSearchActive: Boolean = false,
     searchQuery: String? = null,
@@ -908,6 +910,18 @@ internal fun TaskWallScreen(
     val undoClickCapture = remember { UndoClickCapture() }
     // Read at the moment the deferred single click fires, not when the click arrived.
     val modalOverlayOpenNow by rememberUpdatedState(isModalOverlayOpen)
+    val plannerHandlers = PlannerHandlers(
+        onMoveFocus = onDayOrganizerFocusChange,
+        onSetPendingRemove = onSetPendingRemoveBlock,
+        onConfirmRemove = onConfirmRemoveBlock,
+        onAccept = onAcceptDayPlan,
+        onAdjust = onAdjustDayPlan,
+        onCancel = onCancelDayOrganizer,
+        onRetry = onRetryDayOrganizer,
+        onRetryFailedBlocks = onRetryFailedDayPlanBlocks,
+        onAnswerQuestion = onAnswerDayPlanQuestion,
+        onPlanWithoutAnswer = onPlanDayWithoutAnswer
+    )
 
     fun cancelPendingClickJob() {
         pendingClickJob?.cancel()
@@ -1043,90 +1057,24 @@ internal fun TaskWallScreen(
                         return@onKeyEvent true
                     }
                     if (keyEvent.type == KeyEventType.KeyDown) {
-                        when (dayOrganizerState) {
-                            is DayOrganizerState.Processing -> {
-                                // Processing: spinner only, no key actions
+                        // One key map for every card (see plannerKeyAction): rotate moves the
+                        // focus mark through the rows, click runs the focused row.
+                        val plannerKey = when (keyEvent.key) {
+                            Key.DirectionDown, Key.DirectionRight -> PlannerKey.NEXT
+                            Key.DirectionUp, Key.DirectionLeft -> PlannerKey.PREVIOUS
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> PlannerKey.CLICK
+                            Key.Escape, Key.Back -> PlannerKey.BACK
+                            else -> null
+                        }
+                        if (plannerKey != null) {
+                            val action = plannerKeyAction(dayOrganizerState, plannerKey)
+                            if (runPlannerAction(action, plannerHandlers)) {
+                                performAppHaptic(
+                                    view, context,
+                                    if (action is PlannerAction.MoveFocus) AppHapticPattern.NAVIGATE
+                                    else AppHapticPattern.CONFIRM
+                                )
                             }
-                            is DayOrganizerState.AwaitingAnswer -> {
-                                // Claude's question: Answer, Just plan it, Cancel. Rotate moves
-                                // focus, click acts. A click while the answer is being heard was
-                                // already taken above to stop listening.
-                                val fi = dayOrganizerState.focusedIndex
-                                when (keyEvent.key) {
-                                    Key.DirectionDown, Key.DirectionRight -> {
-                                        onDayOrganizerFocusChange(fi + 1)
-                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                    }
-                                    Key.DirectionUp, Key.DirectionLeft -> {
-                                        onDayOrganizerFocusChange(fi - 1)
-                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                    }
-                                    Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
-                                        when (fi) {
-                                            DayOrganizerState.AwaitingAnswer.ROW_ANSWER -> onAnswerDayPlanQuestion()
-                                            DayOrganizerState.AwaitingAnswer.ROW_JUST_PLAN -> onPlanDayWithoutAnswer()
-                                            else -> onCancelDayOrganizer()
-                                        }
-                                        performAppHaptic(view, context, AppHapticPattern.CONFIRM)
-                                    }
-                                    Key.Escape, Key.Back -> onCancelDayOrganizer()
-                                    else -> Unit
-                                }
-                            }
-                            is DayOrganizerState.PlanReady -> {
-                                // Same model as CalendarScreen: rows are the plan blocks, then
-                                // Accept, Adjust, Cancel. Rotate moves focus, click acts.
-                                val blockCount = dayOrganizerState.plan.blocks.size
-                                val fi = dayOrganizerState.focusedIndex
-                                when (keyEvent.key) {
-                                    Key.DirectionDown, Key.DirectionRight -> {
-                                        onSetPendingRemoveBlock(null)
-                                        onDayOrganizerFocusChange((fi + 1).coerceAtMost(blockCount + 2))
-                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                    }
-                                    Key.DirectionUp, Key.DirectionLeft -> {
-                                        onSetPendingRemoveBlock(null)
-                                        onDayOrganizerFocusChange((fi - 1).coerceAtLeast(0))
-                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                    }
-                                    Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
-                                        when {
-                                            fi < blockCount -> {
-                                                // First click marks the block, second click removes it.
-                                                if (dayOrganizerState.pendingRemoveIndex == fi) {
-                                                    onConfirmRemoveBlock(fi)
-                                                } else {
-                                                    onSetPendingRemoveBlock(fi)
-                                                }
-                                            }
-                                            fi == blockCount -> onAcceptDayPlan()
-                                            fi == blockCount + 1 -> onAdjustDayPlan()
-                                            fi == blockCount + 2 -> onCancelDayOrganizer()
-                                        }
-                                        performAppHaptic(view, context, AppHapticPattern.CONFIRM)
-                                    }
-                                    Key.Escape, Key.Back -> onCancelDayOrganizer()
-                                    else -> Unit
-                                }
-                            }
-                            is DayOrganizerState.PartialSuccess -> {
-                                // As in CalendarScreen: click retries the failed blocks, rotating dismisses.
-                                when (keyEvent.key) {
-                                    Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter ->
-                                        onRetryFailedDayPlanBlocks(dayOrganizerState.failedBlocks)
-                                    Key.DirectionDown, Key.DirectionRight, Key.DirectionUp, Key.DirectionLeft,
-                                    Key.Escape, Key.Back -> onCancelDayOrganizer()
-                                    else -> Unit
-                                }
-                            }
-                            is DayOrganizerState.Error -> {
-                                if (keyEvent.key in CONFIRM_KEYS) {
-                                    if (dayOrganizerState.canRetry) onRetryDayOrganizer() else onCancelDayOrganizer()
-                                } else if (keyEvent.key == Key.Escape || keyEvent.key == Key.Back) {
-                                    onCancelDayOrganizer()
-                                }
-                            }
-                            else -> {}
                         }
                     }
                     return@onKeyEvent true
@@ -1810,7 +1758,8 @@ internal fun TaskWallScreen(
             taskNameById = taskNameById,
             onAnswerQuestion = onAnswerDayPlanQuestion,
             onPlanWithoutAnswer = onPlanDayWithoutAnswer,
-            isListening = voiceState is VoiceInputState.Listening
+            isListening = voiceState is VoiceInputState.Listening,
+            notice = plannerNotice
         )
 
         // Bottom toasts — stacked in one column so they never sit on top of each other.

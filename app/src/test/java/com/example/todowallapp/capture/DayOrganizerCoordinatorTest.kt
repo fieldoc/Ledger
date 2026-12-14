@@ -3,6 +3,7 @@ package com.example.todowallapp.capture
 import android.accounts.Account
 import com.example.todowallapp.capture.repository.ClaudeApiClient
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
+import com.example.todowallapp.capture.repository.ClaudeError
 import com.example.todowallapp.capture.repository.ClaudeRequestConfig
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.GoogleCalendar
@@ -13,6 +14,9 @@ import com.example.todowallapp.security.KeyValueStore
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -25,14 +29,19 @@ import java.time.LocalDateTime
 /** The day planner asks at most one question, and the answer leads to a plan. */
 class DayOrganizerCoordinatorTest {
 
-    /** Hands back queued replies in order and keeps every request body it was sent. */
-    private class FakeClaude(vararg replies: String) : ClaudeApiClient {
+    /**
+     * Hands back queued replies in order and keeps every request body it was sent. A queued
+     * Throwable fails that call instead.
+     */
+    private class FakeClaude(vararg replies: Any) : ClaudeApiClient {
         private val queue = ArrayDeque(replies.toList())
         val requests = mutableListOf<JsonObject>()
 
         override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String {
             requests += requestBody
-            val text = queue.removeFirst()
+            val next = queue.removeFirst()
+            if (next is Throwable) throw next
+            val text = next as String
             return JsonObject().apply {
                 addProperty("stop_reason", "end_turn")
                 add("content", JsonArray().apply {
@@ -52,15 +61,23 @@ class DayOrganizerCoordinatorTest {
         override fun remove(key: String) { map.remove(key) }
     }
 
-    private object NoCalendar : CalendarRepository {
+    /** Event writes fail unless [writesWork]; [failFrom] lets the first few writes through. */
+    private class FakeCalendar(var writesWork: Boolean = false, private val failFrom: Int = 0) : CalendarRepository {
+        private var written = 0
         override fun initialize(account: Account?) = Unit
         override suspend fun getCalendars(): Result<List<GoogleCalendar>> = Result.success(emptyList())
         override suspend fun getEventsForDateRange(startDate: LocalDate, endDateInclusive: LocalDate, calendarId: String) =
             Result.success(emptyMap<LocalDate, List<CalendarEvent>>())
         override suspend fun createEvent(task: Task, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String) =
             Result.failure<CalendarEvent>(UnsupportedOperationException())
-        override suspend fun createEvent(title: String, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String, description: String?) =
-            Result.failure<CalendarEvent>(UnsupportedOperationException())
+        override suspend fun createEvent(title: String, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String, description: String?): Result<CalendarEvent> {
+            written++
+            return if (writesWork && (failFrom == 0 || written < failFrom)) {
+                Result.success(CalendarEvent(id = "event-$written", title = title))
+            } else {
+                Result.failure(IllegalStateException("write failed"))
+            }
+        }
         override suspend fun deleteEvent(calendarId: String, eventId: String) = Result.success(Unit)
     }
 
@@ -74,10 +91,10 @@ class DayOrganizerCoordinatorTest {
          "warning":null,"summary":"x","blocks":[${if (withBlock) block else ""}]}
     """.trimIndent()
 
-    private fun coordinator(claude: FakeClaude) = DayOrganizerCoordinator(
+    private fun coordinator(claude: FakeClaude, calendar: CalendarRepository = FakeCalendar()) = DayOrganizerCoordinator(
         claudeCaptureRepository = ClaudeCaptureRepository(apiClient = claude),
         claudeKeyStore = ClaudeKeyStore(MemoryStore()),
-        calendarRepository = NoCalendar
+        calendarRepository = calendar
     )
 
     private fun DayOrganizerCoordinator.start(scope: CoroutineScope) = generatePlan(
@@ -181,6 +198,150 @@ class DayOrganizerCoordinatorTest {
         assertEquals(DayOrganizerState.AwaitingAnswer.ROW_CANCEL, (c.state.value as DayOrganizerState.AwaitingAnswer).focusedIndex)
         c.setFocusedIndex(-1)
         assertEquals(DayOrganizerState.AwaitingAnswer.ROW_ANSWER, (c.state.value as DayOrganizerState.AwaitingAnswer).focusedIndex)
+        c.cancel()
+    }
+
+    // ── Error cards, Retry and the change limit ───────────────────────
+
+    @Test
+    fun `a failed request says it in a plain sentence and Try again sends it again`() = runBlocking {
+        val claude = FakeClaude(ClaudeError.NoNetwork("java.net.SocketTimeoutException: raw detail"), reply(null, true))
+        val c = coordinator(claude)
+        c.start(this)
+
+        val error = c.awaitState<DayOrganizerState.Error>()
+        assertTrue(error.canRetry)
+        assertEquals(PlannerRetry.REQUEST, error.retry)
+        assertEquals("Couldn't reach Claude. Check the connection and try again.", error.message)
+        assertTrue(!error.message.contains("java"))
+
+        c.retryFailedStep()
+        val ready = c.awaitState<DayOrganizerState.PlanReady>()
+        assertEquals("Wash the car", ready.plan.blocks.single().title)
+        // The same words went again; the owner did not have to say them twice.
+        assertEquals(2, claude.requests.size)
+    }
+
+    @Test
+    fun `a failed answer is sent again by Try again`() = runBlocking {
+        val claude = FakeClaude(reply("Which chores?", false), ClaudeError.Overloaded(529, "overloaded"), reply(null, true))
+        val c = coordinator(claude)
+        c.start(this)
+        c.awaitState<DayOrganizerState.AwaitingAnswer>()
+        c.answerQuestion("laundry")
+
+        val error = c.awaitState<DayOrganizerState.Error>()
+        assertEquals(PlannerRetry.ANSWER, error.retry)
+        assertEquals("Claude is busy. Try again in a minute.", error.message)
+
+        c.retryFailedStep()
+        c.awaitState<DayOrganizerState.PlanReady>()
+        // The failed attempt left nothing behind: still one question turn and one answer turn.
+        assertEquals(3, claude.requests[2].getAsJsonArray("messages").size())
+    }
+
+    @Test
+    fun `a missing key has no Try again`() = runBlocking {
+        val claude = FakeClaude(ClaudeError.BadApiKey("403"))
+        val c = coordinator(claude)
+        c.start(this)
+        val error = c.awaitState<DayOrganizerState.Error>()
+        assertTrue(!error.canRetry)
+        assertEquals(listOf(PlannerErrorRow.DISMISS), error.rows)
+    }
+
+    @Test
+    fun `the tenth change returns to the plan with a message and keeps the plan`() = runBlocking {
+        val replies = mutableListOf<Any>(reply(null, true))
+        repeat(9) { replies += reply(null, true) }
+        val claude = FakeClaude(*replies.toTypedArray())
+        val c = coordinator(claude)
+        c.start(this)
+        c.awaitState<DayOrganizerState.PlanReady>()
+
+        // Nine changes are allowed.
+        repeat(9) { i ->
+            c.adjustPlan("change number ${i + 1}")
+            withTimeout(10_000) { c.state.first { it is DayOrganizerState.PlanReady && claude.requests.size == i + 2 } }
+        }
+        val notices = mutableListOf<String>()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) { c.adjustmentErrors.collect { notices += it } }
+        c.adjustPlan("one change too many")
+        yield()
+
+        val state = c.state.value
+        assertTrue("still on the plan, got $state", state is DayOrganizerState.PlanReady)
+        assertEquals("Wash the car", (state as DayOrganizerState.PlanReady).plan.blocks.single().title)
+        assertEquals(listOf(DayOrganizerCoordinator.ADJUSTMENT_LIMIT_MESSAGE), notices)
+        // The limit refused it before asking Claude again.
+        assertEquals(10, claude.requests.size)
+        collector.cancel()
+    }
+
+    @Test
+    fun `a failed change does not use up the allowance and says why in a plain sentence`() = runBlocking {
+        val claude = FakeClaude(reply(null, true), ClaudeError.NoNetwork("raw"), reply(null, true))
+        val c = coordinator(claude)
+        c.start(this)
+        c.awaitState<DayOrganizerState.PlanReady>()
+        val notices = mutableListOf<String>()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) { c.adjustmentErrors.collect { notices += it } }
+
+        c.adjustPlan("move it later")
+        withTimeout(10_000) { c.state.first { it is DayOrganizerState.PlanReady && claude.requests.size == 2 } }
+        yield()
+
+        assertEquals(listOf("Couldn't change the plan. Couldn't reach Claude. Check the connection and try again."), notices)
+        collector.cancel()
+    }
+
+    @Test
+    fun `when every write fails the plan is kept and Retry writes it again`() = runBlocking {
+        val calendar = FakeCalendar(writesWork = false)
+        val c = coordinator(FakeClaude(reply(null, true)), calendar)
+        c.start(this)
+        c.awaitState<DayOrganizerState.PlanReady>()
+
+        assertTrue(c.acceptPlan().isFailure)
+
+        val error = c.state.value as DayOrganizerState.Error
+        assertEquals(PlannerRetry.WRITE_EVENTS, error.retry)
+        assertTrue(error.canRetry)
+        // The plan was not thrown away, so Retry only has to write it again.
+        assertEquals("Wash the car", c.currentPlan?.blocks?.single()?.title)
+
+        calendar.writesWork = true
+        assertTrue(c.acceptPlan().isSuccess)
+        assertEquals(DayOrganizerState.Idle, c.state.value)
+        assertEquals(listOf("event-2"), c.getLastCreatedEventIds())
+    }
+
+    @Test
+    fun `a retry that fails again keeps the blocks for the next retry`() = runBlocking {
+        val c = coordinator(FakeClaude(reply(null, true)), FakeCalendar(writesWork = false))
+        c.start(this)
+        val plan = c.awaitState<DayOrganizerState.PlanReady>().plan
+
+        assertTrue(c.retryFailedBlocks(plan.blocks).isFailure)
+
+        val error = c.state.value as DayOrganizerState.Error
+        assertEquals(PlannerRetry.WRITE_FAILED_BLOCKS, error.retry)
+        assertEquals(plan.blocks, error.failedBlocks)
+    }
+
+    @Test
+    fun `focus on the partial and error cards stays on their rows`() = runBlocking {
+        val laterBlock = block.replace("10:00", "13:00").replace("11:00", "14:00").replace("Wash the car", "Mow the lawn")
+        val twoBlocks = reply(null, true).replace("\"blocks\":[", "\"blocks\":[$laterBlock,")
+        val c = coordinator(FakeClaude(twoBlocks), FakeCalendar(writesWork = true, failFrom = 2))
+        c.start(this)
+        c.awaitState<DayOrganizerState.PlanReady>()
+        c.acceptPlan()
+        assertTrue(c.state.value is DayOrganizerState.PartialSuccess)
+        c.setFocusedIndex(9)
+        assertEquals(DayOrganizerState.PartialSuccess.ROW_DISMISS, (c.state.value as DayOrganizerState.PartialSuccess).focusedIndex)
+        c.setFocusedIndex(-3)
+        assertEquals(DayOrganizerState.PartialSuccess.ROW_RETRY, (c.state.value as DayOrganizerState.PartialSuccess).focusedIndex)
         c.cancel()
     }
 }

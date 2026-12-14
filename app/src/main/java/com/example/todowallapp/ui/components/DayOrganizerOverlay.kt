@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.PlannerErrorRow
 import com.example.todowallapp.data.model.DayPlan
 import com.example.todowallapp.data.model.Flexibility
 import com.example.todowallapp.data.model.PlanBlock
@@ -61,7 +62,9 @@ fun DayOrganizerOverlay(
     onAnswerQuestion: () -> Unit = {},
     onPlanWithoutAnswer: () -> Unit = {},
     /** True while the voice capture for an answer or an adjustment is listening. */
-    isListening: Boolean = false
+    isListening: Boolean = false,
+    /** A short line about the last reply (not heard, change failed), shown in the card. */
+    notice: String? = null
 ) {
     val view = LocalView.current
     val context = LocalContext.current
@@ -106,6 +109,7 @@ fun DayOrganizerOverlay(
                         question = state.question,
                         focusedIndex = state.focusedIndex,
                         isListening = isListening,
+                        notice = notice,
                         onAnswer = onAnswerQuestion,
                         onPlanWithoutAnswer = onPlanWithoutAnswer,
                         onCancel = onCancel
@@ -117,6 +121,7 @@ fun DayOrganizerOverlay(
                         focusedIndex = state.focusedIndex,
                         pendingRemoveIndex = state.pendingRemoveIndex,
                         taskNameById = taskNameById,
+                        notice = notice,
                         onAccept = onAccept,
                         onAdjust = onAdjust,
                         onCancel = onCancel,
@@ -136,6 +141,7 @@ fun DayOrganizerOverlay(
                     PartialSuccessContent(
                         createdCount = state.createdCount,
                         failedBlocks = state.failedBlocks,
+                        focusedIndex = state.focusedIndex,
                         onRetryFailed = { onRetryFailed(state.failedBlocks) },
                         onDismiss = onCancel
                     )
@@ -143,7 +149,8 @@ fun DayOrganizerOverlay(
                 is DayOrganizerState.Error -> {
                     ErrorContent(
                         message = state.message,
-                        canRetry = state.canRetry,
+                        rows = state.rows,
+                        focusedIndex = state.focusedIndex,
                         onRetry = onRetry,
                         onDismiss = onCancel
                     )
@@ -184,6 +191,7 @@ private fun PlanPreviewContent(
     focusedIndex: Int,
     pendingRemoveIndex: Int?,
     taskNameById: Map<String, String>,
+    notice: String?,
     onAccept: () -> Unit,
     onAdjust: () -> Unit,
     onCancel: () -> Unit,
@@ -240,6 +248,8 @@ private fun PlanPreviewContent(
                 modifier = Modifier.padding(horizontal = Spacing.xl, vertical = Spacing.xs)
             )
         }
+
+        PlannerNotice(notice)
 
         // Timeline. The list has no header items, so a block's lazy index is its plan index.
         // Indexes at or past blockCount are the action bar, which sits outside the list.
@@ -319,6 +329,7 @@ private fun QuestionContent(
     question: String,
     focusedIndex: Int,
     isListening: Boolean,
+    notice: String?,
     onAnswer: () -> Unit,
     onPlanWithoutAnswer: () -> Unit,
     onCancel: () -> Unit
@@ -360,6 +371,7 @@ private fun QuestionContent(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+        PlannerNotice(notice)
         Spacer(Modifier.height(Spacing.l))
         Row(
             horizontalArrangement = Arrangement.spacedBy(Spacing.s, Alignment.CenterHorizontally),
@@ -380,6 +392,23 @@ private fun QuestionContent(
             }
         }
     }
+}
+
+/** The line about the last reply, such as "Didn't catch that". Quiet: no colour but the text's own. */
+@Composable
+private fun PlannerNotice(notice: String?) {
+    if (notice == null) return
+    Text(
+        text = notice,
+        color = LocalWallColors.current.textSecondary,
+        style = MaterialTheme.typography.bodySmall,
+        textAlign = TextAlign.Center,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.xl, vertical = Spacing.xs)
+    )
 }
 
 /**
@@ -440,12 +469,12 @@ private fun OverlayActionButton(
 private fun PartialSuccessContent(
     createdCount: Int,
     failedBlocks: List<PlanBlock>,
+    focusedIndex: Int,
     onRetryFailed: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = LocalWallColors.current
     val cardShape = MaterialTheme.shapes.extraLarge
-    val buttonShape = MaterialTheme.shapes.medium
 
     Column(
         modifier = Modifier
@@ -481,41 +510,18 @@ private fun PartialSuccessContent(
         )
         Spacer(Modifier.height(Spacing.l))
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(buttonShape)
-                    .background(colors.accentPrimary)
-                    .clickable(onClick = onRetryFailed)
-                    .padding(horizontal = Spacing.xl, vertical = Spacing.s),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Retry failed",
-                    color = colors.onAccent,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(buttonShape)
-                    .border(1.dp, colors.borderColor, buttonShape)
-                    .clickable(onClick = onDismiss)
-                    .padding(horizontal = Spacing.xl, vertical = Spacing.s),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Dismiss",
-                    color = colors.textSecondary,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            OverlayActionButton(
+                label = "Retry failed",
+                isPrimary = true,
+                isFocused = focusedIndex == DayOrganizerState.PartialSuccess.ROW_RETRY,
+                onClick = onRetryFailed
+            )
+            OverlayActionButton(
+                label = "Dismiss",
+                isPrimary = false,
+                isFocused = focusedIndex == DayOrganizerState.PartialSuccess.ROW_DISMISS,
+                onClick = onDismiss
+            )
         }
     }
 }
@@ -704,7 +710,8 @@ private fun PlanBlockRow(
 @Composable
 private fun ErrorContent(
     message: String,
-    canRetry: Boolean,
+    rows: List<PlannerErrorRow>,
+    focusedIndex: Int,
     onRetry: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -717,7 +724,6 @@ private fun ErrorContent(
             .clip(cardShape)
             .background(colors.surfaceElevated)
             .border(1.dp, colors.borderColor, cardShape)
-            .clickable(onClick = if (canRetry) onRetry else onDismiss)
             .padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -737,13 +743,27 @@ private fun ErrorContent(
             maxLines = 6,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(Spacing.m))
-        Text(
-            text = if (canRetry) "Click to try again" else "Click to dismiss",
-            color = colors.textSecondary,
-            style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Spacer(Modifier.height(Spacing.l))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            rows.forEachIndexed { index, row ->
+                when (row) {
+                    PlannerErrorRow.RETRY -> OverlayActionButton(
+                        label = "Try again",
+                        isPrimary = true,
+                        isFocused = index == focusedIndex,
+                        onClick = onRetry
+                    )
+                    PlannerErrorRow.DISMISS -> OverlayActionButton(
+                        label = "Dismiss",
+                        isPrimary = false,
+                        isFocused = index == focusedIndex,
+                        onClick = onDismiss
+                    )
+                }
+            }
+        }
     }
 }

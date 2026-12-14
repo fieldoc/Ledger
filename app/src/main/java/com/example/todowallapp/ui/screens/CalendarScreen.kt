@@ -195,13 +195,27 @@ fun CalendarScreen(
     onDismissPlanUndo: () -> Unit = {},
     planUndoCapture: UndoClickCapture = remember { UndoClickCapture() },
     // The wall's short messages (undo results, "Removed 5 events"), drawn here as on the tasks page.
-    transientMessage: String? = null
+    transientMessage: String? = null,
+    // A short line for the day planner's card (an answer not heard, a change that failed).
+    plannerNotice: String? = null
 ) {
     val startDayOrganizerWithPermission = rememberMicPermissionAction(
         onGranted = onStartDayOrganizer,
         beforeCheck = onDismissPlanDayHint
     )
     val startUnifiedVoiceWithPermission = rememberMicPermissionAction(onGranted = onStartUnifiedVoice)
+    val plannerHandlers = PlannerHandlers(
+        onMoveFocus = onDayOrganizerFocusChange,
+        onSetPendingRemove = onSetPendingRemoveBlock,
+        onConfirmRemove = onConfirmRemoveBlock,
+        onAccept = onAcceptDayPlan,
+        onAdjust = onAdjustDayPlan,
+        onCancel = onCancelDayOrganizer,
+        onRetry = onRetryDayOrganizer,
+        onRetryFailedBlocks = onRetryFailedDayPlanBlocks,
+        onAnswerQuestion = onAnswerDayPlanQuestion,
+        onPlanWithoutAnswer = onPlanDayWithoutAnswer
+    )
 
     val focusRequester = remember { FocusRequester() }
     val displayMonth = remember(selectedDate) { selectedDate.withDayOfMonth(1) }
@@ -461,67 +475,19 @@ fun CalendarScreen(
                     return@onKeyEvent true  // Consume all input when voice overlay is active
                 }
 
-                // Day Organizer active — consume all encoder input
+                // Day Organizer active — consume all encoder input. One key map for every card
+                // (see plannerKeyAction): rotate moves the focus mark, click runs the focused row.
                 val orgState = dayOrganizerState
                 if (orgState !is DayOrganizerState.Idle) {
-                    if (keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar)) {
-                        when (orgState) {
-                            is DayOrganizerState.Processing -> { /* spinner only, no key actions */ }
-                            is DayOrganizerState.AwaitingAnswer -> {
-                                when (orgState.focusedIndex) {
-                                    DayOrganizerState.AwaitingAnswer.ROW_ANSWER -> onAnswerDayPlanQuestion()
-                                    DayOrganizerState.AwaitingAnswer.ROW_JUST_PLAN -> onPlanDayWithoutAnswer()
-                                    else -> onCancelDayOrganizer()
-                                }
-                            }
-                            is DayOrganizerState.PlanReady -> {
-                                val blockCount = orgState.plan.blocks.size
-                                val fi = orgState.focusedIndex
-                                when {
-                                    fi < blockCount -> {
-                                        // Focused on a block — click toggles remove
-                                        if (orgState.pendingRemoveIndex == fi) {
-                                            onConfirmRemoveBlock(fi)
-                                        } else {
-                                            onSetPendingRemoveBlock(fi)
-                                        }
-                                    }
-                                    fi == blockCount -> onAcceptDayPlan()
-                                    fi == blockCount + 1 -> onAdjustDayPlan()
-                                    fi == blockCount + 2 -> onCancelDayOrganizer()
-                                }
-                            }
-                            is DayOrganizerState.PartialSuccess -> {
-                                // Click = retry failed; CW rotated first → dismiss
-                                onRetryFailedDayPlanBlocks(orgState.failedBlocks)
-                            }
-                            is DayOrganizerState.Error -> {
-                                if (orgState.canRetry) onRetryDayOrganizer() else onCancelDayOrganizer()
-                            }
-                            else -> {}
-                        }
-                    } else if (keyEvent.key in listOf(Key.DirectionRight, Key.DirectionDown)) {
-                        when (orgState) {
-                            is DayOrganizerState.PlanReady -> {
-                                onSetPendingRemoveBlock(null)
-                                val maxIndex = orgState.plan.blocks.size + 2 // blocks + 3 action buttons
-                                val next = (orgState.focusedIndex + 1).coerceAtMost(maxIndex)
-                                onDayOrganizerFocusChange(next)
-                            }
-                            is DayOrganizerState.PartialSuccess -> onCancelDayOrganizer()
-                            is DayOrganizerState.AwaitingAnswer -> onDayOrganizerFocusChange(orgState.focusedIndex + 1)
-                            else -> {}
-                        }
-                    } else if (keyEvent.key in listOf(Key.DirectionLeft, Key.DirectionUp)) {
-                        when (orgState) {
-                            is DayOrganizerState.AwaitingAnswer -> onDayOrganizerFocusChange(orgState.focusedIndex - 1)
-                            is DayOrganizerState.PlanReady -> {
-                                onSetPendingRemoveBlock(null)
-                                val prev = (orgState.focusedIndex - 1).coerceAtLeast(0)
-                                onDayOrganizerFocusChange(prev)
-                            }
-                            else -> {}
-                        }
+                    val plannerKey = when (keyEvent.key) {
+                        Key.DirectionDown, Key.DirectionRight -> PlannerKey.NEXT
+                        Key.DirectionUp, Key.DirectionLeft -> PlannerKey.PREVIOUS
+                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> PlannerKey.CLICK
+                        Key.Escape, Key.Back -> PlannerKey.BACK
+                        else -> null
+                    }
+                    if (plannerKey != null) {
+                        runPlannerAction(plannerKeyAction(orgState, plannerKey), plannerHandlers)
                     }
                     return@onKeyEvent true  // Consume all input when overlay is active
                 }
@@ -1078,6 +1044,7 @@ fun CalendarScreen(
         onSetPendingRemoveBlock = onSetPendingRemoveBlock,
         onConfirmRemoveBlock = onConfirmRemoveBlock,
         taskNameById = taskNameById,
+        plannerNotice = plannerNotice,
         voiceState = voiceState,
         voicePreviewFocus = voicePreviewFocus,
         voiceErrorFocus = voiceErrorFocus,

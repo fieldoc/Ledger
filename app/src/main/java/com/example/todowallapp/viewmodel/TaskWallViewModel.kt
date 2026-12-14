@@ -14,6 +14,7 @@ import com.example.todowallapp.auth.isTransientSignInFailure
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.PlannerRetry
 import com.example.todowallapp.capture.deletePlanEvents
 import com.example.todowallapp.capture.eventCountLabel
 import com.example.todowallapp.capture.RescheduleRetryContext
@@ -230,6 +231,13 @@ class TaskWallViewModel(
     val planUndoState: StateFlow<PlanUndoState?> = _planUndoState.asStateFlow()
     private var planUndoTimeoutJob: Job? = null
 
+    // A short line inside the planner card: an answer that was not heard, a change that failed, the
+    // limit on changes. It clears itself, and when the card moves on. Declared up here because
+    // init starts collecting before the rest of the class is set up.
+    private val _dayPlannerNotice = MutableStateFlow<String?>(null)
+    val dayPlannerNotice: StateFlow<String?> = _dayPlannerNotice.asStateFlow()
+    private var plannerNoticeJob: Job? = null
+
     // Recently created event IDs (for highlight animation)
     private val _recentlyCreatedEventIds = MutableStateFlow<Set<String>>(emptySet())
     val recentlyCreatedEventIds: StateFlow<Set<String>> = _recentlyCreatedEventIds.asStateFlow()
@@ -256,6 +264,7 @@ class TaskWallViewModel(
         private const val SYNC_FEEDBACK_CLEAR_MS = 3_000L
         private const val NEW_EVENT_HIGHLIGHT_MS = 3_000L
         private const val TRANSIENT_MESSAGE_MS = 2_000L
+        private const val PLANNER_NOTICE_MS = 6_000L
         private const val PROMOTION_ANCHOR_EXPIRY_MS = 7_200_000L
         private const val SESSION_EXPIRED_MESSAGE = "Session expired. Sign in again."
 
@@ -333,6 +342,7 @@ class TaskWallViewModel(
         checkAuthState()
         observeConnectivity()
         observeVoiceState()
+        observePlanner()
     }
 
     /** Sync immediately when connectivity returns; reset exponential backoff. */
@@ -1593,9 +1603,23 @@ class TaskWallViewModel(
         restoreVoicePipelineCallback()
     }
 
+    /**
+     * Retry on the planner's error card. It repeats only the step that failed, so a plan that
+     * already exists is kept: a failed calendar write writes again, a failed request is sent again.
+     * Only an error with nothing to repeat starts over by voice.
+     */
     fun retryDayOrganizer() {
-        cancelDayOrganizer()
-        startDayOrganizer()
+        val failed = dayOrganizerCoordinator.state.value as? DayOrganizerState.Error
+        if (failed == null || !failed.canRetry || failed.retry == PlannerRetry.LISTEN_AGAIN) {
+            cancelDayOrganizer()
+            startDayOrganizer()
+            return
+        }
+        when (failed.retry) {
+            PlannerRetry.WRITE_EVENTS -> acceptDayPlan()
+            PlannerRetry.WRITE_FAILED_BLOCKS -> retryFailedDayPlanBlocks(failed.failedBlocks)
+            else -> dayOrganizerCoordinator.retryFailedStep()
+        }
     }
 
     fun setDayOrganizerFocus(index: Int) {
@@ -1621,8 +1645,30 @@ class TaskWallViewModel(
         state.allTaskLists.flatMap { it.tasks.map { t -> t.id to t.title } }.toMap()
     }.stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
 
-    /** Exposes transient adjustment error messages from the coordinator for UI toast display. */
-    val dayOrganizerAdjustmentErrors = dayOrganizerCoordinator.adjustmentErrors
+    // A short line inside the planner card (see the declarations near the top of the class).
+    private fun showPlannerNotice(message: String) {
+        _dayPlannerNotice.value = message
+        plannerNoticeJob?.cancel()
+        plannerNoticeJob = viewModelScope.launch {
+            delay(PLANNER_NOTICE_MS)
+            _dayPlannerNotice.value = null
+        }
+    }
+
+    private fun observePlanner() {
+        viewModelScope.launch {
+            dayOrganizerCoordinator.adjustmentErrors.collect { showPlannerNotice(it) }
+        }
+        viewModelScope.launch {
+            // The notice belongs to the plan or question it was said about.
+            dayOrganizerCoordinator.state.collect { state ->
+                if (state !is DayOrganizerState.PlanReady && state !is DayOrganizerState.AwaitingAnswer) {
+                    plannerNoticeJob?.cancel()
+                    _dayPlannerNotice.value = null
+                }
+            }
+        }
+    }
 
     fun retryFailedDayPlanBlocks(blocks: List<PlanBlock>) {
         viewModelScope.launch {

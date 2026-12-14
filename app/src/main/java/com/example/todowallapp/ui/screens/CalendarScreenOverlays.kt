@@ -123,6 +123,7 @@ internal fun CalendarOverlayLayer(
     onSetPendingRemoveBlock: (Int?) -> Unit,
     onConfirmRemoveBlock: (Int) -> Unit,
     taskNameById: Map<String, String>,
+    plannerNotice: String?,
     // Unified voice
     voiceState: VoiceInputState,
     voicePreviewFocus: Int,
@@ -214,7 +215,8 @@ internal fun CalendarOverlayLayer(
         taskNameById = taskNameById,
         onAnswerQuestion = onAnswerDayPlanQuestion,
         onPlanWithoutAnswer = onPlanDayWithoutAnswer,
-        isListening = voiceState is VoiceInputState.Listening
+        isListening = voiceState is VoiceInputState.Listening,
+        notice = plannerNotice
     )
 
     CalendarVoiceOverlay(

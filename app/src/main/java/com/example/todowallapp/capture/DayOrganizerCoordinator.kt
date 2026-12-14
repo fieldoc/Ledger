@@ -5,6 +5,7 @@ import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.ClaudeCallSettings
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
+import com.example.todowallapp.capture.repository.ClaudeError
 import com.example.todowallapp.capture.repository.ClaudePrompt
 import com.example.todowallapp.capture.repository.DayPlanReply
 import com.example.todowallapp.data.model.DayPlan
@@ -63,8 +64,71 @@ sealed class DayOrganizerState {
         val pendingRemoveIndex: Int? = null
     ) : DayOrganizerState()
     data class Confirming(val current: Int = 0, val total: Int = 0) : DayOrganizerState()
-    data class PartialSuccess(val createdCount: Int, val failedBlocks: List<PlanBlock>) : DayOrganizerState()
-    data class Error(val message: String, val canRetry: Boolean) : DayOrganizerState()
+
+    /**
+     * Some of the plan's events were written and some were not. Rows, for the encoder:
+     * [PartialSuccess.ROW_RETRY] writes the failed blocks again and [PartialSuccess.ROW_DISMISS]
+     * closes the card. [focusedIndex] is one of those.
+     */
+    data class PartialSuccess(
+        val createdCount: Int,
+        val failedBlocks: List<PlanBlock>,
+        val focusedIndex: Int = ROW_RETRY
+    ) : DayOrganizerState() {
+        companion object {
+            const val ROW_RETRY = 0
+            const val ROW_DISMISS = 1
+            const val ROW_COUNT = 2
+        }
+    }
+
+    /**
+     * A step failed. [message] is a plain sentence, never raw exception text. When [canRetry] is
+     * true the card has a Retry row that repeats just the failed step ([retry] says which), so a
+     * plan that already exists is never thrown away; [rows] lists the rows in order and
+     * [focusedIndex] is the one the encoder is on.
+     */
+    data class Error(
+        val message: String,
+        val canRetry: Boolean,
+        val retry: PlannerRetry = PlannerRetry.LISTEN_AGAIN,
+        /** The blocks a failed "Retry failed" was writing, for [PlannerRetry.WRITE_FAILED_BLOCKS]. */
+        val failedBlocks: List<PlanBlock> = emptyList(),
+        val focusedIndex: Int = 0
+    ) : DayOrganizerState() {
+        val rows: List<PlannerErrorRow>
+            get() = if (canRetry) listOf(PlannerErrorRow.RETRY, PlannerErrorRow.DISMISS)
+            else listOf(PlannerErrorRow.DISMISS)
+    }
+}
+
+/** What Retry repeats on an error card. */
+enum class PlannerRetry {
+    /** The first plan request. */
+    REQUEST,
+    /** The request that carries the answer to Claude's question. */
+    ANSWER,
+    /** Writing the plan to the calendar: the plan is still held, so only the write is repeated. */
+    WRITE_EVENTS,
+    /** Writing again the blocks a Retry failed had left. */
+    WRITE_FAILED_BLOCKS,
+    /** Nothing to repeat; start again by voice. */
+    LISTEN_AGAIN
+}
+
+/** The rows of a planner error card, in order. */
+enum class PlannerErrorRow { RETRY, DISMISS }
+
+/**
+ * A plain sentence for a failed planner request. Raw exception text never reaches the screen:
+ * it can be a class name or a line meant for a developer.
+ */
+internal fun plannerErrorMessage(error: Throwable): String = when (error) {
+    is ClaudeError.Overloaded -> "Claude is busy. Try again in a minute."
+    is ClaudeError.BadApiKey -> "The Claude key looks wrong. Check it in Settings."
+    is ClaudeError.NoNetwork -> "Couldn't reach Claude. Check the connection and try again."
+    is ClaudeError.BadResponse -> "Claude sent something the planner couldn't use. Try again."
+    else -> "The planner ran into a problem. Try again."
 }
 
 // ---------------------------------------------------------------------------
@@ -113,6 +177,9 @@ class DayOrganizerCoordinator(
     /** Tracks the number of adjustment attempts for the current plan to prevent infinite loops. */
     private var adjustmentAttempts = 0
 
+    /** The answer last sent to Claude, so Retry can send it again after a failed request. */
+    private var lastAnswer: String? = null
+
     private var parseJob: Job? = null
 
     // Stored when generatePlan is called
@@ -131,6 +198,9 @@ class DayOrganizerCoordinator(
     companion object {
         private const val CLAUDE_TIMEOUT_MS = 60_000L
         private const val MAX_ADJUSTMENT_ATTEMPTS = 10
+
+        internal const val TIMED_OUT_MESSAGE = "Claude took too long. Try again."
+        internal const val ADJUSTMENT_LIMIT_MESSAGE = "That is as many changes as one plan takes. Accept it, or cancel and start again."
 
         /** The answer "Just plan it" sends. */
         const val NO_PREFERENCE_ANSWER = "No preference, use your best guess."
@@ -198,6 +268,21 @@ class DayOrganizerCoordinator(
     /** "Just plan it": answers the question with no preference, so Claude plans on its best guess. */
     fun planWithoutAnswer() = answerQuestion(NO_PREFERENCE_ANSWER)
 
+    /**
+     * Retry on an error card: repeats just the request that failed, from what is already held.
+     * The write steps ([PlannerRetry.WRITE_EVENTS], [PlannerRetry.WRITE_FAILED_BLOCKS]) are repeated
+     * by the caller, which owns the undo that follows a write.
+     */
+    fun retryFailedStep() {
+        val failed = _state.value as? DayOrganizerState.Error ?: return
+        if (!failed.canRetry) return
+        when (failed.retry) {
+            PlannerRetry.REQUEST -> lastTranscription?.let { handleTranscription(it) }
+            PlannerRetry.ANSWER -> lastAnswer?.let { handleAnswer(it) }
+            else -> Unit
+        }
+    }
+
     suspend fun acceptPlan(): Result<Int> {
         val plan = currentPlan ?: return Result.failure(IllegalStateException("No plan available"))
         val newBlocks = plan.blocks.filter { !it.isExistingEvent }
@@ -236,9 +321,11 @@ class DayOrganizerCoordinator(
                 Result.success(succeeded.size)
             }
             succeeded.isEmpty() -> {
+                // The plan is still held, so Retry writes it again and nothing is thrown away.
                 _state.value = DayOrganizerState.Error(
-                    message = "Failed to create any events (${failed.size} error(s)).",
-                    canRetry = true
+                    message = "Couldn't add the events to your calendar. Check the connection and try again.",
+                    canRetry = true,
+                    retry = PlannerRetry.WRITE_EVENTS
                 )
                 Result.failure(IllegalStateException("All event creations failed"))
             }
@@ -287,8 +374,10 @@ class DayOrganizerCoordinator(
             }
             succeeded.isEmpty() -> {
                 _state.value = DayOrganizerState.Error(
-                    message = "Retry failed — ${stillFailed.size} event(s) still couldn't be created.",
-                    canRetry = true
+                    message = "Those events still couldn't be added to your calendar. Check the connection and try again.",
+                    canRetry = true,
+                    retry = PlannerRetry.WRITE_FAILED_BLOCKS,
+                    failedBlocks = stillFailed
                 )
                 Result.failure(IllegalStateException("All retried event creations failed"))
             }
@@ -320,6 +409,7 @@ class DayOrganizerCoordinator(
         planCallSettings = null
         planKnownTasks = emptyList()
         adjustmentAttempts = 0
+        lastAnswer = null
         lastCreatedEventIds.clear()
         scope = null
         listProvider = null
@@ -339,6 +429,12 @@ class DayOrganizerCoordinator(
             is DayOrganizerState.PlanReady -> _state.value = s.copy(focusedIndex = index)
             is DayOrganizerState.AwaitingAnswer -> _state.value = s.copy(
                 focusedIndex = index.coerceIn(0, DayOrganizerState.AwaitingAnswer.ROW_COUNT - 1)
+            )
+            is DayOrganizerState.PartialSuccess -> _state.value = s.copy(
+                focusedIndex = index.coerceIn(0, DayOrganizerState.PartialSuccess.ROW_COUNT - 1)
+            )
+            is DayOrganizerState.Error -> _state.value = s.copy(
+                focusedIndex = index.coerceIn(0, s.rows.size - 1)
             )
             else -> Unit
         }
@@ -375,7 +471,7 @@ class DayOrganizerCoordinator(
         val trimmed = rawText.trim()
         if (trimmed.isBlank() || trimmed.length < 3) {
             _state.value = DayOrganizerState.Error(
-                message = "Couldn't hear anything — try speaking more clearly.",
+                message = "Couldn't hear anything. Try speaking again.",
                 canRetry = true
             )
             return
@@ -394,7 +490,7 @@ class DayOrganizerCoordinator(
                     val apiKey = claudeKeyStore.getApiKey()
                     if (apiKey == null) {
                         if (_state.value is DayOrganizerState.Idle) return@launch
-                        _state.value = DayOrganizerState.Error("Claude API key not configured.", canRetry = false)
+                        _state.value = DayOrganizerState.Error("There is no Claude key yet. Add one in Settings.", canRetry = false)
                         return@launch
                     }
 
@@ -453,16 +549,18 @@ class DayOrganizerCoordinator(
                 }.onFailure { e ->
                     if (_state.value is DayOrganizerState.Idle) return@launch
                     _state.value = DayOrganizerState.Error(
-                        message = e.message ?: "Planning failed. Try again.",
-                        canRetry = true
+                        message = plannerErrorMessage(e),
+                        canRetry = e !is ClaudeError.BadApiKey,
+                        retry = PlannerRetry.REQUEST
                     )
                 }
             } catch (e: TimeoutCancellationException) {
                 if (_state.value is DayOrganizerState.Idle) return@launch
                 Log.w(TAG, "Day plan Claude call timed out after ${CLAUDE_TIMEOUT_MS}ms")
                 _state.value = DayOrganizerState.Error(
-                    message = "Request timed out. Try again.",
-                    canRetry = true
+                    message = TIMED_OUT_MESSAGE,
+                    canRetry = true,
+                    retry = PlannerRetry.REQUEST
                 )
             }
         }
@@ -476,14 +574,14 @@ class DayOrganizerCoordinator(
             return
         }
 
-        adjustmentAttempts++
-        if (adjustmentAttempts >= MAX_ADJUSTMENT_ATTEMPTS) {
-            _state.value = DayOrganizerState.Error(
-                message = "Too many adjustments. Please accept or cancel the plan.",
-                canRetry = false
-            )
+        // The limit stops a plan being changed for ever. Reaching it leaves the plan on screen as
+        // it is, with a message, so Accept is still there; it never discards the plan.
+        if (adjustmentAttempts + 1 >= MAX_ADJUSTMENT_ATTEMPTS) {
+            _adjustmentErrors.tryEmit(ADJUSTMENT_LIMIT_MESSAGE)
+            _state.value = DayOrganizerState.PlanReady(plan = previousPlan)
             return
         }
+        adjustmentAttempts++
 
         _state.value = DayOrganizerState.Processing(isAdjustment = true)
 
@@ -498,7 +596,7 @@ class DayOrganizerCoordinator(
                     if (apiKey == null) {
                         conversationTurns.removeLastOrNull()
                         if (_state.value is DayOrganizerState.Idle) return@launch
-                        _state.value = DayOrganizerState.Error("Claude API key not configured.", canRetry = false)
+                        _state.value = DayOrganizerState.Error("There is no Claude key yet. Add one in Settings.", canRetry = false)
                         return@launch
                     }
 
@@ -529,17 +627,19 @@ class DayOrganizerCoordinator(
                     if (conversationTurns.lastOrNull() == userTurn) {
                         conversationTurns.removeLastOrNull()
                     }
+                    // A failed change does not use up the allowance.
+                    adjustmentAttempts = (adjustmentAttempts - 1).coerceAtLeast(0)
                     if (_state.value is DayOrganizerState.Idle) return@launch
-                    val message = e.message ?: "Adjustment failed. Try again."
-                    Log.w(TAG, "Adjustment failed: $message")
-                    _adjustmentErrors.tryEmit(message)
+                    Log.w(TAG, "Adjustment failed", e)
+                    _adjustmentErrors.tryEmit("Couldn't change the plan. ${plannerErrorMessage(e)}")
                     _state.value = DayOrganizerState.PlanReady(plan = previousPlan)
                 }
             } catch (e: TimeoutCancellationException) {
                 if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
+                adjustmentAttempts = (adjustmentAttempts - 1).coerceAtLeast(0)
                 if (_state.value is DayOrganizerState.Idle) return@launch
                 Log.w(TAG, "Adjustment Claude call timed out after ${CLAUDE_TIMEOUT_MS}ms")
-                _adjustmentErrors.tryEmit("Adjustment timed out. Try again.")
+                _adjustmentErrors.tryEmit("Couldn't change the plan. $TIMED_OUT_MESSAGE")
                 _state.value = DayOrganizerState.PlanReady(plan = previousPlan)
             }
         }
@@ -550,6 +650,7 @@ class DayOrganizerCoordinator(
      * with no blocks is a retryable error rather than an empty plan.
      */
     private fun handleAnswer(answer: String) {
+        lastAnswer = answer
         _state.value = DayOrganizerState.Processing()
         val userTurn = "user" to answerTurnText(answer)
         conversationTurns.add(userTurn)
@@ -561,7 +662,7 @@ class DayOrganizerCoordinator(
                     if (apiKey == null) {
                         conversationTurns.removeLastOrNull()
                         if (_state.value is DayOrganizerState.Idle) return@launch
-                        _state.value = DayOrganizerState.Error("Claude API key not configured.", canRetry = false)
+                        _state.value = DayOrganizerState.Error("There is no Claude key yet. Add one in Settings.", canRetry = false)
                         return@launch
                     }
                     val sysInstruction = planSystemInstruction
@@ -588,9 +689,13 @@ class DayOrganizerCoordinator(
                         planKnownTasks
                     )
                     if (plan.blocks.isEmpty()) {
+                        // Take this exchange back out, so Retry sends the answer afresh.
+                        conversationTurns.removeLastOrNull()
+                        if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
                         _state.value = DayOrganizerState.Error(
                             message = "Claude didn't send a plan. Try again.",
-                            canRetry = true
+                            canRetry = true,
+                            retry = PlannerRetry.ANSWER
                         )
                         return@launch
                     }
@@ -600,8 +705,9 @@ class DayOrganizerCoordinator(
                     if (conversationTurns.lastOrNull() == userTurn) conversationTurns.removeLastOrNull()
                     if (_state.value is DayOrganizerState.Idle) return@launch
                     _state.value = DayOrganizerState.Error(
-                        message = e.message ?: "Planning failed. Try again.",
-                        canRetry = true
+                        message = plannerErrorMessage(e),
+                        canRetry = e !is ClaudeError.BadApiKey,
+                        retry = PlannerRetry.ANSWER
                     )
                 }
             } catch (e: TimeoutCancellationException) {
@@ -609,8 +715,9 @@ class DayOrganizerCoordinator(
                 if (_state.value is DayOrganizerState.Idle) return@launch
                 Log.w(TAG, "Answer turn Claude call timed out after ${CLAUDE_TIMEOUT_MS}ms")
                 _state.value = DayOrganizerState.Error(
-                    message = "Request timed out. Try again.",
-                    canRetry = true
+                    message = TIMED_OUT_MESSAGE,
+                    canRetry = true,
+                    retry = PlannerRetry.ANSWER
                 )
             }
         }
