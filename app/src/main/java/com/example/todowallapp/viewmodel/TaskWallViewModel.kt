@@ -109,6 +109,8 @@ data class TaskWallUiState(
     val promotionDraft: PromotionDraft? = null,
     val scheduledTaskEventIds: Map<String, String> = emptyMap(),
     val scheduledTaskTimes: Map<String, LocalDateTime> = emptyMap(),
+    /** Which calendar each scheduled task's event is in, by task id (see reconcileScheduledMarks). */
+    val scheduledTaskCalendarIds: Map<String, String> = emptyMap(),
     val promotionSuccessMessage: String? = null,
     val error: String? = null,
     val lastSyncTime: LocalDateTime? = null,
@@ -1611,7 +1613,8 @@ class TaskWallViewModel(
             } else {
                 state.copy(
                     scheduledTaskEventIds = state.scheduledTaskEventIds - taskIds,
-                    scheduledTaskTimes = state.scheduledTaskTimes - taskIds
+                    scheduledTaskTimes = state.scheduledTaskTimes - taskIds,
+                    scheduledTaskCalendarIds = state.scheduledTaskCalendarIds - taskIds
                 )
             }
         }
@@ -1811,13 +1814,16 @@ class TaskWallViewModel(
                         val taskId = state.scheduledTaskEventIds.entries.firstOrNull { it.value == eventId }?.key
                         val updatedEventIds = state.scheduledTaskEventIds.toMutableMap()
                         val updatedTimes = state.scheduledTaskTimes.toMutableMap()
+                        val updatedCalendars = state.scheduledTaskCalendarIds.toMutableMap()
                         if (taskId != null) {
                             updatedEventIds.remove(taskId)
                             updatedTimes.remove(taskId)
+                            updatedCalendars.remove(taskId)
                         }
                         state.copy(
                             scheduledTaskEventIds = updatedEventIds,
-                            scheduledTaskTimes = updatedTimes
+                            scheduledTaskTimes = updatedTimes,
+                            scheduledTaskCalendarIds = updatedCalendars
                         )
                     }
                     loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
@@ -1935,15 +1941,25 @@ class TaskWallViewModel(
                 _uiState.update { state ->
                     // Marks for events this load could see and did not find are dropped.
                     val marks = reconcileScheduledMarks(
-                        current = ScheduledMarks(state.scheduledTaskEventIds, state.scheduledTaskTimes),
-                        loaded = ScheduledMarks(promotedEventIds, promotedStartTimes),
+                        current = ScheduledMarks(
+                            state.scheduledTaskEventIds,
+                            state.scheduledTaskTimes,
+                            state.scheduledTaskCalendarIds
+                        ),
+                        loaded = ScheduledMarks(
+                            promotedEventIds,
+                            promotedStartTimes,
+                            promotedEventIds.keys.associateWith { calendarId }
+                        ),
                         rangeStart = start,
-                        rangeEnd = end
+                        rangeEnd = end,
+                        loadedCalendarId = calendarId
                     )
                     state.copy(
                         eventsForRange = grouped,
                         scheduledTaskEventIds = marks.eventIds,
                         scheduledTaskTimes = marks.startTimes,
+                        scheduledTaskCalendarIds = marks.calendarIds,
                         isCalendarLoading = false,
                         calendarError = null
                     )
@@ -2091,6 +2107,8 @@ class TaskWallViewModel(
                     updatedScheduleMap[draft.task.id] = event.id
                     val updatedScheduleTimes = state.scheduledTaskTimes.toMutableMap()
                     updatedScheduleTimes[draft.task.id] = draft.startDateTime
+                    val updatedScheduleCalendars = state.scheduledTaskCalendarIds.toMutableMap()
+                    updatedScheduleCalendars[draft.task.id] = draft.calendarId
                     promotionAnchor = PromotionAnchor(
                         previousEventTitle = event.title,
                         endsAt = event.endDateTime ?: draft.endDateTime
@@ -2099,6 +2117,7 @@ class TaskWallViewModel(
                         promotionDraft = null,
                         scheduledTaskEventIds = updatedScheduleMap,
                         scheduledTaskTimes = updatedScheduleTimes,
+                        scheduledTaskCalendarIds = updatedScheduleCalendars,
                         promotionSuccessMessage = "Scheduled \"${draft.task.title}\" at ${
                             draft.startDateTime.format(promotionTimeFormatter)
                         }"

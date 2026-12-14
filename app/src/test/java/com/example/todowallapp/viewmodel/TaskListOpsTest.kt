@@ -510,6 +510,43 @@ class TaskListOpsTest {
     }
 
     @Test
+    fun `a mark whose event is in another calendar than the one loaded is kept`() {
+        // Scheduled into Personal; the wall has since switched to Work and loaded that.
+        val current = ScheduledMarks(
+            eventIds = mapOf("t1" to "e1"),
+            startTimes = mapOf("t1" to LocalDateTime.of(2026, 3, 29, 10, 0)),
+            calendarIds = mapOf("t1" to "personal")
+        )
+        val result = reconcileScheduledMarks(
+            current = current,
+            loaded = ScheduledMarks(emptyMap(), emptyMap()),
+            rangeStart = LocalDate.of(2026, 3, 29),
+            rangeEnd = LocalDate.of(2026, 3, 31),
+            loadedCalendarId = "work"
+        )
+        assertEquals(mapOf("t1" to "e1"), result.eventIds)
+        assertEquals(mapOf("t1" to "personal"), result.calendarIds)
+    }
+
+    @Test
+    fun `a mark whose event is in the loaded calendar and missing from it is dropped`() {
+        val current = ScheduledMarks(
+            eventIds = mapOf("t1" to "e1"),
+            startTimes = mapOf("t1" to LocalDateTime.of(2026, 3, 29, 10, 0)),
+            calendarIds = mapOf("t1" to "personal")
+        )
+        val result = reconcileScheduledMarks(
+            current = current,
+            loaded = ScheduledMarks(emptyMap(), emptyMap()),
+            rangeStart = LocalDate.of(2026, 3, 29),
+            rangeEnd = LocalDate.of(2026, 3, 31),
+            loadedCalendarId = "personal"
+        )
+        assertTrue(result.eventIds.isEmpty())
+        assertTrue(result.calendarIds.isEmpty())
+    }
+
+    @Test
     fun `a mark outside the loaded range is kept`() {
         val current = marks(Triple("t1", "e1", LocalDateTime.of(2026, 4, 20, 10, 0)))
         val result = reconcileScheduledMarks(

@@ -102,37 +102,50 @@ internal fun preserveLocalOrder(fresh: List<Task>, local: List<Task>): List<Task
     return inLocalOrder + fresh.filter { it.id !in localIds }
 }
 
-/** Which tasks are marked "scheduled", with the id of their event and its start. */
+/**
+ * Which tasks are marked "scheduled", with the id of their event and its start. [calendarIds] says
+ * which calendar each event is in, so a load of one calendar never clears a mark that lives in another.
+ */
 internal data class ScheduledMarks(
     val eventIds: Map<String, String>,
-    val startTimes: Map<String, LocalDateTime>
+    val startTimes: Map<String, LocalDateTime>,
+    val calendarIds: Map<String, String> = emptyMap()
 )
 
 /**
  * Updates the "scheduled" marks after a calendar load that covered [rangeStart] to [rangeEnd].
  * Events found in the load set or replace their task's mark. A mark whose start falls inside the
  * range but whose task has no event in the load is dropped, because that event is gone (deleted,
- * or removed by a plan undo). A mark outside the range is kept: this load could not see it.
+ * or removed by a plan undo). A mark outside the range is kept: this load could not see it. So is
+ * a mark whose event is in another calendar than [loadedCalendarId], the one this load read.
+ * A mark with no calendar recorded counts as being in the loaded one. A null [loadedCalendarId]
+ * makes no calendar distinction.
  */
 internal fun reconcileScheduledMarks(
     current: ScheduledMarks,
     loaded: ScheduledMarks,
     rangeStart: LocalDate,
-    rangeEnd: LocalDate
+    rangeEnd: LocalDate,
+    loadedCalendarId: String? = null
 ): ScheduledMarks {
     val eventIds = current.eventIds.toMutableMap()
     val startTimes = current.startTimes.toMutableMap()
+    val calendarIds = current.calendarIds.toMutableMap()
     for (taskId in current.eventIds.keys) {
         if (taskId in loaded.eventIds) continue
+        val markCalendarId = current.calendarIds[taskId]
+        if (loadedCalendarId != null && markCalendarId != null && markCalendarId != loadedCalendarId) continue
         val start = current.startTimes[taskId]?.toLocalDate() ?: continue
         if (start >= rangeStart && start <= rangeEnd) {
             eventIds.remove(taskId)
             startTimes.remove(taskId)
+            calendarIds.remove(taskId)
         }
     }
     eventIds.putAll(loaded.eventIds)
     startTimes.putAll(loaded.startTimes)
-    return ScheduledMarks(eventIds, startTimes)
+    calendarIds.putAll(loaded.calendarIds)
+    return ScheduledMarks(eventIds, startTimes, calendarIds)
 }
 
 /**
