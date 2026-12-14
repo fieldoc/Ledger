@@ -36,6 +36,7 @@ import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.PlanTimelineRow
 import com.example.todowallapp.capture.PlannerRetry
 import com.example.todowallapp.capture.planTimelineRows
+import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
 import java.time.LocalTime
@@ -316,6 +317,10 @@ private fun TimelineRow(
     onTap: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    // Sage, as on the wall, so Accept is the only coral on the sheet. The Material scheme has no
+    // sage role, so it is read from WallColors (the third allowed exception on the phone).
+    val wall = LocalWallColors.current
+    val planBlockColor = wall.planAccent.copy(alpha = if (wall.isDark) 0.28f else 0.20f)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
         Text(
             text = row.start.format(timeFormat),
@@ -349,8 +354,8 @@ private fun TimelineRow(
         } else {
             Surface(
                 onClick = onTap,
-                color = if (pendingRemove) cs.errorContainer else cs.primaryContainer,
-                contentColor = if (pendingRemove) cs.onErrorContainer else cs.onPrimaryContainer,
+                color = if (pendingRemove) cs.errorContainer else planBlockColor,
+                contentColor = if (pendingRemove) cs.onErrorContainer else cs.onSurface,
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f),
                 content = body

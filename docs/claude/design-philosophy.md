@@ -53,7 +53,7 @@ Both modes share the palette, the font, the spacing steps and the corner shapes.
 - Labels and headings are in sentence case ("Due today", not "DUE TODAY").
 - Rows sit in grouped, rounded blocks with thin dividers, not as loose bordered boxes.
 - A 16 dp gutter on each side of the screen (`Spacing.gutter`), 8 dp between cards.
-- Colours come from `MaterialTheme.colorScheme`, text styles from `MaterialTheme.typography`, sizes from `Spacing`. No raw hex values and no literal sp in a phone screen. The two exceptions: urgency colours and the light-or-dark choice for the six list dot colours still read `WallColors`, because the Material scheme has no urgency role.
+- Colours come from `MaterialTheme.colorScheme`, text styles from `MaterialTheme.typography`, sizes from `Spacing`. No raw hex values and no literal sp in a phone screen. The three exceptions still read `WallColors`, because the Material scheme has no role for them: urgency colours, the light-or-dark choice for the six list dot colours, and the sage of proposed day-plan blocks (`planAccent`), so that Accept is the only coral thing on the planner sheet.
 - Undo is a snackbar, not a toast.
 
 ## Interaction Design
