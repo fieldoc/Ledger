@@ -349,7 +349,9 @@ private fun MonthEventLine(
         Text(
             text = event.displayTitle(),
             style = MaterialTheme.typography.labelSmall,
-            color = if (event.isPromotedTask) colors.accentWarm else colors.calendarTextSecondary,
+            color = colors.calendarTextSecondary,
+            // A scheduled task reads by weight; coral and its light form are kept for focus.
+            fontWeight = if (event.isPromotedTask) FontWeight.Medium else null,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)

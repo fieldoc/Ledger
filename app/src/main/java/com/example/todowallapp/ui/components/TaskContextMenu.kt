@@ -168,7 +168,7 @@ fun TaskContextMenu(
                             Text(
                                 text = action.trailingIndicator,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = colors.accentPrimary
+                                color = colors.textPrimary
                             )
                         }
                         if (action.subActions != null) {

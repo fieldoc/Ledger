@@ -61,15 +61,16 @@ fun PageIndicator(
                 label = "pageIndicatorWidth"
             )
             val pillAlpha by animateFloatAsState(
-                targetValue = if (isSelected) 1f else 0.72f,
+                targetValue = if (isSelected) 1f else 0.85f,
                 animationSpec = tween(WallAnimations.SHORT),
                 label = "pageIndicatorAlpha"
             )
             val pillColor by animateColorAsState(
                 targetValue = when {
                     dimmed -> LocalWallColors.current.textMuted
-                    isSelected -> LocalWallColors.current.accentPrimary
-                    else -> LocalWallColors.current.textPrimary
+                    // The current page reads by its longer pill and full strength, not by coral.
+                    isSelected -> LocalWallColors.current.textPrimary
+                    else -> LocalWallColors.current.textMuted
                 },
                 animationSpec = tween(WallAnimations.SHORT),
                 label = "pageIndicatorColor"

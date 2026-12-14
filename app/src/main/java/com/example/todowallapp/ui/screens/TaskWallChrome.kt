@@ -76,8 +76,8 @@ internal fun SyncIndicator() {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(CircleShape)
-            .background(colors.accentPrimary.copy(alpha = 0.1f))
-            .border(1.dp, colors.accentPrimary.copy(alpha = 0.2f), CircleShape)
+            .background(colors.textPrimary.copy(alpha = 0.06f))
+            .border(1.dp, colors.borderColor, CircleShape)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Box(
@@ -85,14 +85,14 @@ internal fun SyncIndicator() {
                 .size(8.dp)
                 .alpha(alpha)
                 .clip(CircleShape)
-                .background(colors.accentPrimary)
+                .background(colors.textSecondary)
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = "Syncing",
             style = MaterialTheme.typography.labelSmall,
-            color = colors.accentPrimary,
-            fontWeight = FontWeight.Bold
+            color = colors.textSecondary,
+            fontWeight = FontWeight.Medium
         )
     }
 }
@@ -336,7 +336,7 @@ internal fun EmptyState(isAmbientMode: Boolean, onRefresh: () -> Unit, onStartVo
             Icon(
                 imageVector = Icons.Outlined.CheckCircle,
                 contentDescription = null,
-                tint = colors.accentPrimary.copy(alpha = 0.3f),
+                tint = colors.textMuted.copy(alpha = 0.5f),
                 modifier = Modifier.size(64.dp)
             )
         }
