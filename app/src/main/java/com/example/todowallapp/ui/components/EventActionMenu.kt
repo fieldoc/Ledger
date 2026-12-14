@@ -41,7 +41,7 @@ fun EventActionMenu(
         modifier = modifier
             .fillMaxWidth(0.6f)
             .background(colors.surfaceCard, shape)
-            .border(1.dp, colors.accentPrimary.copy(alpha = 0.4f), shape)
+            .border(1.dp, colors.borderColor, shape)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {

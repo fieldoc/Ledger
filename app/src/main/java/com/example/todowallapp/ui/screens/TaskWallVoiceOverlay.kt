@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -75,7 +76,12 @@ internal fun TaskWallVoiceOverlay(
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
-    onToggleNewList: () -> Unit = {}
+    onToggleNewList: () -> Unit = {},
+    // False when the account has not granted calendar access: a timed item is then saved as a
+    // task with the time in its title, and the card must say so.
+    calendarAvailable: Boolean = true,
+    // Held by the screen so the encoder can scroll a long draft (see voicePreviewTurn).
+    draftScrollState: ScrollState = rememberScrollState()
 ) {
     val colors = LocalWallColors.current
     AnimatedVisibility(
@@ -108,7 +114,8 @@ internal fun TaskWallVoiceOverlay(
                             WaveformVisualizer(
                                 amplitudeLevel = state.amplitudeLevel,
                                 isActive = true,
-                                modifier = Modifier.size(200.dp)
+                                modifier = Modifier.size(200.dp),
+                                color = colors.onScrim
                             )
                             Spacer(Modifier.height(Spacing.s))
                             // Drawn straight on the scrim, so both lines use the scrim's own text colours.
@@ -132,7 +139,7 @@ internal fun TaskWallVoiceOverlay(
                 is VoiceInputState.Processing -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(
-                            color = colors.accentPrimary,
+                            color = colors.onScrimMuted,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(48.dp)
                         )
@@ -175,7 +182,7 @@ internal fun TaskWallVoiceOverlay(
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(draftScrollState)
                             ) {
                                 val subtaskFlags = response.subtaskFlags()
                                 response.tasks.forEachIndexed { index, task ->
@@ -203,8 +210,9 @@ internal fun TaskWallVoiceOverlay(
                                         if (task.dueDate != null || task.preferredTime != null || task.startTime != null) {
                                             Spacer(modifier = Modifier.height(Spacing.xs))
                                             val dueParts = buildList {
-                                                // A clock time means it is headed for the calendar.
-                                                task.timeLabel()?.let { add("$it \u00B7 calendar") }
+                                                task.timeLabel()?.let {
+                                                    add(draftTimeNote(it, calendarAvailable && response.intent == VoiceIntent.ADD))
+                                                }
                                                 task.dueDate?.let { add(if (task.startTime != null) "$it" else "Due: $it") }
                                                 if (task.startTime == null) task.preferredTime?.let { add(it.name.lowercase()) }
                                             }
@@ -320,7 +328,7 @@ internal fun TaskWallVoiceOverlay(
                             Text(
                                 "Voice error",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error,
+                                color = colors.danger,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -482,6 +490,32 @@ internal fun nextVoicePreviewFocus(current: Int, forward: Boolean, hasNewListRow
     return order[(index + if (forward) 1 else -1).coerceIn(0, order.lastIndex)]
 }
 
+/** What one detent does on the draft card. */
+internal sealed interface VoicePreviewTurn {
+    data class Focus(val row: Int) : VoicePreviewTurn
+    data object ScrollDown : VoicePreviewTurn
+    data object ScrollUp : VoicePreviewTurn
+}
+
+/**
+ * One detent on the draft card. A draft longer than the card scrolls with the turn, so every task
+ * can be read before "Add all": clockwise scrolls the list down while there is more below, and
+ * only then moves focus on; counter-clockwise on the first row scrolls it back up. Otherwise
+ * focus moves as [nextVoicePreviewFocus] says.
+ */
+internal fun voicePreviewTurn(
+    current: Int,
+    forward: Boolean,
+    hasNewListRow: Boolean,
+    canScrollDown: Boolean,
+    canScrollUp: Boolean
+): VoicePreviewTurn {
+    if (forward && canScrollDown) return VoicePreviewTurn.ScrollDown
+    val firstRow = if (hasNewListRow) VOICE_FOCUS_NEW_LIST else VOICE_FOCUS_CONFIRM
+    if (!forward && canScrollUp && current == firstRow) return VoicePreviewTurn.ScrollUp
+    return VoicePreviewTurn.Focus(nextVoicePreviewFocus(current, forward, hasNewListRow))
+}
+
 /**
  * "New list: Camping trip" with its On or Off state. A click (or tap) switches it. Focus uses
  * the same tinted coral row as Cancel; when off, the name dims so the card reads as it would
@@ -524,3 +558,11 @@ internal fun VoiceNewListRow(
         )
     }
 }
+
+/**
+ * The first part of a draft line for an item with a clock time. A timed item becomes a calendar
+ * event only when calendar access is on; otherwise it is saved as a task with the time on the end
+ * of its title, and the card says that instead of "calendar".
+ */
+internal fun draftTimeNote(timeLabel: String, goesToCalendar: Boolean): String =
+    if (goesToCalendar) "$timeLabel \u00B7 calendar" else "$timeLabel \u00B7 saved as a task with the time in the title"

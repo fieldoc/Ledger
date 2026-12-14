@@ -298,14 +298,27 @@ class TaskListOpsTest {
     }
 
     @Test
-    fun `auto sync delay doubles with each failure and stops at eight times`() {
+    fun `auto sync delay doubles with each failure but never passes ten minutes`() {
         val fiveMinutes = 5 * 60_000L
 
         assertEquals(fiveMinutes, nextAutoSyncDelayMillis(5, 0))
         assertEquals(fiveMinutes * 2, nextAutoSyncDelayMillis(5, 1))
-        assertEquals(fiveMinutes * 4, nextAutoSyncDelayMillis(5, 2))
-        assertEquals(fiveMinutes * 8, nextAutoSyncDelayMillis(5, 3))
-        assertEquals(fiveMinutes * 8, nextAutoSyncDelayMillis(5, 10))
+        assertEquals(10 * 60_000L, nextAutoSyncDelayMillis(5, 2))
+        assertEquals(10 * 60_000L, nextAutoSyncDelayMillis(5, 3))
+        assertEquals(10 * 60_000L, nextAutoSyncDelayMillis(5, 10))
+    }
+
+    @Test
+    fun `auto sync delay keeps a user interval that is already longer than the cap`() {
+        assertEquals(15 * 60_000L, nextAutoSyncDelayMillis(15, 0))
+        assertEquals(15 * 60_000L, nextAutoSyncDelayMillis(15, 3))
+        assertEquals(30 * 60_000L, nextAutoSyncDelayMillis(30, 2))
+    }
+
+    @Test
+    fun `auto sync delay with a short interval backs off to eight times and stops there`() {
+        assertEquals(8 * 60_000L, nextAutoSyncDelayMillis(1, 3))
+        assertEquals(8 * 60_000L, nextAutoSyncDelayMillis(1, 9))
     }
 
     // ── Cycling ──────────────────────────────────────────────────────────────
@@ -388,5 +401,199 @@ class TaskListOpsTest {
         val fresh = listOf(list("a", task("new")))
         val result = keepInFlightTasks(fresh, local = emptyList(), inFlightIds = setOf("new"))
         assertEquals(fresh, result)
+    }
+
+    // ── A list whose fetch failed keeps its last good tasks ──────────────────
+
+    private fun fetched(id: String, tasks: List<Task>?) =
+        FetchedList(TaskList(id = id, title = "List $id", updatedAt = noon), tasks)
+
+    @Test
+    fun `a failed list keeps the tasks it had on the wall`() {
+        val local = listOf(list("a", task("1"), task("2")), list("b", task("3")))
+        val result = mergeFetchedLists(
+            fetched = listOf(fetched("a", null), fetched("b", listOf(task("3"), task("4")))),
+            local = local
+        )
+        assertEquals(listOf("a", "b"), ids(result))
+        assertEquals(listOf("1", "2"), result[0].tasks.map { it.id })
+        assertEquals(listOf("3", "4"), result[1].tasks.map { it.id })
+    }
+
+    @Test
+    fun `a failed list with nothing to keep is left out, not shown empty`() {
+        val result = mergeFetchedLists(
+            fetched = listOf(fetched("a", null), fetched("b", listOf(task("3")))),
+            local = emptyList()
+        )
+        assertEquals(listOf("b"), ids(result))
+    }
+
+    @Test
+    fun `a list that loaded with no tasks is shown empty`() {
+        val local = listOf(list("a", task("1")))
+        val result = mergeFetchedLists(listOf(fetched("a", emptyList())), local)
+        assertEquals(1, result.size)
+        assertTrue(result[0].tasks.isEmpty())
+    }
+
+    @Test
+    fun `a failed list takes the new list title but keeps its tasks`() {
+        val local = listOf(list("a", task("1")))
+        val renamed = FetchedList(TaskList(id = "a", title = "Renamed", updatedAt = noon), null)
+        val result = mergeFetchedLists(listOf(renamed), local)
+        assertEquals("Renamed", result[0].taskList.title)
+        assertEquals(listOf("1"), result[0].tasks.map { it.id })
+    }
+
+    // ── A sync does not bring back what the user deleted ─────────────────────
+
+    @Test
+    fun `dropRemovedTasks takes a protected task that is gone locally out of the fetched lists`() {
+        val fresh = listOf(list("a", task("1"), task("2")))
+        val local = listOf(list("a", task("2")))
+        val result = dropRemovedTasks(fresh, local, protectedIds = setOf("1"))
+        assertEquals(listOf("2"), result[0].tasks.map { it.id })
+    }
+
+    @Test
+    fun `dropRemovedTasks keeps a protected task that is still on the wall`() {
+        val fresh = listOf(list("a", task("1"), task("2")))
+        val local = listOf(list("a", task("1"), task("2")))
+        assertEquals(fresh, dropRemovedTasks(fresh, local, protectedIds = setOf("1")))
+    }
+
+    @Test
+    fun `dropRemovedTasks ignores order keys and leaves unprotected tasks alone`() {
+        val fresh = listOf(list("a", task("1"), task("2")))
+        val local = listOf(list("a", task("2")))
+        assertEquals(fresh, dropRemovedTasks(fresh, local, protectedIds = setOf(orderKey("a"))))
+        assertEquals(fresh, dropRemovedTasks(fresh, local, protectedIds = emptySet()))
+    }
+
+    // ── A reorder in progress keeps its order through a sync ─────────────────
+
+    @Test
+    fun `preserveLocalOrder uses fetched versions in the order on the wall`() {
+        val fresh = listOf(task("1"), task("2", isCompleted = true), task("3"))
+        val local = listOf(task("3"), task("1"), task("2"))
+        val result = preserveLocalOrder(fresh, local)
+        assertEquals(listOf("3", "1", "2"), result.map { it.id })
+        assertTrue(result.first { it.id == "2" }.isCompleted)
+    }
+
+    @Test
+    fun `preserveLocalOrder drops tasks gone from the server and appends new ones`() {
+        val fresh = listOf(task("1"), task("9"))
+        val local = listOf(task("2"), task("1"))
+        assertEquals(listOf("1", "9"), preserveLocalOrder(fresh, local).map { it.id })
+    }
+
+    // ── "Scheduled" marks follow the calendar ────────────────────────────────
+
+    private fun marks(vararg entries: Triple<String, String, LocalDateTime>) = ScheduledMarks(
+        eventIds = entries.associate { it.first to it.second },
+        startTimes = entries.associate { it.first to it.third }
+    )
+
+    @Test
+    fun `a mark whose event is missing from a load that covers its day is dropped`() {
+        val current = marks(Triple("t1", "e1", LocalDateTime.of(2026, 3, 29, 10, 0)))
+        val result = reconcileScheduledMarks(
+            current = current,
+            loaded = ScheduledMarks(emptyMap(), emptyMap()),
+            rangeStart = LocalDate.of(2026, 3, 29),
+            rangeEnd = LocalDate.of(2026, 3, 31)
+        )
+        assertTrue(result.eventIds.isEmpty())
+        assertTrue(result.startTimes.isEmpty())
+    }
+
+    @Test
+    fun `a mark whose event is in another calendar than the one loaded is kept`() {
+        // Scheduled into Personal; the wall has since switched to Work and loaded that.
+        val current = ScheduledMarks(
+            eventIds = mapOf("t1" to "e1"),
+            startTimes = mapOf("t1" to LocalDateTime.of(2026, 3, 29, 10, 0)),
+            calendarIds = mapOf("t1" to "personal")
+        )
+        val result = reconcileScheduledMarks(
+            current = current,
+            loaded = ScheduledMarks(emptyMap(), emptyMap()),
+            rangeStart = LocalDate.of(2026, 3, 29),
+            rangeEnd = LocalDate.of(2026, 3, 31),
+            loadedCalendarId = "work"
+        )
+        assertEquals(mapOf("t1" to "e1"), result.eventIds)
+        assertEquals(mapOf("t1" to "personal"), result.calendarIds)
+    }
+
+    @Test
+    fun `a mark whose event is in the loaded calendar and missing from it is dropped`() {
+        val current = ScheduledMarks(
+            eventIds = mapOf("t1" to "e1"),
+            startTimes = mapOf("t1" to LocalDateTime.of(2026, 3, 29, 10, 0)),
+            calendarIds = mapOf("t1" to "personal")
+        )
+        val result = reconcileScheduledMarks(
+            current = current,
+            loaded = ScheduledMarks(emptyMap(), emptyMap()),
+            rangeStart = LocalDate.of(2026, 3, 29),
+            rangeEnd = LocalDate.of(2026, 3, 31),
+            loadedCalendarId = "personal"
+        )
+        assertTrue(result.eventIds.isEmpty())
+        assertTrue(result.calendarIds.isEmpty())
+    }
+
+    @Test
+    fun `a mark outside the loaded range is kept`() {
+        val current = marks(Triple("t1", "e1", LocalDateTime.of(2026, 4, 20, 10, 0)))
+        val result = reconcileScheduledMarks(
+            current = current,
+            loaded = ScheduledMarks(emptyMap(), emptyMap()),
+            rangeStart = LocalDate.of(2026, 3, 29),
+            rangeEnd = LocalDate.of(2026, 3, 31)
+        )
+        assertEquals(mapOf("t1" to "e1"), result.eventIds)
+    }
+
+    @Test
+    fun `a mark whose event is in the load is kept and takes the new time`() {
+        val current = marks(Triple("t1", "e1", LocalDateTime.of(2026, 3, 29, 10, 0)))
+        val moved = marks(Triple("t1", "e1", LocalDateTime.of(2026, 3, 30, 14, 0)))
+        val result = reconcileScheduledMarks(
+            current = current,
+            loaded = moved,
+            rangeStart = LocalDate.of(2026, 3, 29),
+            rangeEnd = LocalDate.of(2026, 3, 31)
+        )
+        assertEquals(LocalDateTime.of(2026, 3, 30, 14, 0), result.startTimes["t1"])
+    }
+
+    @Test
+    fun `new marks from a load are added`() {
+        val loaded = marks(Triple("t2", "e2", LocalDateTime.of(2026, 3, 29, 9, 0)))
+        val result = reconcileScheduledMarks(
+            current = ScheduledMarks(emptyMap(), emptyMap()),
+            loaded = loaded,
+            rangeStart = LocalDate.of(2026, 3, 29),
+            rangeEnd = LocalDate.of(2026, 3, 29)
+        )
+        assertEquals(mapOf("t2" to "e2"), result.eventIds)
+    }
+
+    // ── A filter chip narrows the list ───────────────────────────────────────
+
+    @Test
+    fun `narrowTaskListsToMatches keeps only the matching tasks and drops empty lists`() {
+        val lists = listOf(
+            list("a", task("1", dueDate = today.minusDays(2)), task("2")),
+            list("b", task("3"))
+        )
+        val matches = filterTasks(lists, null, setOf(TaskFilter.OVERDUE), today)
+        val result = narrowTaskListsToMatches(lists, matches)
+        assertEquals(listOf("a"), ids(result))
+        assertEquals(listOf("1"), result[0].tasks.map { it.id })
     }
 }

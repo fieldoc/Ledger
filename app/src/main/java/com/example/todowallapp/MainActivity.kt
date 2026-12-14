@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -49,10 +50,16 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.auth.AuthState
+import com.example.todowallapp.auth.SignInCancelledException
+import com.example.todowallapp.auth.signInFailureText
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ScanCaptureResult
 import com.example.todowallapp.capture.repository.ScannerRepository
@@ -75,7 +82,10 @@ import com.example.todowallapp.ui.screens.SignInScreen
 import com.example.todowallapp.ui.screens.AmbientTier
 import com.example.todowallapp.ui.screens.AmbientTierEffects
 import com.example.todowallapp.ui.screens.TaskWallScreen
+import com.example.todowallapp.ui.screens.isInSleepSchedule
+import com.example.todowallapp.ui.screens.shouldRollCalendarToToday
 import com.example.todowallapp.ui.screens.WALL_IDLE_LOG_TAG
+import com.example.todowallapp.ui.screens.WALL_WAKE_GUARD_MS
 import com.example.todowallapp.ui.screens.WallIdleReset
 import com.example.todowallapp.ui.screens.WallIdleRules
 import com.example.todowallapp.ui.screens.WallKeyDecision
@@ -103,7 +113,10 @@ import java.time.LocalTime
  * After a dimmed wall is woken from the calendar page, further key-downs this soon belong to the
  * same gesture (the second half of a double-click) and are swallowed too.
  */
-private const val CALENDAR_WAKE_GUARD_MS = 400L
+private const val CALENDAR_WAKE_GUARD_MS = WALL_WAKE_GUARD_MS
+
+/** Coming back to the phone app refreshes unless a good refresh finished this recently. */
+private const val PHONE_RESUME_REFRESH_GAP_MS = 30_000L
 
 class MainActivity : ComponentActivity() {
     private var appliedMode: AppMode? = null
@@ -197,7 +210,6 @@ fun TaskWallApp(
     var isDarkTheme by remember { mutableStateOf(true) }
     var signInError by remember { mutableStateOf<String?>(null) }
     var isSigningIn by remember { mutableStateOf(false) }
-    var weatherApiKeyPresent by remember { mutableStateOf(weatherKeyStore.hasApiKey()) }
 
     val scanLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -220,16 +232,29 @@ fun TaskWallApp(
     }
 
     // Both the first sign-in and the calendar-access grant end here; they differ only in the
-    // message shown when the result has no error text of its own.
-    fun handleSignInResult(data: Intent?, fallbackError: String) {
+    // message shown when the result has no error text of its own. A sign-in error shows on the
+    // sign-in screen. After a calendar grant that screen is not showing, so its error is said
+    // where he is: a snackbar on the phone, the wall's short message on the wall.
+    fun handleSignInResult(resultCode: Int, data: Intent?, calendarGrant: Boolean, fallbackError: String) {
         isSigningIn = false
-        authManager.handleSignInResult(data).fold(
+        // Backing out of Google's screen can come back with no result at all.
+        val result = if (resultCode == Activity.RESULT_CANCELED && data == null) {
+            Result.failure(SignInCancelledException())
+        } else {
+            authManager.handleSignInResult(data)
+        }
+        result.fold(
             onSuccess = { account ->
                 signInError = null
                 wallViewModel.onSignedIn(account)
             },
             onFailure = { error ->
-                signInError = error.message ?: fallbackError
+                val text = signInFailureText(error, calendarGrant, fallbackError)
+                when {
+                    !calendarGrant -> signInError = text
+                    selectedMode == AppMode.PHONE -> phoneViewModel.showInfoMessage(text)
+                    else -> wallViewModel.showMessage(text)
+                }
             }
         )
     }
@@ -237,13 +262,13 @@ fun TaskWallApp(
     val signInLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        handleSignInResult(result.data, fallbackError = "Sign-in failed")
+        handleSignInResult(result.resultCode, result.data, calendarGrant = false, fallbackError = "Sign-in failed")
     }
 
     val calendarScopeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        handleSignInResult(result.data, fallbackError = "Calendar access grant failed")
+        handleSignInResult(result.resultCode, result.data, calendarGrant = true, fallbackError = "Calendar access wasn't granted.")
     }
 
     LaunchedEffect(themeMode, lightStartHour, lightEndHour) {
@@ -266,8 +291,11 @@ fun TaskWallApp(
     }
 
     LaunchedEffect(wallUiState.authState, wallUiState.isLoading, selectedMode) {
-        val sessionReady = wallUiState.authState is AuthState.Authenticated && !wallUiState.isLoading
-        phoneViewModel.setSessionReady(sessionReady)
+        val signedIn = wallUiState.authState is AuthState.Authenticated
+        // Loading again after a calendar grant only pauses the phone's refreshing. Its open
+        // sheet and draft are dropped only when the user is really signed out.
+        phoneViewModel.setSessionReady(signedIn && !wallUiState.isLoading)
+        if (!signedIn) phoneViewModel.clearSession()
         onModeUiChanged(if (wallUiState.authState is AuthState.Authenticated) selectedMode else null)
     }
 
@@ -280,7 +308,8 @@ fun TaskWallApp(
             is AuthState.Loading -> SignInScreen(isLoading = true, error = null, onSignInClick = { })
             is AuthState.NotAuthenticated -> SignInScreen(
                 isLoading = isSigningIn,
-                error = signInError,
+                // "Session expired. Sign in again." stays up until the next attempt starts.
+                error = signInError ?: wallUiState.signInMessage,
                 onSignInClick = {
                     isSigningIn = true
                     signInError = null
@@ -335,32 +364,11 @@ fun TaskWallApp(
                         themeMode = themeMode,
                         accountEmail = authState.account.email,
                         syncIntervalMinutes = syncIntervalMinutes,
-                        weatherLocation = weatherKeyStore.getLocation() ?: "",
-                        weatherApiKeyPresent = weatherApiKeyPresent,
                         onLaunchScanner = { request -> scanLauncher.launch(request) },
                         onThemeModeChange = { mode ->
                             wallViewModel.updateThemeSettings(mode, lightStartHour, lightEndHour)
                         },
                         onSyncIntervalChange = wallViewModel::updateSyncInterval,
-                        onSaveWeatherLocation = { location ->
-                            weatherKeyStore.setLocation(location)
-                            wallViewModel.refreshWeather()
-                        },
-                        onSaveWeatherApiKey = { key ->
-                            weatherKeyStore.setApiKey(key)
-                            weatherApiKeyPresent = true
-                            wallViewModel.refreshWeather()
-                        },
-                        onClearWeatherApiKey = {
-                            weatherKeyStore.clearApiKey()
-                            weatherApiKeyPresent = false
-                        },
-                        onSearchCities = { query ->
-                            weatherRepository.searchCities(query).map { suggestion ->
-                                listOfNotNull(suggestion.name, suggestion.state, suggestion.country)
-                                    .joinToString(", ")
-                            }
-                        },
                         onSwitchMode = { scope.launch { modeRepository.setModePreference(null) } },
                         calendarAvailable = wallUiState.hasCalendarScope,
                         onRequestCalendarAccess = {
@@ -400,10 +408,10 @@ private fun WallModeContent(
     val claudeKeyPresent by viewModel.claudeKeyPresent.collectAsStateWithLifecycle()
     val isValidatingClaudeKey by viewModel.isValidatingClaudeKey.collectAsStateWithLifecycle()
     val claudeKeyError by viewModel.claudeKeyError.collectAsStateWithLifecycle()
-    val groundingEnabled by viewModel.groundingEnabled.collectAsStateWithLifecycle()
     val dayOrganizerState by viewModel.dayOrganizerState.collectAsStateWithLifecycle()
     val hasSeenPlanDayHint by viewModel.hasSeenPlanDayHint.collectAsStateWithLifecycle()
     val planUndoState by viewModel.planUndoState.collectAsStateWithLifecycle()
+    val plannerNotice by viewModel.dayPlannerNotice.collectAsStateWithLifecycle()
     val recentlyCreatedEventIds by viewModel.recentlyCreatedEventIds.collectAsStateWithLifecycle()
     val energyProfile by viewModel.energyProfile.collectAsStateWithLifecycle()
     var weatherApiKeyPresent by remember { mutableStateOf(weatherKeyStore.hasApiKey()) }
@@ -432,6 +440,17 @@ private fun WallModeContent(
     val selectedViewKey by remember(pagerState.currentPage) {
         derivedStateOf { if (pagerState.currentPage == 0) "tasks" else "calendar" }
     }
+    // The wall's clock, checked twice a minute. `today` and `currentHour` are read through
+    // derivedStateOf, so the screen redraws only when the date or the hour really changes.
+    var wallNow by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            wallNow = LocalDateTime.now()
+        }
+    }
+    val today by remember { derivedStateOf { wallNow.toLocalDate() } }
+    val currentHour by remember { derivedStateOf { wallNow.hour } }
     var promotionFocusRow by remember { mutableIntStateOf(0) }
     var promotionIsAdjusting by remember { mutableStateOf(false) }
     var calendarSlotAnchor by remember { mutableStateOf<LocalDateTime?>(null) }
@@ -482,6 +501,13 @@ private fun WallModeContent(
         wallIdle.onPageShown(pagerState.currentPage, System.currentTimeMillis())
     }
 
+    // The undo toast is drawn only on the tasks page. A completion made from the calendar page
+    // must not leave an undo waiting that the next click on the tasks page would trigger unseen,
+    // so changing page closes it.
+    LaunchedEffect(pagerState.currentPage) {
+        viewModel.dismissUndo()
+    }
+
     LaunchedEffect(uiState.promotionDraft?.task?.id) {
         promotionFocusRow = 0
         promotionIsAdjusting = false
@@ -491,12 +517,6 @@ private fun WallModeContent(
         val message = uiState.promotionSuccessMessage ?: return@LaunchedEffect
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         viewModel.clearPromotionSuccessMessage()
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.dayOrganizerAdjustmentErrors.collect { errorMessage ->
-            Toast.makeText(context, "Adjustment failed: $errorMessage", Toast.LENGTH_SHORT).show()
-        }
     }
 
     val pendingTasksByList = remember(uiState.allTaskLists) {
@@ -514,11 +534,11 @@ private fun WallModeContent(
             }
         }
     }
-    val taskUrgencyByTaskId = remember(uiState.allTaskLists) {
+    val taskUrgencyByTaskId = remember(uiState.allTaskLists, today) {
         buildMap<String, TaskUrgency> {
             uiState.allTaskLists.forEach { listWithTasks ->
                 listWithTasks.tasks.forEach { task ->
-                    put(task.id, task.getUrgencyLevel())
+                    put(task.id, task.getUrgencyLevel(today))
                 }
             }
         }
@@ -572,16 +592,19 @@ private fun WallModeContent(
                         onPlanDayWithoutAnswer = { viewModel.planDayWithoutAnswer() },
                         onCancelDayOrganizer = { viewModel.cancelDayOrganizer() },
                         onRetryDayOrganizer = { viewModel.retryDayOrganizer() },
+                        onPlanAnywayDayOrganizer = { viewModel.planDayAnyway() },
                         onRetryFailedDayPlanBlocks = { blocks -> viewModel.retryFailedDayPlanBlocks(blocks) },
                         onDayOrganizerFocusChange = { index -> viewModel.setDayOrganizerFocus(index) },
                         error = uiState.error,
                         onDismissError = viewModel::clearError,
                         isSyncing = uiState.isSyncing,
                         isLoading = uiState.isLoading,
+                        loadFailureReason = uiState.taskLoadFailure,
                         isOnline = isOnline,
                         lastSyncTime = uiState.lastSyncTime,
                         lastSyncSuccess = uiState.lastSyncSuccess,
                         undoVisible = undoState != null,
+                        undoSerial = undoState?.serial ?: 0L,
                         undoMessage = undoState?.let { undo ->
                             when (undo.action) {
                                 UndoAction.COMPLETE -> undo.task.title
@@ -617,19 +640,15 @@ private fun WallModeContent(
                         onPlanDay = {
                             scope.launch {
                                 pagerState.animateScrollToPage(1)
-                                // The plan is shown in 3-day, but this is not the user choosing
-                                // a view, so the saved view is left alone.
-                                viewModel.setCalendarViewMode(CalendarViewMode.THREE_DAY, persist = false)
                                 viewModel.startDayOrganizer()
                             }
                         },
                         hasCalendarScope = uiState.hasCalendarScope,
-                        groundingEnabled = groundingEnabled,
-                        onGroundingToggle = { viewModel.setGroundingEnabled(it) },
                         energyProfile = energyProfile,
                         onEnergyProfileChange = { viewModel.setEnergyProfile(it) },
                         onSetBrightness = onSetBrightness,
                         transientMessage = uiState.transientMessage,
+                        plannerNotice = plannerNotice,
                         // Search, filter, reorder, priority, recurrence
                         isSearchActive = uiState.isSearchActive,
                         searchQuery = uiState.searchQuery,
@@ -775,6 +794,7 @@ private fun WallModeContent(
                         onPlanDayWithoutAnswer = { viewModel.planDayWithoutAnswer() },
                         onCancelDayOrganizer = { viewModel.cancelDayOrganizer() },
                         onRetryDayOrganizer = { viewModel.retryDayOrganizer() },
+                        onPlanAnywayDayOrganizer = { viewModel.planDayAnyway() },
                         onRetryFailedDayPlanBlocks = { blocks -> viewModel.retryFailedDayPlanBlocks(blocks) },
                         onDayOrganizerFocusChange = { index -> viewModel.setDayOrganizerFocus(index) },
                         // Unified voice (task voice from calendar)
@@ -799,6 +819,11 @@ private fun WallModeContent(
                         energyProfile = energyProfile,
                         onEnergyProfileChange = { viewModel.setEnergyProfile(it) },
                         onHoldAwakeChange = { calendarPageHoldsAwake = it },
+                        planUndoState = planUndoState,
+                        onUndoPlanAcceptance = { viewModel.undoPlanAcceptance() },
+                        onDismissPlanUndo = { viewModel.dismissPlanUndo() },
+                        transientMessage = uiState.transientMessage,
+                        plannerNotice = plannerNotice,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -814,13 +839,25 @@ private fun WallModeContent(
             }
         }
 
-        // Hide during sleep schedule to prevent OLED burn-in
-        val currentHour = remember { LocalTime.now().hour }
-        val inSleepSchedule = if (sleepStartHour > sleepEndHour) {
-            currentHour >= sleepStartHour || currentHour < sleepEndHour
-        } else {
-            currentHour in sleepStartHour until sleepEndHour
+        // The calendar page left in front over midnight moves on to the new day, unless the user
+        // had gone to another day on purpose.
+        var previousToday by remember { mutableStateOf(today) }
+        LaunchedEffect(today) {
+            val before = previousToday
+            previousToday = today
+            if (uiState.hasCalendarScope && shouldRollCalendarToToday(
+                    selectedDate = viewModel.uiState.value.selectedCalendarDate,
+                    previousToday = before,
+                    today = today,
+                    calendarInFront = pagerState.currentPage == 1
+                )
+            ) {
+                viewModel.selectCalendarDate(today)
+            }
         }
+
+        // Hide during sleep schedule to prevent OLED burn-in
+        val inSleepSchedule = isInSleepSchedule(sleepStartHour, sleepEndHour, currentHour)
         // The quiet and sleep tiers belong to the whole wall, so the dots follow them on both pages.
         if (!inSleepSchedule && !wallAsleep) {
             PageIndicator(
@@ -902,12 +939,14 @@ private fun WallModeContent(
                     isAdjusting = promotionIsAdjusting
                 ),
                 onFocusRow = { row ->
-                    promotionFocusRow = row.coerceIn(0, 3)
+                    promotionFocusRow = row.coerceIn(0, 4)
                     promotionIsAdjusting = false
                 },
-                onAdjustDuration = { viewModel.cyclePromotionDuration(forward = true) },
-                onAdjustStartTime = { viewModel.shiftPromotionStartByMinutes(15) },
-                onAdjustCalendar = { viewModel.cyclePromotionCalendar(forward = true) },
+                onAdjustDuration = { forward -> viewModel.cyclePromotionDuration(forward = forward) },
+                onAdjustStartTime = { forward ->
+                    viewModel.shiftPromotionStartByMinutes(if (forward) 15 else -15)
+                },
+                onAdjustCalendar = { forward -> viewModel.cyclePromotionCalendar(forward = forward) },
                 onToggleAdjusting = { promotionIsAdjusting = !promotionIsAdjusting },
                 onConfirm = {
                     promotionIsAdjusting = false
@@ -934,15 +973,9 @@ private fun PhoneModeContent(
     themeMode: ThemeMode,
     accountEmail: String?,
     syncIntervalMinutes: Int,
-    weatherLocation: String,
-    weatherApiKeyPresent: Boolean,
     onLaunchScanner: (IntentSenderRequest) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSyncIntervalChange: (Int) -> Unit,
-    onSaveWeatherLocation: (String) -> Unit,
-    onSaveWeatherApiKey: (String) -> Unit,
-    onClearWeatherApiKey: () -> Unit,
-    onSearchCities: suspend (String) -> List<String>,
     onSwitchMode: () -> Unit,
     calendarAvailable: Boolean,
     onRequestCalendarAccess: () -> Unit,
@@ -983,6 +1016,28 @@ private fun PhoneModeContent(
     }
     // Loads today's schedule, and picks up a day plan that was waiting for calendar access.
     LaunchedEffect(calendarAvailable) { phoneViewModel.onCalendarAccessChanged(calendarAvailable) }
+    // Leaving the app while listening would keep the phone's sound muted until the session
+    // timed out, so the session ends as soon as the activity stops.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) phoneViewModel.cancelListeningWhenAppStops()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // The phone refreshes on its own: when it comes back to the front, and then at the sync
+    // interval from Settings for as long as it stays there.
+    LaunchedEffect(lifecycleOwner, syncIntervalMinutes) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            phoneViewModel.refreshInBackground(minGapMillis = PHONE_RESUME_REFRESH_GAP_MS)
+            val intervalMs = syncIntervalMinutes * 60_000L
+            while (true) {
+                delay(intervalMs)
+                phoneViewModel.refreshInBackground(minGapMillis = intervalMs / 2)
+            }
+        }
+    }
 
     val parsedCapture = phoneUiState.parsedCapture
     if (parsedCapture != null) {
@@ -1041,16 +1096,13 @@ private fun PhoneModeContent(
                     claudeKeyPresent = phoneUiState.claudeKeyPresent,
                     isValidatingKey = phoneUiState.isValidatingKey,
                     error = phoneUiState.error,
-                    weatherLocation = weatherLocation,
-                    weatherApiKeyPresent = weatherApiKeyPresent,
                     onThemeModeChange = onThemeModeChange,
                     onSyncIntervalChange = onSyncIntervalChange,
+                    wakeHour = phoneUiState.wakeHour,
+                    sleepHour = phoneUiState.sleepHour,
+                    onDayHoursChange = phoneViewModel::updateDayHours,
                     onSaveClaudeKey = phoneViewModel::validateAndSaveClaudeKey,
                     onClearClaudeKey = phoneViewModel::clearClaudeKey,
-                    onSaveWeatherLocation = onSaveWeatherLocation,
-                    onSaveWeatherApiKey = onSaveWeatherApiKey,
-                    onClearWeatherApiKey = onClearWeatherApiKey,
-                    onSearchCities = onSearchCities,
                     onSwitchMode = onSwitchMode,
                     onSignOut = onSignOut,
                     modifier = settingsModifier,
@@ -1093,7 +1145,10 @@ private fun PhoneModeContent(
         onAccept = phoneViewModel::acceptDayPlan,
         onRetryFailed = phoneViewModel::retryFailedDayPlanBlocks,
         onStartOver = phoneViewModel::startDayPlanOver,
+        onTryCalendarAgain = phoneViewModel::retryDayPlanStep,
+        onPlanAnyway = phoneViewModel::planDayAnyway,
         onCancel = phoneViewModel::cancelDayPlan,
+        onCancelListening = phoneViewModel::cancelDayPlanListening,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
     )
 }

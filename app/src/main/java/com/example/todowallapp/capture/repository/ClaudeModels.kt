@@ -93,7 +93,10 @@ data class ExistingTaskRef(
     val dueDate: LocalDate? = null,
     val priority: TaskPriority = TaskPriority.NORMAL,
     val preferredTime: String? = null,
-    val recurrenceInfo: String? = null
+    val recurrenceInfo: String? = null,
+    /** Set for a subtask: the id and title of the task it sits under. */
+    val parentId: String? = null,
+    val parentTitle: String? = null
 )
 
 /** How much Claude thinks before it answers. */

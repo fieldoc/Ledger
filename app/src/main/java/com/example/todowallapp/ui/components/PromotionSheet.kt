@@ -40,10 +40,14 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.ui.screens.OneShotClickGuard
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+
+private const val CONFIRM_ROW = 3
+private const val CANCEL_ROW = 4
 
 private val TimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
@@ -62,9 +66,9 @@ fun PromotionSheet(
     visible: Boolean,
     state: PromotionSheetState,
     onFocusRow: (Int) -> Unit,
-    onAdjustDuration: () -> Unit,
-    onAdjustStartTime: () -> Unit,
-    onAdjustCalendar: () -> Unit,
+    onAdjustDuration: (forward: Boolean) -> Unit,
+    onAdjustStartTime: (forward: Boolean) -> Unit,
+    onAdjustCalendar: (forward: Boolean) -> Unit,
     onToggleAdjusting: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
@@ -75,6 +79,8 @@ fun PromotionSheet(
     val colors = LocalWallColors.current
     val shape = MaterialTheme.shapes.extraLarge
     val focusRequester = remember { FocusRequester() }
+    // Confirm and Cancel are one-shot: the second press of a double press must not run them again.
+    val oneShotGuard = remember { OneShotClickGuard() }
 
     // Takes focus when the sheet opens so the encoder keys reach onKeyEvent below.
     LaunchedEffect(Unit) {
@@ -104,22 +110,22 @@ fun PromotionSheet(
                         Key.DirectionDown, Key.DirectionRight -> {
                             if (state.isAdjusting) {
                                 when (state.focusedRow) {
-                                    0 -> onAdjustDuration()
-                                    1 -> onAdjustStartTime()
-                                    2 -> onAdjustCalendar()
+                                    0 -> onAdjustDuration(true)
+                                    1 -> onAdjustStartTime(true)
+                                    2 -> onAdjustCalendar(true)
                                 }
                             } else {
-                                onFocusRow((state.focusedRow + 1).coerceAtMost(3))
+                                onFocusRow((state.focusedRow + 1).coerceAtMost(CANCEL_ROW))
                             }
                             true
                         }
                         Key.DirectionUp, Key.DirectionLeft -> {
                             if (state.isAdjusting) {
-                                // Reverse adjust: handled by same callbacks (they cycle)
+                                // Counter-clockwise steps the value back: shorter, earlier, previous calendar.
                                 when (state.focusedRow) {
-                                    0 -> onAdjustDuration()
-                                    1 -> onAdjustStartTime()
-                                    2 -> onAdjustCalendar()
+                                    0 -> onAdjustDuration(false)
+                                    1 -> onAdjustStartTime(false)
+                                    2 -> onAdjustCalendar(false)
                                 }
                             } else {
                                 onFocusRow((state.focusedRow - 1).coerceAtLeast(0))
@@ -127,10 +133,10 @@ fun PromotionSheet(
                             true
                         }
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
-                            if (state.focusedRow == 3) {
-                                onConfirm()
-                            } else {
-                                onToggleAdjusting()
+                            when (state.focusedRow) {
+                                CONFIRM_ROW -> if (oneShotGuard.accept(System.currentTimeMillis())) onConfirm()
+                                CANCEL_ROW -> if (oneShotGuard.accept(System.currentTimeMillis())) onDismiss()
+                                else -> onToggleAdjusting()
                             }
                             true
                         }
@@ -173,7 +179,7 @@ fun PromotionSheet(
                 onClick = {
                     onFocusRow(0)
                     if (state.isAdjusting) return@PromotionFieldRow
-                    onAdjustDuration()
+                    onAdjustDuration(true)
                 }
             )
             PromotionFieldRow(
@@ -184,7 +190,7 @@ fun PromotionSheet(
                 onClick = {
                     onFocusRow(1)
                     if (state.isAdjusting) return@PromotionFieldRow
-                    onAdjustStartTime()
+                    onAdjustStartTime(true)
                 }
             )
             PromotionFieldRow(
@@ -195,12 +201,12 @@ fun PromotionSheet(
                 onClick = {
                     onFocusRow(2)
                     if (state.isAdjusting) return@PromotionFieldRow
-                    onAdjustCalendar()
+                    onAdjustCalendar(true)
                 }
             )
 
             // The one filled button. Focus shows as a ring so it stays visible on the coral fill.
-            val confirmFocused = state.focusedRow == 3
+            val confirmFocused = state.focusedRow == CONFIRM_ROW
             val confirmRing by animateColorAsState(
                 targetValue = if (confirmFocused) colors.textPrimary else Color.Transparent,
                 animationSpec = tween(WallAnimations.SHORT),
@@ -213,8 +219,8 @@ fun PromotionSheet(
                     .background(colors.accentPrimary)
                     .border(2.dp, confirmRing, MaterialTheme.shapes.medium)
                     .clickable {
-                        onFocusRow(3)
-                        onConfirm()
+                        onFocusRow(CONFIRM_ROW)
+                        if (oneShotGuard.accept(System.currentTimeMillis())) onConfirm()
                     }
                     .padding(vertical = Spacing.m),
                 contentAlignment = Alignment.Center
@@ -223,6 +229,32 @@ fun PromotionSheet(
                     text = "Confirm",
                     style = MaterialTheme.typography.labelLarge,
                     color = colors.onAccent,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // A Cancel row the encoder can reach, so the sheet can be left without creating an event.
+            val cancelFocused = state.focusedRow == CANCEL_ROW
+            val cancelShape = MaterialTheme.shapes.medium
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cancelShape)
+                    .background(if (cancelFocused) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent)
+                    .border(1.dp, if (cancelFocused) colors.accentPrimary else Color.Transparent, cancelShape)
+                    .clickable {
+                        onFocusRow(CANCEL_ROW)
+                        if (oneShotGuard.accept(System.currentTimeMillis())) onDismiss()
+                    }
+                    .padding(vertical = Spacing.m),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Cancel",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (cancelFocused) colors.textPrimary else colors.textSecondary,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

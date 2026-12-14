@@ -34,6 +34,34 @@ fun openVoiceTaskRefs(lists: List<TaskListWithTasks>): List<ExistingTaskRef> =
     openTopLevelTasks(lists).take(MAX_VOICE_TASK_REFS)
 
 /**
+ * The open tasks sent to Claude with a voice capture: the top-level tasks first (see
+ * [openVoiceTaskRefs]), then open subtasks in whatever room is left under [MAX_VOICE_TASK_REFS].
+ * Each subtask carries its parent, so Claude can complete, delete or move the subtask itself
+ * and is not offered it as a parent for new tasks. The day planner keeps using
+ * [openVoiceTaskRefs], which has no subtasks.
+ */
+fun openVoiceCommandRefs(lists: List<TaskListWithTasks>): List<ExistingTaskRef> {
+    val topLevel = openVoiceTaskRefs(lists)
+    val room = MAX_VOICE_TASK_REFS - topLevel.size
+    if (room <= 0) return topLevel
+    val subtasks = lists.flatMap { list ->
+        val titleById = list.tasks.associate { it.id to it.title }
+        list.tasks
+            .filter { it.parentId != null && !it.isCompleted }
+            .map {
+                ExistingTaskRef(
+                    id = it.id,
+                    title = it.title,
+                    listId = list.taskList.id,
+                    parentId = it.parentId,
+                    parentTitle = titleById[it.parentId]
+                )
+            }
+    }.take(room)
+    return topLevel + subtasks
+}
+
+/**
  * Builds the options for ADD and AMEND from the task lists, the same way in both modes.
  *
  * @param onScreenListId the list the user is looking at, if the mode has one. It is the default
@@ -44,6 +72,7 @@ fun buildVoiceAddOptions(
     onScreenListId: String?,
     overrideListId: String?,
     calendarAvailable: Boolean,
+    calendarId: String? = null,
 ): VoiceAddOptions {
     val knownIds = lists.map { it.taskList.id }.toSet()
     return VoiceAddOptions(
@@ -52,6 +81,7 @@ fun buildVoiceAddOptions(
         resolveKnownListId = { id -> id?.takeIf { it in knownIds } },
         openTasks = openTopLevelTasks(lists),
         calendarAvailable = calendarAvailable,
+        calendarId = calendarId,
     )
 }
 

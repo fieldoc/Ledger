@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,15 +114,15 @@ internal fun FolderSection(
         label = "folderHeaderFocusFill"
     )
     val headerFocusBorder by animateColorAsState(
-        targetValue = if (isHeaderSelected && !isAmbientMode) colors.borderFocused else Color.Transparent,
+        targetValue = if (isHeaderSelected && !isAmbientMode) colors.accentPrimary else Color.Transparent,
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
         label = "folderHeaderFocusBorder"
     )
 
     // Folder urgency edge: collapsed folder with overdue tasks
     val hasOverdue = !isExpanded && model.pendingGroups.any { group ->
-        group.parent.getUrgencyLevel() == TaskUrgency.OVERDUE ||
-            group.children.any { it.getUrgencyLevel() == TaskUrgency.OVERDUE }
+        group.parent.getUrgencyLevel(today) == TaskUrgency.OVERDUE ||
+            group.children.any { it.getUrgencyLevel(today) == TaskUrgency.OVERDUE }
     }
 
     // Progress bar: completion ratio
@@ -164,7 +165,7 @@ internal fun FolderSection(
                     )
                     .clip(FolderHeaderShape)
                     .drawBehind { drawRect(headerFocusFill) }
-                    .border(1.dp, headerFocusBorder, FolderHeaderShape)
+                    .border(2.dp, headerFocusBorder, FolderHeaderShape)
                     .clickable(onClick = onHeaderClick)
                     .padding(horizontal = 16.dp, vertical = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -216,6 +217,25 @@ internal fun FolderSection(
                 )
             }
 
+            // Collapsed: the first task as one faded, cut-off line, so the folder says what is in it
+            // without the encoder having to land on it.
+            AnimatedVisibility(
+                visible = !isExpanded && !isAmbientMode && model.collapsedPreview != null,
+                enter = fadeIn(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)),
+                exit = fadeOut(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
+            ) {
+                Text(
+                    text = model.collapsedPreview.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+                )
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
 
             AnimatedVisibility(
@@ -226,8 +246,12 @@ internal fun FolderSection(
                     fadeOut(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    // Rows are keyed by task id, so a row keeps its own animation state when the task
+                    // above it completes, and a completed task's ripple plays on its own card.
                     model.pendingGroups.forEach { group ->
-                        ParentChildGroup(group, folderId, selectedFocusKey, isAmbientMode, isExpanded, scheduledTaskIds, scheduledTaskTimes, today, holdProgressFraction, onParentClick, onTaskToggle, onTaskLongClick, onOpenScheduledTask)
+                        key(group.parent.id) {
+                            ParentChildGroup(group, folderId, selectedFocusKey, isAmbientMode, isExpanded, scheduledTaskIds, scheduledTaskTimes, today, holdProgressFraction, onParentClick, onTaskToggle, onTaskLongClick, onOpenScheduledTask)
+                        }
                     }
 
                     // Completed section divider + completed tasks
@@ -259,16 +283,18 @@ internal fun FolderSection(
                         }
 
                         model.shownCompletedTasks.forEach { completedTask ->
-                            val completedKey = taskFocusKey(folderId, completedTask.id)
-                            TaskItem(
-                                task = completedTask,
-                                isSelected = selectedFocusKey == completedKey,
-                                isChild = false,
-                                isAmbientMode = isAmbientMode,
-                                today = today,
-                                onClick = { onTaskToggle(completedTask) },
-                                onLongClick = { onTaskLongClick(completedTask) }
-                            )
+                            key(completedTask.id) {
+                                val completedKey = taskFocusKey(folderId, completedTask.id)
+                                TaskItem(
+                                    task = completedTask,
+                                    isSelected = selectedFocusKey == completedKey,
+                                    isChild = false,
+                                    isAmbientMode = isAmbientMode,
+                                    today = today,
+                                    onClick = { onTaskToggle(completedTask) },
+                                    onLongClick = { onTaskLongClick(completedTask) }
+                                )
+                            }
                         }
                     }
                 }
@@ -316,23 +342,25 @@ internal fun ParentChildGroup(
 
         if (shouldShowChildren) {
             group.children.forEach { child ->
-                val childKey = taskFocusKey(folderId, child.id)
-                TaskItem(
-                    task = child,
-                    isSelected = selectedFocusKey == childKey,
-                    isChild = true,
-                    isAmbientMode = isAmbientMode,
-                    scheduledTaskIds = scheduledTaskIds,
-                    scheduledStartTime = scheduledTaskTimes[child.id],
-                    holdProgressFraction = if (selectedFocusKey == childKey) holdProgressFraction else 0f,
-                    today = today,
-                    modifier = Modifier.padding(start = 32.dp),
-                    onClick = { onTaskToggle(child) },
-                    onLongClick = { onTaskLongClick(child) },
-                    onOpenScheduledSlot = {
-                        onOpenScheduledTask(child, scheduledTaskTimes[child.id])
-                    }
-                )
+                key(child.id) {
+                    val childKey = taskFocusKey(folderId, child.id)
+                    TaskItem(
+                        task = child,
+                        isSelected = selectedFocusKey == childKey,
+                        isChild = true,
+                        isAmbientMode = isAmbientMode,
+                        scheduledTaskIds = scheduledTaskIds,
+                        scheduledStartTime = scheduledTaskTimes[child.id],
+                        holdProgressFraction = if (selectedFocusKey == childKey) holdProgressFraction else 0f,
+                        today = today,
+                        modifier = Modifier.padding(start = 32.dp),
+                        onClick = { onTaskToggle(child) },
+                        onLongClick = { onTaskLongClick(child) },
+                        onOpenScheduledSlot = {
+                            onOpenScheduledTask(child, scheduledTaskTimes[child.id])
+                        }
+                    )
+                }
             }
         }
     }

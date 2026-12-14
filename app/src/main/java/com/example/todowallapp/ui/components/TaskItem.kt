@@ -128,8 +128,9 @@ fun TaskItem(
     onScheduleTask: (() -> Unit)? = null,
     onOpenScheduledSlot: (() -> Unit)? = null
 ) {
-    val urgency = remember(task.id, task.dueDate, task.isCompleted) {
-        task.getUrgencyLevel()
+    // `today` is a key, so the colour is worked out again when the date changes overnight.
+    val urgency = remember(task.id, task.dueDate, task.isCompleted, today) {
+        task.getUrgencyLevel(today)
     }
     // Keeps the encoder-focused task on screen, including inside a tall open folder.
     val focusFollowModifier = rememberFocusFollowModifier(isFocused = isSelected)
@@ -422,7 +423,7 @@ private fun TaskItemContent(
                             modifier = Modifier
                                 .size(5.dp)
                                 .background(
-                                    color = colors.accentPrimary.copy(alpha = 0.7f),
+                                    color = colors.textSecondary.copy(alpha = 0.8f),
                                     shape = CircleShape
                                 )
                         )
@@ -431,7 +432,7 @@ private fun TaskItemContent(
                                 .size(5.dp)
                                 .border(
                                     width = 1.dp,
-                                    color = colors.accentPrimary.copy(alpha = 0.35f),
+                                    color = colors.textMuted,
                                     shape = CircleShape
                                 )
                         )
@@ -649,12 +650,12 @@ private fun ScheduledCalendarBadge(
     val borderColor = if (isAmbientMode) {
         LocalWallColors.current.ambientText.copy(alpha = 0.45f)
     } else {
-        LocalWallColors.current.accentPrimary.copy(alpha = 0.45f)
+        LocalWallColors.current.textSecondary.copy(alpha = 0.45f)
     }
     val fillColor = if (isAmbientMode) {
         LocalWallColors.current.ambientText.copy(alpha = 0.12f)
     } else {
-        LocalWallColors.current.accentPrimary.copy(alpha = 0.12f)
+        LocalWallColors.current.textPrimary.copy(alpha = 0.06f)
     }
     val textColor = if (isAmbientMode) {
         LocalWallColors.current.ambientText.copy(alpha = 0.88f)

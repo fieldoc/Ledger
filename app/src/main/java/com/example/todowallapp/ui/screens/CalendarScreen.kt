@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,6 +47,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -53,6 +59,10 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.planAddedMessage
+import com.example.todowallapp.ui.components.TransientMessageToast
+import com.example.todowallapp.ui.components.UndoToast
+import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.CalendarViewMode
@@ -158,6 +168,7 @@ fun CalendarScreen(
     onPlanDayWithoutAnswer: () -> Unit = {},
     onCancelDayOrganizer: () -> Unit = {},
     onRetryDayOrganizer: () -> Unit = {},
+    onPlanAnywayDayOrganizer: () -> Unit = {},
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit = {},
     onDayOrganizerFocusChange: (Int) -> Unit = {},
     // Unified voice
@@ -183,13 +194,35 @@ fun CalendarScreen(
     onEnergyProfileChange: (EnergyProfile) -> Unit = {},
     // True while an overlay on this page owns the encoder, so the wall's idle timer pauses, as it
     // does for the tasks page's overlays.
-    onHoldAwakeChange: (Boolean) -> Unit = {}
+    onHoldAwakeChange: (Boolean) -> Unit = {},
+    // Undo for an accepted day plan. Shown on this page as well as the tasks page. It is a focus
+    // stop one detent counter-clockwise from where focus was; a click on it undoes (UndoFocus).
+    planUndoState: TaskWallViewModel.PlanUndoState? = null,
+    onUndoPlanAcceptance: () -> Unit = {},
+    onDismissPlanUndo: () -> Unit = {},
+    // The wall's short messages (undo results, "Removed 5 events"), drawn here as on the tasks page.
+    transientMessage: String? = null,
+    // A short line for the day planner's card (an answer not heard, a change that failed).
+    plannerNotice: String? = null
 ) {
     val startDayOrganizerWithPermission = rememberMicPermissionAction(
         onGranted = onStartDayOrganizer,
         beforeCheck = onDismissPlanDayHint
     )
     val startUnifiedVoiceWithPermission = rememberMicPermissionAction(onGranted = onStartUnifiedVoice)
+    val plannerHandlers = PlannerHandlers(
+        onMoveFocus = onDayOrganizerFocusChange,
+        onSetPendingRemove = onSetPendingRemoveBlock,
+        onConfirmRemove = onConfirmRemoveBlock,
+        onAccept = onAcceptDayPlan,
+        onAdjust = onAdjustDayPlan,
+        onCancel = onCancelDayOrganizer,
+        onRetry = onRetryDayOrganizer,
+        onPlanAnyway = onPlanAnywayDayOrganizer,
+        onRetryFailedBlocks = onRetryFailedDayPlanBlocks,
+        onAnswerQuestion = onAnswerDayPlanQuestion,
+        onPlanWithoutAnswer = onPlanDayWithoutAnswer
+    )
 
     val focusRequester = remember { FocusRequester() }
     val displayMonth = remember(selectedDate) { selectedDate.withDayOfMonth(1) }
@@ -197,8 +230,9 @@ fun CalendarScreen(
     var selectedEventId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     // The header control that holds encoder focus, or null while focus is in the grid.
-    // Order and rules: see CalendarHeaderStop and calendarHeaderStep.
-    var headerFocus by remember { mutableStateOf<CalendarHeaderStop?>(null) }
+    // Order and rules: see CalendarHeaderStop and calendarHeaderStep. Focus starts on the
+    // Tasks/Calendar switcher each time the page opens, as on the tasks page.
+    var headerFocus by remember { mutableStateOf<CalendarHeaderStop?>(CalendarHeaderStop.PAGE_SWITCHER) }
     var showTaskPicker by remember { mutableStateOf(false) }
     var taskPickerSlotTime by remember { mutableStateOf<LocalDateTime?>(null) }
     var taskPickerFocusIndex by remember { mutableIntStateOf(0) }
@@ -207,7 +241,18 @@ fun CalendarScreen(
     var showEventAction by remember { mutableStateOf(false) }
     var eventActionTarget by remember { mutableStateOf<CalendarEvent?>(null) }
     var eventActionFocus by remember { mutableIntStateOf(0) }
+    // When an encoder click opened the event menu, so the tail of that click (a double press)
+    // cannot run its first row, "Complete task".
+    var eventMenuOpenedAtMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var voicePreviewFocus by remember { mutableIntStateOf(0) }
+    // The voice draft's task list. The encoder scrolls it when the draft is longer than the card.
+    val voiceDraftScrollState = remember { ScrollState(0) }
+    val voiceDraftScrollStepPx = with(LocalDensity.current) { 96.dp.toPx() }
+    val voiceScrollScope = rememberCoroutineScope()
+    val voiceDraftTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasks
+    LaunchedEffect(voiceState is VoiceInputState.Preview, voiceDraftTasks) {
+        if (voiceState is VoiceInputState.Preview) voiceDraftScrollState.scrollTo(0)
+    }
     var voiceErrorFocus by remember { mutableIntStateOf(0) } // 0=Retry, 1=Dismiss
 
     // 3-day view state — columns are [selectedDate, +1, +2]. The cursor is placed where the view
@@ -297,7 +342,10 @@ fun CalendarScreen(
     var hasKeyFocus by remember { mutableStateOf(false) }
     // Entering the page puts the selection back on today (MainActivity), so nothing is chosen yet.
     LaunchedEffect(isCalendarPageShowing) {
-        if (isCalendarPageShowing) selectionMemory.onPageEntered()
+        if (isCalendarPageShowing) {
+            selectionMemory.onPageEntered()
+            headerFocus = CalendarHeaderStop.PAGE_SWITCHER
+        }
     }
     LaunchedEffect(
         configuration.orientation,
@@ -353,7 +401,13 @@ fun CalendarScreen(
 
     // Only the element that has encoder focus shows the coral ring. While focus is in the
     // header or an overlay, the selected day falls back to a neutral outline.
-    val isContentFocused = headerFocus == null && !showSettings && !showTaskPicker && !showEventAction
+    // While the plan's undo toast holds the encoder, nothing else shows focus.
+    var undoFocus by remember { mutableStateOf(UndoFocus()) }
+    val undoToastIds = listOfNotNull(planUndoState?.let { planUndoStopId(it.serial) })
+    val toastHoldsFocus = undoFocus.focusedAmong(undoToastIds) != null
+    val shownHeaderFocus = headerFocus.takeIf { !toastHoldsFocus }
+    val isContentFocused = headerFocus == null && !showSettings && !showTaskPicker && !showEventAction &&
+        !toastHoldsFocus
 
     // Reset voice error focus when entering Error state
     LaunchedEffect(voiceState) {
@@ -378,6 +432,33 @@ fun CalendarScreen(
                 if (!hasSeenPlanDayHint) onDismissPlanDayHint()
                 if (showPastDayNotice) showPastDayNotice = false
 
+                // Plan undo toast as a focus stop (see UndoFocus): counter-clockwise from where focus
+                // was puts the glow on it, a click there undoes, clockwise goes back, and a further
+                // counter-clockwise turn releases it and moves one item up. A click
+                // anywhere else is never Undo. Overlays that own the encoder come first.
+                if (planUndoState != null &&
+                    voiceState is VoiceInputState.Idle &&
+                    dayOrganizerState is DayOrganizerState.Idle &&
+                    !showSettings && !showTaskPicker && !showEventAction && !isPromotionDraftOpen
+                ) {
+                    if (keyEvent.key in ROTATION_KEYS) {
+                        val result = undoFocusTurn(
+                            state = undoFocus,
+                            toasts = undoToastIds,
+                            focusKey = headerFocus?.name ?: "grid:${dateCursor.current}:$threeDayCursor",
+                            counterClockwise = isCounterClockwiseKey(keyEvent.key)
+                        )
+                        undoFocus = result.state
+                        if (result.turn != UndoTurn.NOT_HANDLED) return@onKeyEvent true
+                    } else if (keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar) &&
+                        undoFocusClick(undoFocus, undoToastIds) != null
+                    ) {
+                        undoFocus = undoFocus.copy(focused = null)
+                        onUndoPlanAcceptance()
+                        return@onKeyEvent true
+                    }
+                }
+
                 // Voice overlay active — handle encoder navigation
                 if (voiceState !is VoiceInputState.Idle) {
                     when (voiceState) {
@@ -389,11 +470,23 @@ fun CalendarScreen(
                         is VoiceInputState.Preview -> {
                             val hasNewListRow = voiceState.response.visibleNewListOffer() != null
                             when (keyEvent.key) {
-                                Key.DirectionRight, Key.DirectionDown -> {
-                                    voicePreviewFocus = nextVoicePreviewFocus(voicePreviewFocus, forward = true, hasNewListRow = hasNewListRow)
-                                }
-                                Key.DirectionLeft, Key.DirectionUp -> {
-                                    voicePreviewFocus = nextVoicePreviewFocus(voicePreviewFocus, forward = false, hasNewListRow = hasNewListRow)
+                                Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
+                                    val forward = keyEvent.key == Key.DirectionRight || keyEvent.key == Key.DirectionDown
+                                    when (val turn = voicePreviewTurn(
+                                        current = voicePreviewFocus,
+                                        forward = forward,
+                                        hasNewListRow = hasNewListRow,
+                                        canScrollDown = voiceDraftScrollState.canScrollForward,
+                                        canScrollUp = voiceDraftScrollState.canScrollBackward
+                                    )) {
+                                        is VoicePreviewTurn.Focus -> voicePreviewFocus = turn.row
+                                        VoicePreviewTurn.ScrollDown -> voiceScrollScope.launch {
+                                            voiceDraftScrollState.animateScrollBy(voiceDraftScrollStepPx)
+                                        }
+                                        VoicePreviewTurn.ScrollUp -> voiceScrollScope.launch {
+                                            voiceDraftScrollState.animateScrollBy(-voiceDraftScrollStepPx)
+                                        }
+                                    }
                                 }
                                 Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
                                     when (voicePreviewFocus) {
@@ -435,67 +528,19 @@ fun CalendarScreen(
                     return@onKeyEvent true  // Consume all input when voice overlay is active
                 }
 
-                // Day Organizer active — consume all encoder input
+                // Day Organizer active — consume all encoder input. One key map for every card
+                // (see plannerKeyAction): rotate moves the focus mark, click runs the focused row.
                 val orgState = dayOrganizerState
                 if (orgState !is DayOrganizerState.Idle) {
-                    if (keyEvent.key in listOf(Key.Enter, Key.NumPadEnter, Key.Spacebar)) {
-                        when (orgState) {
-                            is DayOrganizerState.Processing -> { /* spinner only, no key actions */ }
-                            is DayOrganizerState.AwaitingAnswer -> {
-                                when (orgState.focusedIndex) {
-                                    DayOrganizerState.AwaitingAnswer.ROW_ANSWER -> onAnswerDayPlanQuestion()
-                                    DayOrganizerState.AwaitingAnswer.ROW_JUST_PLAN -> onPlanDayWithoutAnswer()
-                                    else -> onCancelDayOrganizer()
-                                }
-                            }
-                            is DayOrganizerState.PlanReady -> {
-                                val blockCount = orgState.plan.blocks.size
-                                val fi = orgState.focusedIndex
-                                when {
-                                    fi < blockCount -> {
-                                        // Focused on a block — click toggles remove
-                                        if (orgState.pendingRemoveIndex == fi) {
-                                            onConfirmRemoveBlock(fi)
-                                        } else {
-                                            onSetPendingRemoveBlock(fi)
-                                        }
-                                    }
-                                    fi == blockCount -> onAcceptDayPlan()
-                                    fi == blockCount + 1 -> onAdjustDayPlan()
-                                    fi == blockCount + 2 -> onCancelDayOrganizer()
-                                }
-                            }
-                            is DayOrganizerState.PartialSuccess -> {
-                                // Click = retry failed; CW rotated first → dismiss
-                                onRetryFailedDayPlanBlocks(orgState.failedBlocks)
-                            }
-                            is DayOrganizerState.Error -> {
-                                if (orgState.canRetry) onRetryDayOrganizer() else onCancelDayOrganizer()
-                            }
-                            else -> {}
-                        }
-                    } else if (keyEvent.key in listOf(Key.DirectionRight, Key.DirectionDown)) {
-                        when (orgState) {
-                            is DayOrganizerState.PlanReady -> {
-                                onSetPendingRemoveBlock(null)
-                                val maxIndex = orgState.plan.blocks.size + 2 // blocks + 3 action buttons
-                                val next = (orgState.focusedIndex + 1).coerceAtMost(maxIndex)
-                                onDayOrganizerFocusChange(next)
-                            }
-                            is DayOrganizerState.PartialSuccess -> onCancelDayOrganizer()
-                            is DayOrganizerState.AwaitingAnswer -> onDayOrganizerFocusChange(orgState.focusedIndex + 1)
-                            else -> {}
-                        }
-                    } else if (keyEvent.key in listOf(Key.DirectionLeft, Key.DirectionUp)) {
-                        when (orgState) {
-                            is DayOrganizerState.AwaitingAnswer -> onDayOrganizerFocusChange(orgState.focusedIndex - 1)
-                            is DayOrganizerState.PlanReady -> {
-                                onSetPendingRemoveBlock(null)
-                                val prev = (orgState.focusedIndex - 1).coerceAtLeast(0)
-                                onDayOrganizerFocusChange(prev)
-                            }
-                            else -> {}
-                        }
+                    val plannerKey = when (keyEvent.key) {
+                        Key.DirectionDown, Key.DirectionRight -> PlannerKey.NEXT
+                        Key.DirectionUp, Key.DirectionLeft -> PlannerKey.PREVIOUS
+                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> PlannerKey.CLICK
+                        Key.Escape, Key.Back -> PlannerKey.BACK
+                        else -> null
+                    }
+                    if (plannerKey != null) {
+                        runPlannerAction(plannerKeyAction(orgState, plannerKey), plannerHandlers)
                     }
                     return@onKeyEvent true  // Consume all input when overlay is active
                 }
@@ -515,7 +560,7 @@ fun CalendarScreen(
                 if (showTaskPicker) {
                     val focusCount = taskPickerFocusableCount(pendingTasksByList, taskPickerExpandedList)
                     when (keyEvent.key) {
-                        Key.DirectionUp, Key.DirectionRight -> {
+                        Key.DirectionUp, Key.DirectionLeft -> {
                             if (taskPickerFocusIndex > 0) {
                                 taskPickerFocusIndex -= 1
                                 // Auto-expand if focus lands on a different list header
@@ -534,7 +579,7 @@ fun CalendarScreen(
                             }
                             return@onKeyEvent true
                         }
-                        Key.DirectionDown, Key.DirectionLeft -> {
+                        Key.DirectionDown, Key.DirectionRight -> {
                             if (taskPickerFocusIndex < focusCount - 1) {
                                 taskPickerFocusIndex += 1
                                 val headerIdx = taskPickerResolveHeaderListIndex(
@@ -616,15 +661,17 @@ fun CalendarScreen(
                 val actionTarget = eventActionTarget
                 if (showEventAction && actionTarget != null) {
                     when (keyEvent.key) {
-                        Key.DirectionUp, Key.DirectionRight -> {
+                        Key.DirectionUp, Key.DirectionLeft -> {
                             if (eventActionFocus > 0) eventActionFocus -= 1
                             return@onKeyEvent true
                         }
-                        Key.DirectionDown, Key.DirectionLeft -> {
+                        Key.DirectionDown, Key.DirectionRight -> {
                             if (eventActionFocus < EVENT_ACTION_COUNT - 1) eventActionFocus += 1
                             return@onKeyEvent true
                         }
                         Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
+                            val sinceOpenMs = keyEvent.nativeKeyEvent.eventTime - eventMenuOpenedAtMs
+                            if (sinceOpenMs in 0 until DOUBLE_CLICK_WINDOW_MS) return@onKeyEvent true
                             val target = actionTarget
                             when (eventActionFocus) {
                                 0 -> target.sourceTaskId?.let { onCompletePromotedTask(it) }
@@ -745,6 +792,16 @@ fun CalendarScreen(
                             ?.getOrNull(threeDaySlotIndex)
                         if (slot != null && slot.events.isEmpty()) {
                             openTaskPicker(slot.start)
+                        } else {
+                            // A scheduled task on this row opens its menu (Complete, Reschedule,
+                            // Remove, Cancel), as a tap on the block does. An ordinary event has
+                            // no menu.
+                            slot?.events?.firstOrNull { it.isPromotedTask }?.let { event ->
+                                eventActionTarget = event
+                                eventActionFocus = 0
+                                showEventAction = true
+                                eventMenuOpenedAtMs = keyEvent.nativeKeyEvent.eventTime
+                            }
                         }
                     } else {
                         return@onKeyEvent false
@@ -783,11 +840,11 @@ fun CalendarScreen(
                         headerFocus = CalendarHeaderStop.PAGE_SWITCHER
                         onSwitchPage(if (key == "tasks") 0 else 1)
                     },
-                    modifier = Modifier.wallPillFocus(focused = headerFocus == CalendarHeaderStop.PAGE_SWITCHER)
+                    modifier = Modifier.wallPillFocus(focused = shownHeaderFocus == CalendarHeaderStop.PAGE_SWITCHER)
                 )
                 if (voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
                     VoiceButton(
-                        isFocused = headerFocus == CalendarHeaderStop.VOICE,
+                        isFocused = shownHeaderFocus == CalendarHeaderStop.VOICE,
                         onClick = startUnifiedVoiceWithPermission
                     )
                 }
@@ -806,7 +863,7 @@ fun CalendarScreen(
                     )
                 }
                 CalendarSettingsButton(
-                    isFocused = headerFocus == CalendarHeaderStop.SETTINGS,
+                    isFocused = shownHeaderFocus == CalendarHeaderStop.SETTINGS,
                     onClick = { showSettings = true }
                 )
             }
@@ -826,8 +883,8 @@ fun CalendarScreen(
             selectedCalendarId = selectedCalendarId,
             hasCalendarScope = hasCalendarScope,
             calendarViewMode = calendarViewMode,
-            isPreviousFocused = headerFocus == CalendarHeaderStop.PREVIOUS,
-            isNextFocused = headerFocus == CalendarHeaderStop.NEXT,
+            isPreviousFocused = shownHeaderFocus == CalendarHeaderStop.PREVIOUS,
+            isNextFocused = shownHeaderFocus == CalendarHeaderStop.NEXT,
             onPrevious = { stepPeriod(forward = false) },
             onNext = { stepPeriod(forward = true) }
         )
@@ -841,7 +898,7 @@ fun CalendarScreen(
             ),
             selectedKey = calendarViewMode.name,
             onSelect = { key -> changeViewModeFromHeader(CalendarViewMode.valueOf(key)) },
-            modifier = Modifier.wallPillFocus(focused = headerFocus == CalendarHeaderStop.VIEW_MODE)
+            modifier = Modifier.wallPillFocus(focused = shownHeaderFocus == CalendarHeaderStop.VIEW_MODE)
         )
 
         when {
@@ -1048,10 +1105,12 @@ fun CalendarScreen(
         onPlanDayWithoutAnswer = onPlanDayWithoutAnswer,
         onCancelDayOrganizer = onCancelDayOrganizer,
         onRetryDayOrganizer = onRetryDayOrganizer,
+        onPlanAnywayDayOrganizer = onPlanAnywayDayOrganizer,
         onRetryFailedDayPlanBlocks = onRetryFailedDayPlanBlocks,
         onSetPendingRemoveBlock = onSetPendingRemoveBlock,
         onConfirmRemoveBlock = onConfirmRemoveBlock,
         taskNameById = taskNameById,
+        plannerNotice = plannerNotice,
         voiceState = voiceState,
         voicePreviewFocus = voicePreviewFocus,
         voiceErrorFocus = voiceErrorFocus,
@@ -1060,8 +1119,28 @@ fun CalendarScreen(
         onCancelVoice = onCancelVoice,
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
-        onToggleVoiceNewList = onToggleVoiceNewList
+        onToggleVoiceNewList = onToggleVoiceNewList,
+        voiceDraftScrollState = voiceDraftScrollState
     )
+    // Bottom toast, as on the tasks page: the plan's undo stays reachable here, because Plan my day
+    // from Settings always ends on this page.
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .padding(bottom = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        TransientMessageToast(message = transientMessage)
+        UndoToast(
+            visible = planUndoState != null,
+            overrideMessage = planUndoState?.let { it.message ?: planAddedMessage(it.eventCount) },
+            actionLabel = if (planUndoState?.isRetry == true) "Try again" else "Undo",
+            focused = toastHoldsFocus,
+            onUndo = onUndoPlanAcceptance,
+            onDismiss = onDismissPlanUndo
+        )
+    }
     } // end outer Box
 
     BackHandler(enabled = showSettings) { showSettings = false }

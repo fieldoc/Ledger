@@ -10,6 +10,7 @@ import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
 import java.time.Duration
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 /** What happened when a voice command was run against the Tasks API. */
 sealed interface VoiceOutcome {
@@ -52,6 +53,8 @@ data class VoiceTarget(val taskId: String, val taskListId: String)
  * @property calendarAvailable true when the signed-in account lets the app write calendar
  *   events. An item with a clock time is then saved as an event; without it the item is saved
  *   as a task with the time on the end of its title.
+ * @property calendarId the calendar a voice-made event is written to: the one the wall is set
+ *   to show. Null means the primary calendar, which is what the phone uses.
  */
 data class VoiceAddOptions(
     val overrideListId: String?,
@@ -59,7 +62,55 @@ data class VoiceAddOptions(
     val resolveKnownListId: (String?) -> String?,
     val openTasks: List<ExistingTaskRef> = emptyList(),
     val calendarAvailable: Boolean = false,
+    val calendarId: String? = null,
 )
+
+/** A reschedule's new day as it is written on screen, such as "Fri Dec 18". */
+fun voiceRescheduleDateLabel(dueDate: LocalDate): String =
+    dueDate.format(DateTimeFormatter.ofPattern("EEE MMM d"))
+
+/** The short line shown after a voice reschedule, on the wall and the phone alike. */
+fun voiceRescheduleMessage(dueDate: LocalDate?): String =
+    if (dueDate == null) "Due date cleared" else "Moved to ${voiceRescheduleDateLabel(dueDate)}"
+
+/**
+ * Where an ADD put what it saved, for the one calm line the wall shows afterwards. Pass one to
+ * [VoiceCommandExecutor.add]; it counts only what was really created.
+ */
+class VoiceAddSummary {
+    /** Tasks created per list id, in the order the lists were first used. */
+    val tasksPerList: MutableMap<String, Int> = linkedMapOf()
+
+    /** Names of the lists this ADD made, by list id (they are not on screen yet). */
+    val createdListNames: MutableMap<String, String> = mutableMapOf()
+
+    /** Calendar events created. */
+    var events: Int = 0
+
+    internal fun taskSaved(listId: String) {
+        tasksPerList[listId] = (tasksPerList[listId] ?: 0) + 1
+    }
+}
+
+/**
+ * The line shown after a voice add, such as "Added 2 to Errands, 1 to calendar". [titleOf]
+ * gives a list's name from its id (null when unknown). More than three places is shortened to
+ * a count so the line stays short.
+ */
+fun voiceAddMessage(summary: VoiceAddSummary, titleOf: (String) -> String?): String? {
+    val parts = buildList {
+        summary.tasksPerList.forEach { (listId, count) ->
+            val title = summary.createdListNames[listId] ?: titleOf(listId) ?: "your tasks"
+            add(count to title)
+        }
+        if (summary.events > 0) add(summary.events to "calendar")
+    }
+    if (parts.isEmpty()) return null
+    if (parts.size > 3) {
+        return "Added ${parts.sumOf { it.first }} across ${parts.size} places"
+    }
+    return "Added " + parts.joinToString(", ") { (count, title) -> "$count to $title" }
+}
 
 /**
  * Runs the Tasks API side of a voice command for both the wall and phone ViewModels, and
@@ -88,11 +139,24 @@ class VoiceCommandExecutor(
         return VoiceTarget(taskId, taskListId)
     }
 
-    suspend fun complete(target: VoiceTarget): VoiceOutcome =
-        tasks.completeTask(target.taskListId, target.taskId).toOutcome()
+    /**
+     * Completes the target. Pass the [task] itself when it is known, so a repeating task gets
+     * its next occurrence the same way a tap does ([completeWithNextCopy]). Without it the task
+     * is completed and nothing more.
+     */
+    suspend fun complete(target: VoiceTarget, task: Task? = null): Result<CompletionResult> =
+        if (task == null) {
+            tasks.completeTask(target.taskListId, target.taskId).map { CompletionResult(it) }
+        } else {
+            tasks.completeWithNextCopy(target.taskListId, task)
+        }
 
     suspend fun delete(target: VoiceTarget): VoiceOutcome =
         tasks.deleteTask(target.taskListId, target.taskId).toOutcome()
+
+    /** RESCHEDULE: sets the target's due date, or clears it when [dueDate] is null. */
+    suspend fun reschedule(target: VoiceTarget, dueDate: LocalDate?): VoiceOutcome =
+        tasks.updateTaskDueDate(target.taskListId, target.taskId, dueDate).toOutcome()
 
     /**
      * ADD: creates each task in turn, in an existing list or a new one, with its subtasks.
@@ -108,7 +172,11 @@ class VoiceCommandExecutor(
      * When not one task was created and nothing failed, the outcome is
      * [VoiceOutcome.NothingToDo], never Done: the caller must not tell the user it saved.
      */
-    suspend fun add(draft: ParsedVoiceResponse, options: VoiceAddOptions): VoiceOutcome {
+    suspend fun add(
+        draft: ParsedVoiceResponse,
+        options: VoiceAddOptions,
+        summary: VoiceAddSummary? = null,
+    ): VoiceOutcome {
         val response = draft.withNewListOfferApplied()
         var firstError: Throwable? = null
         var anyFailed = false
@@ -141,9 +209,13 @@ class VoiceCommandExecutor(
                 calendar.createEvent(
                     title = task.title,
                     startDateTime = startAt,
-                    endDateTime = startAt.plus(DEFAULT_EVENT_LENGTH)
+                    endDateTime = startAt.plus(DEFAULT_EVENT_LENGTH),
+                    calendarId = options.calendarId ?: CalendarRepository.PRIMARY_CALENDAR_ID
                 )
-                    .onSuccess { savedCount++ }
+                    .onSuccess {
+                        savedCount++
+                        summary?.let { s -> s.events++ }
+                    }
                     .onFailure {
                         recordFailure(it)
                         unsaved += task
@@ -157,6 +229,7 @@ class VoiceCommandExecutor(
                     createdLists[name] ?: tasks.createTaskList(name).fold(
                         onSuccess = { created ->
                             createdLists[name] = created.id
+                            summary?.createdListNames?.put(created.id, name)
                             created.id
                         },
                         onFailure = {
@@ -176,7 +249,10 @@ class VoiceCommandExecutor(
             if (parent == null && parentKey != null) {
                 // No such task yet: make it once, in the list chosen for the child.
                 parent = tasks.createTask(taskListId = chosenListId, title = task.sharedParentName.orEmpty().trim()).fold(
-                    onSuccess = { created -> VoiceParent(created.id, chosenListId) },
+                    onSuccess = { created ->
+                        summary?.taskSaved(chosenListId)
+                        VoiceParent(created.id, chosenListId)
+                    },
                     onFailure = {
                         recordFailure(it)
                         null
@@ -204,6 +280,7 @@ class VoiceCommandExecutor(
             createTask(listId, task, parentId)
                 .onSuccess { created ->
                     savedCount++
+                    summary?.taskSaved(listId)
                     if (parentId == null) {
                         // Later children that name this task as their parent reuse it.
                         createdParents.putIfAbsent(

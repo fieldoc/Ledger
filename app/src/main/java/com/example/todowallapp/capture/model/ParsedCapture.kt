@@ -37,5 +37,7 @@ data class CaptureCommitFailure(
 data class CaptureCommitSummary(
     val createdLists: List<String> = emptyList(),
     val createdTasksCount: Int = 0,
-    val failures: List<CaptureCommitFailure> = emptyList()
+    val failures: List<CaptureCommitFailure> = emptyList(),
+    /** What did not save, as lists ready to show again: a made list already points at its id. */
+    val unsaved: List<ParsedListDraft> = emptyList()
 )

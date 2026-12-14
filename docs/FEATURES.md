@@ -273,7 +273,7 @@
 |---------|---------|---------|
 | True black screen | Schedule or light sensor | OLED-friendly, zero light emission |
 | Sleep schedule | Configurable in Settings | e.g., 11pm–7am automatic sleep |
-| Light sensor trigger | Camera-based ambient light check | Enters sleep when room is dark |
+| Light sensor trigger | Light sensor (below 10 lux for 30 s, no input) | Dims the wall to Quiet Mode, or to Sleep inside the sleep schedule. A dark room outside the schedule does not go to true black |
 | Wake | Any encoder interaction | Instant return to Active mode |
 | Bedroom-safe | By design | Eliminates light pollution for nightstand/bedroom installations |
 

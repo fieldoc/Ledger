@@ -60,6 +60,8 @@ fun ClockHeader(
     lastSyncTime: LocalDateTime? = null,
     lastSyncSuccess: Boolean? = null,
     onSyncClick: (() -> Unit)? = null,
+    // How many minutes old the data may be before the dimmed wall says so (see staleAfterMinutes).
+    staleAfterMinutes: Int = STALE_AFTER_MINUTES,
     // Narrow screens (the wall in portrait): short date, and the sync line drops to its dot,
     // so the clock gives way before anything beside it wraps or overlaps.
     compact: Boolean = false
@@ -117,21 +119,18 @@ fun ClockHeader(
         ChronoUnit.MINUTES.between(it, currentTime)
     }
 
-    val syncText = minutesSinceSync?.let { mins ->
-        when {
-            mins < 1 -> "Synced just now"
-            mins < 30 -> "Synced ${mins}m ago"
-            mins < 60 -> "Stale: last sync ${mins}m ago"
-            else -> {
-                val hours = mins / 60
-                "Stale: last sync ${hours}h ago"
-            }
-        }
-    }
+    val syncFailed = lastSyncSuccess == false
+    val syncText = syncStatusText(minutesSinceSync, lastSyncSuccess)
+    // The dimmed wall's one line about old data. Only when the last sync failed or the data is
+    // older than staleAfterMinutes; otherwise the quiet header stays as bare as before.
+    val quietLine = if (isAmbientMode) {
+        quietStaleLine(lastSyncTime, lastSyncSuccess, currentTime, staleAfterMinutes)
+    } else null
 
     val syncTextColor by animateColorAsState(
         targetValue = when {
-            minutesSinceSync == null -> colors.textMuted
+            minutesSinceSync == null -> if (syncFailed) colors.urgencyDueToday else colors.textMuted
+            syncFailed && minutesSinceSync < 30 -> colors.urgencyDueToday
             minutesSinceSync < 10 -> colors.textMuted
             minutesSinceSync < 30 -> colors.urgencyDueSoon
             minutesSinceSync < 60 -> colors.urgencyDueToday
@@ -174,6 +173,16 @@ fun ClockHeader(
                             if (result.didOverflowWidth && !isLastDateFormat) dateFormatIndex++
                         }
                     )
+                    if (quietLine != null) {
+                        Text(
+                            text = quietLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.ambientText.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (!isAmbientMode && syncText != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -191,7 +200,7 @@ fun ClockHeader(
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (isOnline) colors.connectivityOnline else colors.urgencyOverdue)
+                                    .background(if (isOnline && !syncFailed) colors.connectivityOnline else colors.urgencyOverdue)
                             )
                             if (!compact) {
                                 Spacer(modifier = Modifier.width(6.dp))

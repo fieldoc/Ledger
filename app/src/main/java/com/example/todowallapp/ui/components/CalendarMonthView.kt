@@ -263,8 +263,10 @@ private fun CalendarDayCell(
     Box(
         modifier = modifier
             .padding(2.dp)
+            // The same coral glow and 2 dp coral edge as a focused task card or header button.
+            .wallFocusGlow(focused = isSelected && showFocus, cornerRadius = 8.dp, spread = 8.dp)
             .background(backgroundColor, shape)
-            .border(if (isSelected && showFocus) 1.5.dp else 1.dp, borderColor, shape)
+            .border(if (isSelected && showFocus) 2.dp else 1.dp, borderColor, shape)
             .clickable { onDaySelected(date) }
             .padding(horizontal = 4.dp, vertical = 4.dp)
     ) {
@@ -349,7 +351,9 @@ private fun MonthEventLine(
         Text(
             text = event.displayTitle(),
             style = MaterialTheme.typography.labelSmall,
-            color = if (event.isPromotedTask) colors.accentWarm else colors.calendarTextSecondary,
+            color = colors.calendarTextSecondary,
+            // A scheduled task reads by weight; coral and its light form are kept for focus.
+            fontWeight = if (event.isPromotedTask) FontWeight.Medium else null,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)

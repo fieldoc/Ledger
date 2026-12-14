@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -119,10 +119,12 @@ internal fun CalendarOverlayLayer(
     onPlanDayWithoutAnswer: () -> Unit,
     onCancelDayOrganizer: () -> Unit,
     onRetryDayOrganizer: () -> Unit,
+    onPlanAnywayDayOrganizer: () -> Unit,
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit,
     onSetPendingRemoveBlock: (Int?) -> Unit,
     onConfirmRemoveBlock: (Int) -> Unit,
     taskNameById: Map<String, String>,
+    plannerNotice: String?,
     // Unified voice
     voiceState: VoiceInputState,
     voicePreviewFocus: Int,
@@ -132,7 +134,8 @@ internal fun CalendarOverlayLayer(
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
-    onToggleVoiceNewList: () -> Unit
+    onToggleVoiceNewList: () -> Unit,
+    voiceDraftScrollState: ScrollState
 ) {
     val overlayColors = LocalWallColors.current
     TaskPickerOverlay(
@@ -208,13 +211,15 @@ internal fun CalendarOverlayLayer(
         onAdjust = onAdjustDayPlan,
         onCancel = onCancelDayOrganizer,
         onRetry = onRetryDayOrganizer,
+        onPlanAnyway = onPlanAnywayDayOrganizer,
         onRetryFailed = onRetryFailedDayPlanBlocks,
         onSetPendingRemove = onSetPendingRemoveBlock,
         onConfirmRemoveBlock = onConfirmRemoveBlock,
         taskNameById = taskNameById,
         onAnswerQuestion = onAnswerDayPlanQuestion,
         onPlanWithoutAnswer = onPlanDayWithoutAnswer,
-        isListening = voiceState is VoiceInputState.Listening
+        isListening = voiceState is VoiceInputState.Listening,
+        notice = plannerNotice
     )
 
     CalendarVoiceOverlay(
@@ -226,7 +231,8 @@ internal fun CalendarOverlayLayer(
         onCancelVoice = onCancelVoice,
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
-        onToggleNewList = onToggleVoiceNewList
+        onToggleNewList = onToggleVoiceNewList,
+        draftScrollState = voiceDraftScrollState
     )
 }
 
@@ -241,7 +247,8 @@ private fun CalendarVoiceOverlay(
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
-    onToggleNewList: () -> Unit
+    onToggleNewList: () -> Unit,
+    draftScrollState: ScrollState
 ) {
     val colors = LocalWallColors.current
     // Task voice overlay (when unified voice routes to task action)
@@ -270,7 +277,8 @@ private fun CalendarVoiceOverlay(
                         WaveformVisualizer(
                             amplitudeLevel = state.amplitudeLevel,
                             isActive = true,
-                            modifier = Modifier.size(200.dp)
+                            modifier = Modifier.size(200.dp),
+                            color = colors.onScrim
                         )
                         Spacer(Modifier.height(Spacing.s))
                         // Drawn straight on the scrim, so both lines use the scrim's own text colours.
@@ -303,7 +311,7 @@ private fun CalendarVoiceOverlay(
                 is VoiceInputState.Processing -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(
-                            color = LocalWallColors.current.accentPrimary,
+                            color = colors.onScrimMuted,
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(modifier = Modifier.height(Spacing.l))
@@ -344,7 +352,7 @@ private fun CalendarVoiceOverlay(
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(draftScrollState)
                             ) {
                                 response.tasks.forEach { task ->
                                     Text(

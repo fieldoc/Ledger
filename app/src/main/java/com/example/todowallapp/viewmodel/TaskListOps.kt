@@ -3,6 +3,7 @@ package com.example.todowallapp.viewmodel
 import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskFilter
+import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.TaskUrgency
@@ -44,6 +45,121 @@ internal fun keepInFlightTasks(
     return fresh.map { list ->
         list.copy(tasks = list.tasks.map { task -> localById[task.id] ?: task })
     }
+}
+
+/**
+ * One list as fetched from Google. [tasks] is null when this list's own fetch failed, which is
+ * not the same as a list with no tasks.
+ */
+internal data class FetchedList(val taskList: TaskList, val tasks: List<Task>?)
+
+/**
+ * Builds the lists to show after a sync. A list whose fetch failed keeps the tasks it had on the
+ * wall ([local]); one with no copy to keep is left out rather than shown empty, so the wall never
+ * says a folder has nothing in it when it just could not be read.
+ */
+internal fun mergeFetchedLists(
+    fetched: List<FetchedList>,
+    local: List<TaskListWithTasks>
+): List<TaskListWithTasks> {
+    val localById = local.associateBy { it.taskList.id }
+    return fetched.mapNotNull { list ->
+        val tasks = list.tasks
+        if (tasks != null) {
+            TaskListWithTasks(taskList = list.taskList, tasks = tasks)
+        } else {
+            localById[list.taskList.id]?.copy(taskList = list.taskList)
+        }
+    }
+}
+
+/**
+ * Takes out of [fresh] every task in [protectedIds] that is no longer in [local]: the user has
+ * deleted it and the delete may not have reached Google yet, or the sync fetched it before it did.
+ * A delete that failed puts the task back into [local], so it stays.
+ */
+internal fun dropRemovedTasks(
+    fresh: List<TaskListWithTasks>,
+    local: List<TaskListWithTasks>,
+    protectedIds: Set<String>
+): List<TaskListWithTasks> {
+    if (protectedIds.isEmpty()) return fresh
+    val localIds = local.asSequence().flatMap { it.tasks.asSequence() }.map { it.id }.toSet()
+    val removed = protectedIds.filterNot { it in localIds }.toSet()
+    if (removed.isEmpty()) return fresh
+    return fresh.map { list -> list.copy(tasks = list.tasks.filterNot { it.id in removed }) }
+}
+
+/**
+ * The tasks in [fresh] (server versions) in the order they have in [local]. Tasks [local] does
+ * not have follow, in their fetched order. Used while a reorder is open or saving, so a sync
+ * brings in new data without putting the tasks back where they were.
+ */
+internal fun preserveLocalOrder(fresh: List<Task>, local: List<Task>): List<Task> {
+    val freshById = fresh.associateBy { it.id }
+    val inLocalOrder = local.mapNotNull { freshById[it.id] }
+    val localIds = local.asSequence().map { it.id }.toSet()
+    return inLocalOrder + fresh.filter { it.id !in localIds }
+}
+
+/**
+ * Which tasks are marked "scheduled", with the id of their event and its start. [calendarIds] says
+ * which calendar each event is in, so a load of one calendar never clears a mark that lives in another.
+ */
+internal data class ScheduledMarks(
+    val eventIds: Map<String, String>,
+    val startTimes: Map<String, LocalDateTime>,
+    val calendarIds: Map<String, String> = emptyMap()
+)
+
+/**
+ * Updates the "scheduled" marks after a calendar load that covered [rangeStart] to [rangeEnd].
+ * Events found in the load set or replace their task's mark. A mark whose start falls inside the
+ * range but whose task has no event in the load is dropped, because that event is gone (deleted,
+ * or removed by a plan undo). A mark outside the range is kept: this load could not see it. So is
+ * a mark whose event is in another calendar than [loadedCalendarId], the one this load read.
+ * A mark with no calendar recorded counts as being in the loaded one. A null [loadedCalendarId]
+ * makes no calendar distinction.
+ */
+internal fun reconcileScheduledMarks(
+    current: ScheduledMarks,
+    loaded: ScheduledMarks,
+    rangeStart: LocalDate,
+    rangeEnd: LocalDate,
+    loadedCalendarId: String? = null
+): ScheduledMarks {
+    val eventIds = current.eventIds.toMutableMap()
+    val startTimes = current.startTimes.toMutableMap()
+    val calendarIds = current.calendarIds.toMutableMap()
+    for (taskId in current.eventIds.keys) {
+        if (taskId in loaded.eventIds) continue
+        val markCalendarId = current.calendarIds[taskId]
+        if (loadedCalendarId != null && markCalendarId != null && markCalendarId != loadedCalendarId) continue
+        val start = current.startTimes[taskId]?.toLocalDate() ?: continue
+        if (start >= rangeStart && start <= rangeEnd) {
+            eventIds.remove(taskId)
+            startTimes.remove(taskId)
+            calendarIds.remove(taskId)
+        }
+    }
+    eventIds.putAll(loaded.eventIds)
+    startTimes.putAll(loaded.startTimes)
+    calendarIds.putAll(loaded.calendarIds)
+    return ScheduledMarks(eventIds, startTimes, calendarIds)
+}
+
+/**
+ * The lists narrowed to the tasks in [matches] (the result of [filterTasks]), with lists left
+ * empty by that removed. Used so an active filter chip shows only what it names.
+ */
+internal fun narrowTaskListsToMatches(
+    lists: List<TaskListWithTasks>,
+    matches: List<Pair<Task, String>>
+): List<TaskListWithTasks> {
+    val matchIds = matches.asSequence().map { it.first.id }.toSet()
+    return lists
+        .map { list -> list.copy(tasks = list.tasks.filter { it.id in matchIds }) }
+        .filter { it.tasks.isNotEmpty() }
 }
 
 /** Sorts the tasks inside every list for display, then orders the lists themselves. */
@@ -214,14 +330,19 @@ internal fun nextQuarterHour(base: LocalDateTime): LocalDateTime {
     return if (remainder == 0) truncated else truncated.plusMinutes((15 - remainder).toLong())
 }
 
+/** The longest wait a run of failed syncs can add. A user interval longer than this is kept as is. */
+internal const val MAX_FAILURE_BACKOFF_MS = 10 * 60_000L
+
 /**
  * Wait before the next automatic sync: the user's interval doubled for each consecutive
- * failure, capped at three doublings (8x).
+ * failure (up to three doublings), but never more than [MAX_FAILURE_BACKOFF_MS], so a wall that
+ * has been offline picks up again within ten minutes of the network coming back. An interval
+ * already longer than that is not shortened.
  */
 internal fun nextAutoSyncDelayMillis(syncIntervalMinutes: Int, consecutiveFailures: Int): Long {
     val baseDelay = syncIntervalMinutes * 60_000L
     val backoffMultiplier = 1L shl consecutiveFailures.coerceAtMost(3)
-    return baseDelay * backoffMultiplier
+    return (baseDelay * backoffMultiplier).coerceAtMost(maxOf(baseDelay, MAX_FAILURE_BACKOFF_MS))
 }
 
 /**

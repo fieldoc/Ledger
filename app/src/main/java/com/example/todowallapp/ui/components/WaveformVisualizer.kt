@@ -37,9 +37,13 @@ import com.example.todowallapp.ui.theme.WallAnimations
 fun WaveformVisualizer(
     amplitudeLevel: Float,
     isActive: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Drawn on the dim behind voice capture the wall passes WallColors.onScrim, because that dim is
+    // the same in both themes and the theme's coral is nearly invisible on it in light theme.
+    color: Color? = null
 ) {
     val colors = LocalWallColors.current
+    val tint = color ?: colors.accentPrimary
     val infiniteTransition = rememberInfiniteTransition(label = "voice-pulse")
 
     // Breathing animation for inner dot
@@ -114,7 +118,7 @@ fun WaveformVisualizer(
                 val ringAlpha = (1f - normalizedProgress) * 0.10f * ringAmpBoost
 
                 drawCircle(
-                    color = colors.accentPrimary.copy(alpha = ringAlpha.coerceAtMost(0.4f)),
+                    color = tint.copy(alpha = ringAlpha.coerceAtMost(0.4f)),
                     radius = baseRadius * scale,
                     center = center,
                     style = Stroke(width = 1.dp.toPx())
@@ -125,8 +129,8 @@ fun WaveformVisualizer(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        colors.accentPrimary.copy(alpha = 0.14f + amp * 0.22f),
-                        colors.accentPrimary.copy(alpha = 0.04f + amp * 0.10f)
+                        tint.copy(alpha = 0.14f + amp * 0.22f),
+                        tint.copy(alpha = 0.04f + amp * 0.10f)
                     ),
                     center = center,
                     radius = 24.dp.toPx()
@@ -137,7 +141,7 @@ fun WaveformVisualizer(
 
             // Center dot border — brightens with voice.
             drawCircle(
-                color = colors.accentPrimary.copy(alpha = 0.35f + amp * 0.35f),
+                color = tint.copy(alpha = 0.35f + amp * 0.35f),
                 radius = 24.dp.toPx(),
                 center = center,
                 style = Stroke(width = 1.dp.toPx())
@@ -146,7 +150,7 @@ fun WaveformVisualizer(
             // Inner breathing dot (16dp baseline) — amplitude expands radius and alpha.
             val ampScale = 1f + amp * 1.4f
             drawCircle(
-                color = colors.accentPrimary.copy(
+                color = tint.copy(
                     alpha = (0.3f * breathe / 1.2f + amp * 0.4f).coerceAtMost(0.7f)
                 ),
                 radius = 8.dp.toPx() * breathe * ampScale,

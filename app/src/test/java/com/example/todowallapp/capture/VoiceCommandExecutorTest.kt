@@ -318,7 +318,7 @@ class VoiceCommandExecutorTest {
         ) { "list-of-$it" }!!
 
         assertEquals(VoiceTarget("t1", "list-of-t1"), target)
-        assertEquals(VoiceOutcome.Done, executor.complete(target))
+        assertTrue(executor.complete(target).isSuccess)
         assertEquals(VoiceOutcome.Done, executor.delete(target))
         assertEquals(listOf("list-of-t1" to "t1"), tasks.completed)
         assertEquals(listOf("list-of-t1" to "t1"), tasks.deleted)
@@ -341,8 +341,22 @@ class VoiceCommandExecutorTest {
         tasks.failComplete = IOException("complete")
         tasks.failDelete = IOException("delete")
 
-        assertEquals(VoiceOutcome.Failed(tasks.failComplete), executor.complete(target))
+        assertSame(tasks.failComplete, executor.complete(target).exceptionOrNull())
         assertEquals(VoiceOutcome.Failed(tasks.failDelete), executor.delete(target))
+    }
+
+    @Test
+    fun `reschedule sets the due date of the target and reports a failure`() = runTest {
+        val target = VoiceTarget("t1", "work")
+        val friday = LocalDate.parse("2026-12-18")
+
+        assertEquals(VoiceOutcome.Done, executor.reschedule(target, friday))
+        assertEquals(listOf(Triple("work", "t1", friday)), tasks.dueDateUpdates)
+        assertEquals("Moved to Fri Dec 18", voiceRescheduleMessage(friday))
+        assertEquals("Due date cleared", voiceRescheduleMessage(null))
+
+        tasks.failUpdateDueDate = IOException("offline")
+        assertEquals(VoiceOutcome.Failed(tasks.failUpdateDueDate), executor.reschedule(target, friday))
     }
 
     @Test
@@ -412,6 +426,64 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
+    fun `the summary says where each saved item went`() = runTest {
+        val summary = VoiceAddSummary()
+
+        calendarExecutor.add(
+            response(
+                VoiceIntent.ADD,
+                item("Milk", targetListId = "work"),
+                item("Eggs", targetListId = "work"),
+                item("Call mom"),
+                timed("Dentist")
+            ),
+            options().copy(calendarAvailable = true),
+            summary
+        )
+
+        val titles = mapOf("work" to "Errands", "default" to "Home")
+        assertEquals("Added 2 to Errands, 1 to Home, 1 to calendar", voiceAddMessage(summary) { titles[it] })
+    }
+
+    @Test
+    fun `the summary counts a new list by its name and leaves out what failed`() = runTest {
+        val summary = VoiceAddSummary()
+        tasks.failCreateTask = IOException("offline")
+
+        executor.add(response(VoiceIntent.ADD, item("Milk", newListName = "Camping")), options(), summary)
+        assertNull(voiceAddMessage(summary) { null })
+
+        tasks.failCreateTask = null
+        executor.add(response(VoiceIntent.ADD, item("Tent", newListName = "Camping")), options(), summary)
+        assertEquals("Added 1 to Camping", voiceAddMessage(summary) { null })
+    }
+
+    @Test
+    fun `the message is shortened when items went to more than three places`() {
+        val summary = VoiceAddSummary().apply {
+            tasksPerList["a"] = 2
+            tasksPerList["b"] = 1
+            tasksPerList["c"] = 1
+            events = 1
+        }
+        assertEquals("Added 5 across 4 places", voiceAddMessage(summary) { it })
+    }
+
+    @Test
+    fun `an event goes to the calendar in the options, and to primary when none is given`() = runTest {
+        calendarExecutor.add(
+            response(VoiceIntent.ADD, timed("Dentist")),
+            options().copy(calendarAvailable = true, calendarId = "wall-cal")
+        )
+        calendarExecutor.add(
+            response(VoiceIntent.ADD, timed("Haircut")),
+            options().copy(calendarAvailable = true)
+        )
+
+        assertEquals(listOf("wall-cal", "primary"), calendar.created.map { it.calendarId })
+    }
+
+    @Test
     fun `without calendar access a timed item is saved as a task that keeps its time`() = runTest {
         val outcome = calendarExecutor.add(
             response(VoiceIntent.ADD, timed("Driftwood bar with Austin and Nathan")),
@@ -448,7 +520,12 @@ class VoiceCommandExecutorTest {
     }
 
     private class FakeCalendarRepository : CalendarRepository {
-        data class Created(val title: String, val start: LocalDateTime, val end: LocalDateTime)
+        data class Created(
+            val title: String,
+            val start: LocalDateTime,
+            val end: LocalDateTime,
+            val calendarId: String = "primary"
+        )
 
         val created = mutableListOf<Created>()
         var failCreate: Throwable? = null
@@ -478,7 +555,7 @@ class VoiceCommandExecutorTest {
             description: String?
         ): Result<CalendarEvent> {
             failCreate?.let { return Result.failure(it) }
-            created += Created(title, startDateTime, endDateTime)
+            created += Created(title, startDateTime, endDateTime, calendarId)
             return Result.success(CalendarEvent(id = "e${created.size}", title = title))
         }
 
@@ -549,6 +626,8 @@ class VoiceCommandExecutorTest {
         val deleted = mutableListOf<Pair<String, String>>()
         var failCreateList: Throwable? = null
         var failCreateTask: Throwable? = null
+        var failUpdateDueDate: Throwable? = null
+        val dueDateUpdates = mutableListOf<Triple<String, String, LocalDate?>>()
         var failComplete: Throwable? = null
         var failDelete: Throwable? = null
 
@@ -572,7 +651,11 @@ class VoiceCommandExecutorTest {
             taskListId: String,
             taskId: String,
             dueDate: LocalDate?
-        ): Result<Task> = Result.success(Task(id = taskId, title = ""))
+        ): Result<Task> {
+            failUpdateDueDate?.let { return Result.failure(it) }
+            dueDateUpdates += Triple(taskListId, taskId, dueDate)
+            return Result.success(Task(id = taskId, title = ""))
+        }
 
         override suspend fun deleteTask(taskListId: String, taskId: String): Result<Unit> {
             failDelete?.let { return Result.failure(it) }

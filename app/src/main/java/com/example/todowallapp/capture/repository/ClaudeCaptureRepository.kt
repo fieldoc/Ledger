@@ -54,9 +54,13 @@ class ClaudeCaptureRepository(
         private const val TAG_GROUNDING = "ClaudeGrounding"
         const val DAY_PLAN_MODEL = CLAUDE_MODEL_PRIMARY
 
+        /** Intents whose `parentTaskId` is the parent of a new task, not the task acted on. */
+        private val PARENT_ID_INTENTS = setOf(VoiceIntent.ADD, VoiceIntent.AMEND)
+
         /**
          * Day plans can take about 12 s with thinking on, so the read timeout leaves plenty of room.
-         * The day organizer gives up on its own after 60 s.
+         * The day organizer gives up after 60 s: the wait ends there and the request is closed, so the
+         * 90 s read timeout only matters to a caller with no time limit of its own.
          */
         private val DAY_PLAN_CONFIG = ClaudeRequestConfig(
             model = DAY_PLAN_MODEL,
@@ -617,7 +621,25 @@ class ClaudeCaptureRepository(
 
     // ── Response parsers ──────────────────────────────────────────────
 
+    /**
+     * Reads a voice reply. Text that is not the JSON object asked for is a [ClaudeError.BadResponse],
+     * like a reply that stopped on max_tokens, so the user reads "Claude sent something
+     * unexpected" and not "Couldn't reach Claude".
+     */
     private fun parseVoiceResponseJson(
+        rawJson: String,
+        rawTranscript: String,
+        existingLists: List<ExistingListRef>,
+        existingTasks: List<ExistingTaskRef>
+    ): ParsedVoiceResponse = try {
+        readVoiceResponseJson(rawJson, rawTranscript, existingLists, existingTasks)
+    } catch (e: ClaudeError) {
+        throw e
+    } catch (e: RuntimeException) {
+        throw ClaudeError.BadResponse("Voice reply was not usable JSON: ${e.message}")
+    }
+
+    private fun readVoiceResponseJson(
         rawJson: String,
         rawTranscript: String,
         existingLists: List<ExistingListRef>,
@@ -652,8 +674,15 @@ class ClaudeCaptureRepository(
                 val targetListId = obj.stringValue("targetListId")
                     ?.takeIf { candidateId -> existingLists.any { it.id == candidateId } }
                 val newListName = obj.stringValue("newListName")
+                // For add and amend this id is the parent of a new task, and Google Tasks has
+                // only one level, so a subtask is no use there. For the other intents it is the
+                // task acted on, and a subtask is a fair target.
                 val parentTaskId = obj.stringValue("parentTaskId")
-                    ?.takeIf { pId -> existingTasks.any { it.id == pId } }
+                    ?.takeIf { pId ->
+                        existingTasks.any {
+                            it.id == pId && (it.parentId == null || intent !in PARENT_ID_INTENTS)
+                        }
+                    }
                 val confidence = try {
                     obj.get("confidence")?.asFloat ?: 0.5f
                 } catch (e: Exception) {

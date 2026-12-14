@@ -32,7 +32,7 @@ internal const val AMBIENT_MODE_THRESHOLD_MS = 30_000L
 /** Below this many lux the room counts as dark. */
 internal const val AMBIENT_LOW_LIGHT_LUX = 10f
 
-/** How often a QUIET wall re-checks whether the sleep schedule has started. */
+/** How often a dimmed wall re-checks whether the sleep schedule has started or ended. */
 private const val SLEEP_SCHEDULE_CHECK_MS = 60_000L
 
 /**
@@ -40,6 +40,17 @@ private const val SLEEP_SCHEDULE_CHECK_MS = 60_000L
  */
 private fun restingTier(inSleepSchedule: Boolean): AmbientTier =
     if (inSleepSchedule) AmbientTier.SLEEP else AmbientTier.QUIET
+
+/**
+ * What the once-a-minute schedule check does to a dimmed wall: QUIET goes to SLEEP when the sleep
+ * hours start, and SLEEP goes back to QUIET when they end, so the next tasks are on show again at
+ * the start of the day without anyone touching the encoder. ACTIVE is never changed here.
+ */
+internal fun tierAfterScheduleCheck(tier: AmbientTier, inSleepSchedule: Boolean): AmbientTier = when {
+    tier == AmbientTier.QUIET && inSleepSchedule -> AmbientTier.SLEEP
+    tier == AmbientTier.SLEEP && !inSleepSchedule -> AmbientTier.QUIET
+    else -> tier
+}
 
 /**
  * The tier the light sensor asks for, given the current reading. This describes the move out of
@@ -103,6 +114,13 @@ internal const val WALL_CALENDAR_PAGE = 1
  * input and have no reason here, so they cannot restart it.
  */
 internal enum class WallIdleReset { TASKS_INPUT, CALENDAR_KEY, CALENDAR_TOUCH, PAGE_CHANGE }
+
+/**
+ * How long after an input that woke the dimmed wall every further key-down is swallowed, so the
+ * rest of the same gesture (the other detents of a turn, the second click of a double-click)
+ * cannot act on something the owner could not see. Both pages use it.
+ */
+internal const val WALL_WAKE_GUARD_MS = 400L
 
 /** What a key-down on the calendar page does. */
 internal enum class WallKeyDecision {
@@ -220,14 +238,13 @@ internal fun AmbientTierEffects(
         )
     }
 
-    // Periodic sleep schedule check, skipped while an overlay is open.
+    // Periodic sleep schedule check (start and end of the sleep hours), skipped while an overlay is open.
     LaunchedEffect(sleepStartHour, sleepEndHour, isAnyOverlayOpen) {
         if (isAnyOverlayOpen) return@LaunchedEffect
         while (true) {
             delay(SLEEP_SCHEDULE_CHECK_MS)
-            if (state.tier == AmbientTier.QUIET && isInSleepSchedule(sleepStartHour, sleepEndHour)) {
-                state.tier = AmbientTier.SLEEP
-            }
+            val next = tierAfterScheduleCheck(state.tier, isInSleepSchedule(sleepStartHour, sleepEndHour))
+            if (next != state.tier) state.tier = next
         }
     }
 

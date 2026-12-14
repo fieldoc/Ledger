@@ -8,11 +8,17 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.buildVoiceAddOptions
+import com.example.todowallapp.capture.openVoiceCommandRefs
+import com.example.todowallapp.capture.voiceRescheduleMessage
 import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.auth.AuthManager
+import com.example.todowallapp.capture.CalendarReadFailed
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.deletePlanEvents
 import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.capture.completeWithNextCopy
+import com.example.todowallapp.capture.undoCompletionWithCopy
 import com.example.todowallapp.capture.plannerEventLines
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.repository.WallSettingsRepository
@@ -28,6 +34,8 @@ import com.example.todowallapp.capture.repository.CaptureCommitOrchestrator
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.capture.VoiceAddOptions
+import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
 import com.example.todowallapp.capture.repository.PendingCaptureStore
 import com.example.todowallapp.capture.repository.TaskCommitGateway
@@ -52,6 +60,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 data class PhoneCaptureUiState(
     val sessionReady: Boolean = false,
@@ -71,6 +80,11 @@ data class PhoneCaptureUiState(
     val undoTask: Task? = null,
     /** When the task lists last loaded successfully (epoch ms), or null before the first sync. */
     val lastSyncedAtMillis: Long? = null,
+    /** The last refresh did not load every list, so what shows may be older than "Updated" says. */
+    val lastSyncFailed: Boolean = false,
+    /** The hour the day planner starts scheduling at, and the hour it stops. Device settings. */
+    val wakeHour: Int = 7,
+    val sleepHour: Int = 23,
     /** The day planner's sheet is open. */
     val showDayPlanSheet: Boolean = false,
     /** The planner sheet is asking for calendar access before it can plan. */
@@ -80,7 +94,24 @@ data class PhoneCaptureUiState(
     /** Today's events from the primary calendar; empty without calendar access. */
     val todayEvents: List<CalendarEvent> = emptyList(),
     /** How many events an accepted day plan wrote, while its 8-second undo is open. */
-    val planUndoCount: Int? = null
+    val planUndoCount: Int? = null,
+    /** Set when an undo could not remove every event: what happened, offered with Try again for 8 seconds. */
+    val planUndoRetryMessage: String? = null
+)
+
+/**
+ * The state after signing out: nothing from the old session, but the saved scans waiting to retry,
+ * whether a Claude key is set and the day planner's hours belong to the device, so they stay.
+ */
+internal fun phoneStateAfterSignOut(
+    current: PhoneCaptureUiState,
+    claudeKeyPresent: Boolean
+): PhoneCaptureUiState = PhoneCaptureUiState(
+    sessionReady = false,
+    pendingCaptures = current.pendingCaptures,
+    claudeKeyPresent = claudeKeyPresent,
+    wakeHour = current.wakeHour,
+    sleepHour = current.sleepHour
 )
 
 class PhoneCaptureViewModel(
@@ -112,7 +143,7 @@ class PhoneCaptureViewModel(
     private var activePendingCaptureId: String? = null
 
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
-        voiceCaptureManager, claudeRepository, claudeKeyStore
+        voiceCaptureManager, claudeRepository, claudeKeyStore, onPhone = true
     )
 
     /** The shared day planner, the same one the wall drives. */
@@ -126,7 +157,12 @@ class PhoneCaptureViewModel(
     /** Words that asked for a plan before calendar access was granted, planned once it is. */
     private var pendingPlanTranscript: String? = null
 
-    private data class PhonePlanUndo(val eventIds: List<String>, val calendarId: String)
+    private data class PhonePlanUndo(
+        val eventIds: List<String>,
+        val calendarId: String,
+        /** The one try-again offer after an undo that left some events behind. */
+        val isRetry: Boolean = false
+    )
     private var planUndo: PhonePlanUndo? = null
     private var planUndoTimeoutJob: Job? = null
 
@@ -134,8 +170,15 @@ class PhoneCaptureViewModel(
     private var wakeHour = 7
     private var sleepHour = 23
 
-    private data class PhoneUndoState(val task: Task, val taskListId: String)
+    /** [nextCopyId] is the next occurrence the completion made for a repeating task, so Undo can delete it. */
+    private data class PhoneUndoState(val task: Task, val taskListId: String, val nextCopyId: String? = null)
     private val _undoState = MutableStateFlow<PhoneUndoState?>(null)
+    // Saves for one task run in order, so a quick second tap cannot race the first.
+    private val taskSaves = KeyedMutex()
+    // The wall's protection, on the phone: a task with a save in flight is not drawn over by a
+    // refresh, and only the newest refresh writes its answer.
+    private val inFlightChanges = InFlightChanges()
+    private val loadGate = LatestRequestGate()
     private var undoTimeoutJob: Job? = null
 
     private val commitOrchestrator = CaptureCommitOrchestrator(
@@ -177,6 +220,7 @@ class PhoneCaptureViewModel(
                 sleepHour = settings.sleepStartHour
                 voiceParsingCoordinator.wakeHour = wakeHour
                 voiceParsingCoordinator.sleepHour = sleepHour
+                _uiState.update { it.copy(wakeHour = wakeHour, sleepHour = sleepHour) }
             }
         }
         // "Plan my day ..." said into the voice sheet goes straight to the planner, with no
@@ -191,6 +235,24 @@ class PhoneCaptureViewModel(
                     closeVoiceSheet()
                     startPlanFromTranscript(transcript)
                 }
+                // The planner borrowed the recognizer for one listen. However that listen ends
+                // without an answer (a silent minute, a stop with nothing heard, the time limit),
+                // it is handed back, so the next voice capture reaches the parser.
+                if (plannerHasRecognizer) {
+                    // The state as it is now, not the one this pass was woken for.
+                    val now = voiceCaptureManager.state.value
+                    when (plannerListenEnd(now, planWaiting = dayPlanIsWaitingOnUser())) {
+                        PlannerListenEnd.KEEP_WAITING -> Unit
+                        PlannerListenEnd.HAND_BACK -> returnRecognizerToVoiceParser()
+                        PlannerListenEnd.HAND_BACK_AND_RETURN_TO_PLAN -> {
+                            returnRecognizerToVoiceParser()
+                            voiceCaptureManager.resetToIdle()
+                            _uiState.update {
+                                it.copy(dayPlanNotice = (now as? VoiceInputState.Error)?.message)
+                            }
+                        }
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -198,6 +260,21 @@ class PhoneCaptureViewModel(
                 _uiState.update { it.copy(dayPlanNotice = message) }
             }
         }
+    }
+
+    /** True while the day planner has the recognizer's result pointed at itself. */
+    private var plannerHasRecognizer = false
+
+    /** Hands the recognizer back to the voice parser after the day planner borrowed it. */
+    private fun returnRecognizerToVoiceParser() {
+        plannerHasRecognizer = false
+        configureVoiceParsing()
+    }
+
+    /** A plan to accept or a question to answer is on the sheet, so a failed listen returns to it. */
+    private fun dayPlanIsWaitingOnUser(): Boolean {
+        val state = dayOrganizerCoordinator.state.value
+        return state is DayOrganizerState.PlanReady || state is DayOrganizerState.AwaitingAnswer
     }
 
     /** Points the recognizer's result at the voice parser. The day planner borrows it while it listens. */
@@ -209,23 +286,52 @@ class PhoneCaptureViewModel(
                     ExistingListRef(id = listWithTasks.taskList.id, title = listWithTasks.taskList.title)
                 }
             },
-            taskProvider = { openVoiceTaskRefs(_uiState.value.taskLists) },
+            taskProvider = { openVoiceCommandRefs(_uiState.value.taskLists) },
             listIdValidator = ::resolveKnownTaskListId
         )
     }
 
+    /**
+     * The wall's view model sets "loading" every time it signs in again, including when calendar
+     * access is granted from a draft or the planner. That only pauses refreshing here: an open
+     * sheet, its draft and the lists on screen stay. [clearSession] is what drops them, on sign-out.
+     */
     fun setSessionReady(isReady: Boolean) {
         if (_uiState.value.sessionReady == isReady) return
         _uiState.value = _uiState.value.copy(sessionReady = isReady)
         if (isReady) {
             refreshTaskLists()
-        } else {
-            _uiState.value = PhoneCaptureUiState(
-                sessionReady = false,
-                pendingCaptures = _uiState.value.pendingCaptures,
-                claudeKeyPresent = claudeKeyStore.hasApiKey()
-            )
+            // A plan that was waiting on calendar access carries on now the load is done.
+            resumePlanAfterCalendarGrant()
         }
+    }
+
+    /**
+     * Sets the hours the day planner schedules between, from the Settings tab. Saved in the same
+     * place the wall's settings use, and used by the next plan and the next voice command.
+     */
+    fun updateDayHours(wake: Int, sleep: Int) {
+        wakeHour = wake
+        sleepHour = sleep
+        voiceParsingCoordinator.wakeHour = wake
+        voiceParsingCoordinator.sleepHour = sleep
+        _uiState.update { it.copy(wakeHour = wake, sleepHour = sleep) }
+        viewModelScope.launch {
+            suspendRunCatching { wallSettingsRepository.setSleepSchedule(startHour = sleep, endHour = wake) }
+        }
+    }
+
+    /** One short line in the snackbar, for a result that has no screen of its own (a cancelled grant). */
+    fun showInfoMessage(message: String) {
+        _uiState.update { it.copy(infoMessage = message) }
+    }
+
+    /** Signed out: forgets the lists, any open sheet and anything half-done. */
+    fun clearSession() {
+        _uiState.value = phoneStateAfterSignOut(
+            current = _uiState.value,
+            claudeKeyPresent = claudeKeyStore.hasApiKey()
+        )
     }
 
     fun refreshTaskLists() {
@@ -233,25 +339,7 @@ class PhoneCaptureViewModel(
         refreshTodaySchedule()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            val result = loadTaskLists()
-            result.fold(
-                onSuccess = { loaded ->
-                    _uiState.value = _uiState.value.copy(
-                        taskLists = loaded,
-                        isLoading = false,
-                        isSyncing = false,
-                        claudeKeyPresent = claudeKeyStore.hasApiKey(),
-                        lastSyncedAtMillis = System.currentTimeMillis()
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isSyncing = false,
-                        error = "Failed to load tasks: ${error.message ?: error.javaClass.simpleName}"
-                    )
-                }
-            )
+            applyTaskLoad(loadTaskLists())
         }
     }
 
@@ -260,26 +348,67 @@ class PhoneCaptureViewModel(
         refreshTodaySchedule()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSyncing = true, error = null)
-            val result = loadTaskLists()
-            result.fold(
-                onSuccess = { loaded ->
-                    _uiState.value = _uiState.value.copy(
-                        taskLists = loaded,
-                        isSyncing = false,
-                        claudeKeyPresent = claudeKeyStore.hasApiKey(),
-                        lastSyncedAtMillis = System.currentTimeMillis()
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isSyncing = false,
-                        error = "Failed to refresh tasks: ${error.message ?: error.javaClass.simpleName}"
-                    )
-                }
-            )
+            applyTaskLoad(loadTaskLists())
         }
     }
 
+    /**
+     * The refresh the phone does by itself, on returning to the app and at the sync interval while
+     * it is in front. Skipped while another is running or if the last good one was under
+     * [minGapMillis] ago. It shows no spinner and no error card: a failure only leaves the quiet
+     * "Couldn't update" line on Today.
+     */
+    fun refreshInBackground(minGapMillis: Long) {
+        val state = _uiState.value
+        val busy = state.isLoading || state.isSyncing
+        if (!state.sessionReady) return
+        if (!shouldRefreshNow(state.lastSyncedAtMillis, System.currentTimeMillis(), minGapMillis, busy)) return
+        refreshTodaySchedule()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSyncing = true)
+            applyTaskLoad(loadTaskLists())
+        }
+    }
+
+    /**
+     * Shows a finished load. The time "Updated" counts from moves only when every list loaded; a
+     * list that failed keeps its last tasks, and the quiet line on Today says the data is older.
+     * A null answer was overtaken by a newer refresh, which will write instead, so nothing is drawn.
+     */
+    private fun applyTaskLoad(result: Result<PhoneTaskLoad?>) {
+        result.fold(
+            onSuccess = { load ->
+                if (load == null) return@fold
+                _uiState.update {
+                    it.copy(
+                        taskLists = load.lists,
+                        isLoading = false,
+                        isSyncing = false,
+                        claudeKeyPresent = claudeKeyStore.hasApiKey(),
+                        lastSyncedAtMillis = if (load.allLoaded) System.currentTimeMillis() else it.lastSyncedAtMillis,
+                        lastSyncFailed = !load.allLoaded
+                    )
+                }
+            },
+            onFailure = {
+                _uiState.update {
+                    it.copy(isLoading = false, isSyncing = false, lastSyncFailed = true)
+                }
+            }
+        )
+    }
+
+    /** Draws [update] applied to the task with [taskId] now, without waiting for Google. */
+    private fun showTask(taskId: String, update: (Task) -> Task) {
+        val lists = updateTaskAcrossLists(_uiState.value.taskLists, taskId, LocalDate.now(), update) ?: return
+        _uiState.value = _uiState.value.copy(taskLists = lists)
+    }
+
+    /**
+     * Ticks or unticks [task]. The screen changes at once and goes back, with a message, if
+     * Google does not accept it. Saves for one task run in order, so a quick second tap cannot
+     * race the first.
+     */
     fun toggleTaskCompletion(task: Task) {
         val taskListId = _uiState.value.taskLists
             .firstOrNull { list -> list.tasks.any { it.id == task.id } }
@@ -288,18 +417,35 @@ class PhoneCaptureViewModel(
             ?: return
 
         val isCompleting = !task.isCompleted
+        // Until the save returns, a refresh must not draw the old state back over the tick.
+        inFlightChanges.begin(task.id)
+        showTask(task.id) {
+            if (isCompleting) it.copy(isCompleted = true, completedAt = LocalDateTime.now())
+            else it.copy(isCompleted = false, completedAt = null)
+        }
 
         viewModelScope.launch {
-            val result = if (task.isCompleted) {
-                tasksRepository.uncompleteTask(taskListId, task.id)
-            } else {
-                tasksRepository.completeTask(taskListId, task.id)
-            }
-
-            result.fold(
-                onSuccess = {
-                    if (isCompleting) {
-                        _undoState.value = PhoneUndoState(task, taskListId)
+            taskSaves.withLock(task.id) {
+                if (!isCompleting) {
+                    val reopened = tasksRepository.uncompleteTask(taskListId, task.id)
+                    inFlightChanges.end(task.id)
+                    reopened.fold(
+                        onSuccess = { refreshTaskListsWithIndicator() },
+                        onFailure = {
+                            showTask(task.id) { task }
+                            _uiState.value = _uiState.value.copy(
+                                infoMessage = "Couldn't reopen \"${task.title}\". Check the connection and try again."
+                            )
+                        }
+                    )
+                    return@withLock
+                }
+                // The one shared step: completes the task and makes the next occurrence of a repeating one.
+                val completed = tasksRepository.completeWithNextCopy(taskListId, task)
+                inFlightChanges.end(task.id)
+                completed.fold(
+                    onSuccess = { completion ->
+                        _undoState.value = PhoneUndoState(task, taskListId, completion.nextCopy?.id)
                         _uiState.value = _uiState.value.copy(undoTask = task)
                         undoTimeoutJob?.cancel()
                         undoTimeoutJob = viewModelScope.launch {
@@ -307,26 +453,60 @@ class PhoneCaptureViewModel(
                             _undoState.value = null
                             _uiState.value = _uiState.value.copy(undoTask = null)
                         }
+                        if (completion.nextCopyError != null) {
+                            _uiState.value = _uiState.value.copy(infoMessage = nextCopyFailedMessage(task))
+                        }
+                        refreshTaskListsWithIndicator()
+                    },
+                    onFailure = {
+                        showTask(task.id) { task }
+                        _uiState.value = _uiState.value.copy(
+                            infoMessage = "Couldn't mark \"${task.title}\" done. Check the connection and try again."
+                        )
                     }
-                    refreshTaskListsWithIndicator()
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        error = "Failed to update task: ${error.message ?: error.javaClass.simpleName}"
-                    )
-                }
-            )
+                )
+            }
         }
     }
+
+    private fun nextCopyFailedMessage(task: Task) =
+        "Marked done, but couldn't make the next \"${task.title}\". It won't come back on its own."
 
     fun undoCompletion() {
         val undo = _undoState.value ?: return
         undoTimeoutJob?.cancel()
         _undoState.value = null
         _uiState.value = _uiState.value.copy(undoTask = null)
+        // What is on screen now, so a failed undo can put exactly that back.
+        val stillDone = _uiState.value.taskLists.asSequence()
+            .flatMap { it.tasks.asSequence() }
+            .firstOrNull { it.id == undo.task.id && it.isCompleted }
+            ?: undo.task.copy(isCompleted = true, completedAt = LocalDateTime.now())
+        inFlightChanges.begin(undo.task.id)
+        showTask(undo.task.id) { undo.task }
         viewModelScope.launch {
-            tasksRepository.uncompleteTask(undo.taskListId, undo.task.id)
-            refreshTaskListsWithIndicator()
+            taskSaves.withLock(undo.task.id) {
+                // Puts the task back and deletes the next occurrence its completion made.
+                val undoResult = tasksRepository.undoCompletionWithCopy(undo.taskListId, undo.task.id, undo.nextCopyId)
+                inFlightChanges.end(undo.task.id)
+                undoResult.fold(
+                    onSuccess = { undone ->
+                        if (undone.nextCopyError != null) {
+                            _uiState.value = _uiState.value.copy(
+                                infoMessage = "Undone, but the next \"${undo.task.title}\" is still there. Delete it by hand."
+                            )
+                        }
+                    },
+                    onFailure = {
+                        // Google still has it done, so the screen shows it done.
+                        showTask(undo.task.id) { stillDone }
+                        _uiState.value = _uiState.value.copy(
+                            infoMessage = "Couldn't undo that. \"${undo.task.title}\" is still marked done."
+                        )
+                    }
+                )
+                refreshTaskListsWithIndicator()
+            }
         }
     }
 
@@ -337,6 +517,11 @@ class PhoneCaptureViewModel(
                 ?.taskList?.id ?: return@launch
             tasksRepository.deleteTask(taskListId, task.id).onSuccess {
                 refreshTaskListsWithIndicator()
+            }.onFailure {
+                // Shown as a snackbar, so it appears on whichever tab the delete was made from.
+                _uiState.value = _uiState.value.copy(
+                    infoMessage = "Couldn't delete \"${task.title}\". Check the connection and try again."
+                )
             }
         }
     }
@@ -358,6 +543,8 @@ class PhoneCaptureViewModel(
             return
         }
         _uiState.value = _uiState.value.copy(showVoiceSheet = true)
+        // Whatever the day planner borrowed last time goes back before a normal capture starts.
+        returnRecognizerToVoiceParser()
         // Immediately start listening — no redundant "Start Listening" tap
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
@@ -365,6 +552,7 @@ class PhoneCaptureViewModel(
     }
 
     fun hideVoiceSheet() {
+        abandonRunningVoiceSave()
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
         voiceCaptureManager.cancel()
@@ -390,12 +578,26 @@ class PhoneCaptureViewModel(
     }
 
     fun cancelVoiceInput() {
+        abandonRunningVoiceSave()
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
         voiceCaptureManager.cancel()
     }
 
+    /**
+     * The app left the screen while the phone was listening. Ends the session at once, which
+     * also unmutes the ringer, alarm and notification streams, and gives the recognizer back to
+     * the voice parser in case the day planner had borrowed it.
+     */
+    fun cancelListeningWhenAppStops() {
+        if (voiceCaptureManager.state.value !is VoiceInputState.Listening) return
+        cancelVoiceInput()
+        returnRecognizerToVoiceParser()
+    }
+
     fun dismissVoiceError() {
+        // A Retry may still be parsing; without this its draft would appear after the dismiss.
+        voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
         voiceCaptureManager.resetToIdle()
     }
@@ -418,82 +620,156 @@ class PhoneCaptureViewModel(
         // Leave Preview before the first API call, so a second tap cannot save everything twice.
         voiceCaptureManager.setProcessing()
 
+        voiceSaveRunning = true
+        voiceSaveAbandoned = false
         viewModelScope.launch {
-            when (response.intent) {
-                VoiceIntent.ADD -> {
-                    when (val outcome = voiceCommandExecutor.add(response, addOptions)) {
-                        VoiceOutcome.Done -> finishVoiceCommand()
-                        VoiceOutcome.NothingToDo -> voiceCaptureManager.setError(
-                            "Nothing was saved — your task lists haven't loaded yet"
-                        )
-                        is VoiceOutcome.Failed -> {
-                            if (outcome.unsaved.isEmpty()) {
-                                // Every task saved; only a new list could not be made.
-                                finishVoiceCommand()
-                            } else {
-                                // Put the unsaved tasks back on the card so the next tap
-                                // retries just those.
-                                refreshTaskListsWithIndicator()
-                                val total = response.tasks.count { it.title.isNotBlank() }
-                                voiceCaptureManager.showPreview(
-                                    response.copy(
-                                        tasks = outcome.unsaved,
-                                        clarification = "Couldn't save ${outcome.unsaved.size} of $total — tap to try again"
-                                    )
-                                )
+            try {
+                runVoiceSave(response, addOptions)
+            } finally {
+                voiceSaveRunning = false
+                voiceSaveAbandoned = false
+            }
+        }
+    }
+
+    /**
+     * True while a confirmed voice command is being saved. A save cannot be stopped half way
+     * (what Google already has cannot be taken back), so Cancel or a swipe during it only marks
+     * it [voiceSaveAbandoned]: it finishes, and says how it went in a snackbar, or opens a draft of
+     * what did not save, instead of acting on a sheet he has already left.
+     */
+    private var voiceSaveRunning = false
+    private var voiceSaveAbandoned = false
+
+    private fun abandonRunningVoiceSave() {
+        if (voiceSaveRunning) voiceSaveAbandoned = true
+    }
+
+    /** The command saved: closes the sheet, or says so in a snackbar if he left it during the save. */
+    private fun finishVoiceSave(response: ParsedVoiceResponse) {
+        if (!voiceSaveAbandoned) {
+            finishVoiceCommand()
+            return
+        }
+        refreshTaskListsWithIndicator()
+        val message = voiceFinishedAfterCancelMessage(response.intent, response.tasks.firstOrNull()?.dueDate)
+        // A warning already waiting (the next copy of a repeating task) is the more useful line.
+        _uiState.update { if (it.infoMessage == null) it.copy(infoMessage = message) else it }
+    }
+
+    /** The command failed: an error on the sheet, or a snackbar if he left the sheet during the save. */
+    private fun voiceSaveFailed(message: String) {
+        if (!voiceSaveAbandoned) {
+            voiceCaptureManager.setError(message)
+        } else {
+            _uiState.update { it.copy(infoMessage = message) }
+        }
+    }
+
+    private suspend fun runVoiceSave(response: ParsedVoiceResponse, addOptions: VoiceAddOptions) {
+        when (response.intent) {
+            VoiceIntent.ADD -> {
+                when (val outcome = voiceCommandExecutor.add(response, addOptions)) {
+                    VoiceOutcome.Done -> finishVoiceSave(response)
+                    VoiceOutcome.NothingToDo -> voiceSaveFailed(
+                        "Nothing was saved — your task lists haven't loaded yet"
+                    )
+                    is VoiceOutcome.Failed -> {
+                        if (outcome.unsaved.isEmpty()) {
+                            // Every task saved; only a new list could not be made.
+                            finishVoiceSave(response)
+                        } else {
+                            // The unsaved tasks come back as a draft, so the next tap retries
+                            // just those. Where depends on whether he is still on the sheet.
+                            refreshTaskListsWithIndicator()
+                            val total = response.tasks.count { it.title.isNotBlank() }
+                            val retryDraft = response.copy(
+                                tasks = outcome.unsaved,
+                                clarification = "Couldn't save ${outcome.unsaved.size} of $total — tap to try again"
+                            )
+                            when (placeUnsavedVoiceItems(voiceSaveAbandoned, voiceCaptureManager.state.value)) {
+                                UnsavedPlacement.STAY_ON_SHEET -> voiceCaptureManager.showPreview(retryDraft)
+                                UnsavedPlacement.REOPEN_DRAFT -> {
+                                    _uiState.update { it.copy(showVoiceSheet = true) }
+                                    voiceCaptureManager.showPreview(retryDraft)
+                                }
+                                UnsavedPlacement.SNACKBAR -> _uiState.update {
+                                    it.copy(infoMessage = voiceUnsavedMessage(outcome.unsaved.map { task -> task.title }, total))
+                                }
                             }
                         }
                     }
                 }
+            }
 
-                VoiceIntent.COMPLETE -> {
-                    val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
-                        ?: run {
-                            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
-                            return@launch
+            VoiceIntent.COMPLETE -> {
+                val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                    ?: run {
+                        voiceSaveFailed("Couldn't tell which task you meant — try its name again")
+                        return
+                    }
+                val task = _uiState.value.taskLists.asSequence()
+                    .flatMap { it.tasks.asSequence() }
+                    .firstOrNull { it.id == target.taskId }
+                voiceCommandExecutor.complete(target, task).fold(
+                    onSuccess = { completion ->
+                        if (completion.nextCopyError != null && task != null) {
+                            _uiState.value = _uiState.value.copy(infoMessage = nextCopyFailedMessage(task))
                         }
-                    when (voiceCommandExecutor.complete(target)) {
-                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to complete task")
-                        else -> finishVoiceCommand()
+                        finishVoiceSave(response)
+                    },
+                    onFailure = { voiceSaveFailed("Failed to complete task") }
+                )
+            }
+
+            VoiceIntent.DELETE -> {
+                val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                    ?: run {
+                        voiceSaveFailed("Couldn't tell which task you meant — try its name again")
+                        return
+                    }
+                when (voiceCommandExecutor.delete(target)) {
+                    is VoiceOutcome.Failed -> voiceSaveFailed("Failed to delete task")
+                    else -> finishVoiceSave(response)
+                }
+            }
+
+            VoiceIntent.RESCHEDULE -> {
+                // Same write as the wall's reschedule, through the shared executor.
+                val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                    ?: run {
+                        voiceSaveFailed("Couldn't tell which task you meant — try its name again")
+                        return
+                    }
+                val dueDate = response.tasks.firstOrNull()?.dueDate
+                when (voiceCommandExecutor.reschedule(target, dueDate)) {
+                    is VoiceOutcome.Failed -> voiceSaveFailed("Failed to reschedule task")
+                    else -> {
+                        val leftTheSheet = voiceSaveAbandoned
+                        finishVoiceSave(response)
+                        if (!leftTheSheet) _uiState.update { it.copy(infoMessage = voiceRescheduleMessage(dueDate)) }
                     }
                 }
+            }
 
-                VoiceIntent.DELETE -> {
-                    val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
-                        ?: run {
-                            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
-                            return@launch
-                        }
-                    when (voiceCommandExecutor.delete(target)) {
-                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to delete task")
-                        else -> finishVoiceCommand()
-                    }
-                }
+            VoiceIntent.QUERY -> {
+                closeVoiceSheet()
+            }
 
-                VoiceIntent.RESCHEDULE -> {
-                    voiceCaptureManager.setError("Rescheduling not yet supported")
+            VoiceIntent.AMEND -> {
+                when (voiceCommandExecutor.amend(response, addOptions)) {
+                    is VoiceOutcome.Done -> finishVoiceSave(response)
+                    is VoiceOutcome.Failed -> voiceSaveFailed("Failed to save task")
+                    is VoiceOutcome.NothingToDo -> voiceSaveFailed("Nothing was saved — try again")
                 }
+            }
 
-                VoiceIntent.QUERY -> {
-                    closeVoiceSheet()
-                }
-
-                VoiceIntent.AMEND -> {
-                    when (voiceCommandExecutor.amend(response, addOptions)) {
-                        is VoiceOutcome.Done -> finishVoiceCommand()
-                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to save task")
-                        is VoiceOutcome.NothingToDo ->
-                            voiceCaptureManager.setError("Nothing was saved — try again")
-                    }
-                }
-
-                VoiceIntent.DAY_PLAN -> {
-                    // Normally handed to the planner as soon as the parse returns (see init);
-                    // this covers a confirm that gets here first.
-                    val transcript = response.rawTranscript
-                    closeVoiceSheet()
-                    startPlanFromTranscript(transcript)
-                }
+            VoiceIntent.DAY_PLAN -> {
+                // Normally handed to the planner as soon as the parse returns (see init);
+                // this covers a confirm that gets here first.
+                val transcript = response.rawTranscript
+                closeVoiceSheet()
+                startPlanFromTranscript(transcript)
             }
         }
     }
@@ -537,7 +813,10 @@ class PhoneCaptureViewModel(
                 _uiState.value.taskLists.map { ExistingListRef(id = it.taskList.id, title = it.taskList.title) }
             },
             taskProvider = { openVoiceTaskRefs(_uiState.value.taskLists).take(PLAN_TASK_REF_LIMIT) },
-            eventsProvider = { plannerEventLines(fetchTodayEvents().getOrElse { emptyList() }) },
+            // A calendar that could not be read stops the planner with a choice, not a day it takes for free.
+            eventsProvider = {
+                plannerEventLines(fetchTodayEvents().getOrElse { throw CalendarReadFailed(it) })
+            },
             weatherProvider = null,
             wakeHour = wakeHour,
             sleepHour = sleepHour
@@ -554,7 +833,17 @@ class PhoneCaptureViewModel(
             return
         }
         refreshTodaySchedule()
+        resumePlanAfterCalendarGrant()
+    }
+
+    /**
+     * Picks up a plan that asked for calendar access. Waits until the session is ready, because
+     * the wall's view model is still loading and setting up the calendar right after a grant;
+     * [setSessionReady] calls this again when that finishes.
+     */
+    private fun resumePlanAfterCalendarGrant() {
         val state = _uiState.value
+        if (!state.sessionReady || !authManager.hasCalendarScope()) return
         if (state.showDayPlanSheet && state.dayPlanNeedsCalendar) {
             _uiState.update { it.copy(dayPlanNeedsCalendar = false) }
             val waiting = pendingPlanTranscript
@@ -636,22 +925,46 @@ class PhoneCaptureViewModel(
         }
     }
 
-    /** Undo on the snackbar: deletes the events the accepted plan wrote. */
+    /**
+     * Undo on the snackbar: deletes the events the accepted plan wrote and says what really
+     * happened. If some could not be removed, one more try is offered for just those; a second
+     * failure is reported and not offered again.
+     */
     fun undoDayPlan() {
         val undo = planUndo ?: return
         planUndoTimeoutJob?.cancel()
         planUndo = null
-        _uiState.update { it.copy(planUndoCount = null) }
+        _uiState.update { it.copy(planUndoCount = null, planUndoRetryMessage = null) }
         viewModelScope.launch {
-            var deleted = 0
-            for (eventId in undo.eventIds) {
-                if (calendarRepository.deleteEvent(calendarId = undo.calendarId, eventId = eventId).isSuccess) deleted++
-            }
-            _uiState.update {
-                it.copy(infoMessage = "Removed $deleted event${if (deleted != 1) "s" else ""} from your calendar")
+            val outcome = deletePlanEvents(calendarRepository, undo.calendarId, undo.eventIds)
+            when {
+                outcome.allRemoved ->
+                    _uiState.update { it.copy(infoMessage = outcome.message()) }
+                undo.isRetry ->
+                    _uiState.update { it.copy(infoMessage = outcome.stillThereMessage()) }
+                else -> {
+                    planUndo = PhonePlanUndo(outcome.failedIds, undo.calendarId, isRetry = true)
+                    _uiState.update { it.copy(planUndoRetryMessage = outcome.message()) }
+                    planUndoTimeoutJob?.cancel()
+                    planUndoTimeoutJob = viewModelScope.launch {
+                        delay(PLAN_UNDO_TIMEOUT_MS)
+                        planUndo = null
+                        _uiState.update { it.copy(planUndoRetryMessage = null) }
+                    }
+                }
             }
             refreshTodaySchedule()
         }
+    }
+
+    /** "Try again" on the calendar card: reads the calendar and plans again. */
+    fun retryDayPlanStep() {
+        dayOrganizerCoordinator.retryFailedStep()
+    }
+
+    /** "Plan anyway" on the calendar card: plans without today's events. */
+    fun planDayAnyway() {
+        dayOrganizerCoordinator.planAnyway()
     }
 
     /** "Start over" after a planner error: forgets the conversation and listens again. */
@@ -665,11 +978,22 @@ class PhoneCaptureViewModel(
     fun cancelDayPlan() {
         dayOrganizerCoordinator.cancel()
         voiceCaptureManager.cancel()
-        configureVoiceParsing()
+        returnRecognizerToVoiceParser()
         closeDayPlanSheet()
     }
 
+    /**
+     * Cancel on the planner's listening screen while a plan or question is waiting: stops the
+     * listen and goes back to what was on the sheet, instead of dropping the plan.
+     */
+    fun cancelDayPlanListening() {
+        voiceCaptureManager.cancel()
+        returnRecognizerToVoiceParser()
+    }
+
     private fun closeDayPlanSheet() {
+        // Accept, Cancel, Close or a swipe: whatever the planner last borrowed goes back.
+        returnRecognizerToVoiceParser()
         pendingPlanTranscript = null
         _uiState.update { it.copy(showDayPlanSheet = false, dayPlanNeedsCalendar = false, dayPlanNotice = null) }
     }
@@ -688,8 +1012,9 @@ class PhoneCaptureViewModel(
         _uiState.update { it.copy(dayPlanNotice = null) }
         voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
+        plannerHasRecognizer = true
         voiceCaptureManager.rawResultCallback = { rawText ->
-            configureVoiceParsing()
+            returnRecognizerToVoiceParser()
             voiceCaptureManager.resetToIdle()
             onText(rawText)
         }
@@ -855,7 +1180,7 @@ class PhoneCaptureViewModel(
     }
 
     fun dismissParsedCapture() {
-        _uiState.value = _uiState.value.copy(parsedCapture = null, error = null)
+        _uiState.value = _uiState.value.copy(parsedCapture = null, error = null, isCommittingCapture = false)
         lastCapturedImageBytes = null
     }
 
@@ -913,7 +1238,14 @@ class PhoneCaptureViewModel(
 
     fun commitParsedCapture() {
         val parsed = _uiState.value.parsedCapture ?: return
-        val existingLists = _uiState.value.taskLists.map { ExistingListRef(it.taskList.id, it.taskList.title) }
+        // A list a failed save already made is not in the loaded lists yet; it is named here so
+        // trying again saves into it instead of making it a second time.
+        val loaded = _uiState.value.taskLists.map { ExistingListRef(it.taskList.id, it.taskList.title) }
+        val madeAlready = parsed.lists
+            .filter { it.target == ListTarget.EXISTING && it.existingListId != null }
+            .map { ExistingListRef(it.existingListId!!, it.name) }
+            .filter { made -> loaded.none { it.id == made.id } }
+        val existingLists = loaded + madeAlready
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
@@ -921,34 +1253,48 @@ class PhoneCaptureViewModel(
                 error = null,
                 infoMessage = null
             )
-            val summary = suspendRunCatching {
-                commitOrchestrator.commit(parsed, existingLists)
-            }
-
-            summary.fold(
-                onSuccess = { commit ->
-                    onCommitSucceeded(commit)
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isCommittingCapture = false,
-                        error = "Failed to commit tasks: ${error.message ?: error.javaClass.simpleName}"
-                    )
+            try {
+                val summary = suspendRunCatching {
+                    commitOrchestrator.commit(parsed, existingLists)
                 }
-            )
+
+                summary.fold(
+                    onSuccess = { commit ->
+                        onCommitSucceeded(commit)
+                    },
+                    onFailure = { error ->
+                        _uiState.value = _uiState.value.copy(
+                            isCommittingCapture = false,
+                            error = "Couldn't add the tasks. Check your connection and try again."
+                        )
+                    }
+                )
+            } finally {
+                // However this ends, the "Adding tasks" spinner does not stay on.
+                if (_uiState.value.isCommittingCapture) {
+                    _uiState.update { it.copy(isCommittingCapture = false) }
+                }
+            }
         }
     }
 
     private fun onCommitSucceeded(summary: CaptureCommitSummary) {
-        val createdListsText = if (summary.createdLists.isEmpty()) {
-            "0 lists"
-        } else {
-            "${summary.createdLists.size} lists"
-        }
-        val failureText = if (summary.failures.isEmpty()) {
-            ""
-        } else {
-            ", ${summary.failures.size} failed"
+        val unsavedCount = countDraftTasks(summary.unsaved)
+        val message = photoCommitMessage(
+            createdTasks = summary.createdTasksCount,
+            createdLists = summary.createdLists.size,
+            unsavedTasks = unsavedCount
+        )
+        if (unsavedCount > 0) {
+            // What did not save goes back on the review card, so nothing is lost. The scan stays
+            // in the retry store until everything from it is in.
+            _uiState.value = _uiState.value.copy(
+                isCommittingCapture = false,
+                parsedCapture = ParsedCapture(lists = summary.unsaved),
+                infoMessage = message
+            )
+            refreshTaskListsWithIndicator()
+            return
         }
 
         val pendingId = activePendingCaptureId
@@ -961,7 +1307,7 @@ class PhoneCaptureViewModel(
         _uiState.value = _uiState.value.copy(
             isCommittingCapture = false,
             parsedCapture = null,
-            infoMessage = "Added ${summary.createdTasksCount} tasks, $createdListsText$failureText"
+            infoMessage = message
         )
         refreshTaskListsWithIndicator()
     }
@@ -977,24 +1323,35 @@ class PhoneCaptureViewModel(
         )
     }
 
-    private suspend fun loadTaskLists(): Result<List<TaskListWithTasks>> {
-        return suspendRunCatching {
+    /** What one pass over every list brought back. [allLoaded] is false if any list could not be read. */
+    private class PhoneTaskLoad(val lists: List<TaskListWithTasks>, val allLoaded: Boolean)
+
+    /** Success with null: a newer load was started meanwhile, so this answer is dropped. */
+    private suspend fun loadTaskLists(): Result<PhoneTaskLoad?> {
+        val ticket = loadGate.begin()
+        val changeMark = inFlightChanges.mark()
+        val result = suspendRunCatching {
             val lists = tasksRepository.getTaskLists().getOrThrow()
-            val tasksByList = coroutineScope {
+            val fetched = coroutineScope {
                 lists.map { list ->
-                    async {
-                        val tasks = tasksRepository.getTasks(list.id).getOrElse { emptyList() }
-                        TaskListWithTasks(
-                            taskList = list,
-                            tasks = sortTasksForDisplay(tasks)
-                        )
-                    }
+                    // A list that fails to load has null tasks: it is not the same as an empty list.
+                    async { FetchedList(list, tasksRepository.getTasks(list.id).getOrNull()) }
                 }
             }.awaitAll()
 
-            tasksByList
-                .sortedWith(compareBy<TaskListWithTasks> { it.tasks.none { task -> !task.isCompleted } }.thenBy { it.taskList.title.lowercase() })
+            if (!loadGate.isLatest(ticket)) return@suspendRunCatching null
+            // No suspension from here to the caller's write, so the screen cannot change between
+            // reading it and drawing the merge.
+            PhoneTaskLoad(
+                lists = buildPhoneLists(
+                    fetched,
+                    local = _uiState.value.taskLists,
+                    inFlightIds = inFlightChanges.protectedSince(changeMark)
+                ),
+                allLoaded = fetched.all { it.tasks != null }
+            )
         }
+        return if (result.isFailure && !loadGate.isLatest(ticket)) Result.success(null) else result
     }
 
     override fun onCleared() {

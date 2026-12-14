@@ -21,8 +21,45 @@ class ClaudeVoicePromptTest {
     @Test
     fun `both modes are offered day planning with the same prompt`() {
         val text = prompt()
-        assertTrue(text.contains("\"day_plan\" — the user wants to plan"))
+        assertTrue(text.contains("\"day_plan\" — ONLY when the user explicitly asks you to plan"))
         assertFalse(text.contains("NOT available on this device"))
+    }
+
+    @Test
+    fun `subtasks are listed with their parent and the prompt says to act on the subtask`() {
+        val text = buildVoiceClaudePrompt(
+            rawText = "mark buy wood screws as done",
+            existingLists = emptyList(),
+            existingTasks = listOf(
+                ExistingTaskRef("p", "Go to hardware store", "l1"),
+                ExistingTaskRef("k", "Buy wood screws", "l1", parentId = "p", parentTitle = "Go to hardware store")
+            ),
+            todayDate = LocalDate.parse("2026-12-13"),
+            currentTime = LocalTime.of(8, 55)
+        )
+        assertTrue(text.userContent.contains("- Task: Go to hardware store [id=p] in listId=l1"))
+        assertTrue(
+            text.userContent.contains(
+                "- Subtask: Buy wood screws [id=k] of \"Go to hardware store\" [id=p] in listId=l1"
+            )
+        )
+        assertTrue(text.systemInstruction.contains("use the SUBTASK's own ID, never its parent's"))
+    }
+
+    @Test
+    fun `a plain spoken list is an add and the day plan example is not a list`() {
+        val text = prompt()
+        // The list the old prompt gave as its day_plan example is now named as an add.
+        assertTrue(
+            text.contains(
+                "(\"I need to exercise, have a meeting at 2, and do groceries\"), is NOT a day plan: " +
+                    "it is \"add\", one task per item."
+            )
+        )
+        assertTrue(text.contains("A spoken list is \"add\", never \"day_plan\""))
+        // The example must not appear in the list of day_plan examples.
+        val examples = text.substringAfter("Examples: ").substringBefore(". A plain list")
+        assertFalse(examples.contains("exercise"))
     }
 
     @Test

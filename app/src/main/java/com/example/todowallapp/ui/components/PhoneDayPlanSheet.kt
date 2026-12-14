@@ -34,7 +34,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.PlanTimelineRow
+import com.example.todowallapp.capture.PlannerRetry
 import com.example.todowallapp.capture.planTimelineRows
+import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
 import java.time.LocalTime
@@ -75,7 +77,10 @@ fun PhoneDayPlanSheet(
     onAccept: () -> Unit,
     onRetryFailed: () -> Unit,
     onStartOver: () -> Unit,
+    onTryCalendarAgain: () -> Unit,
+    onPlanAnyway: () -> Unit,
     onCancel: () -> Unit,
+    onCancelListening: () -> Unit,
     amplitudeLevel: Float = 0f
 ) {
     if (!visible) return
@@ -87,6 +92,11 @@ fun PhoneDayPlanSheet(
         confirmValueChange = { value -> value != SheetValue.Hidden || !writing }
     )
     val timeFormat = rememberPhoneTimeFormat()
+    // With a plan or a question on the sheet, Cancel on the listening screens goes back to it
+    // instead of dropping it.
+    val somethingWaiting = organizerState is DayOrganizerState.PlanReady ||
+        organizerState is DayOrganizerState.AwaitingAnswer
+    val cancelListening = if (somethingWaiting) onCancelListening else onCancel
 
     ModalBottomSheet(
         onDismissRequest = { if (!writing) onCancel() },
@@ -126,10 +136,10 @@ fun PhoneDayPlanSheet(
                         modifier = Modifier.size(Spacing.xxl * 3)
                     )
                     MainButton("Stop", onStopListening)
-                    TextButton(onClick = onCancel) { Text("Cancel") }
+                    TextButton(onClick = cancelListening) { Text("Cancel") }
                 }
 
-                voiceState is VoiceInputState.Processing -> Waiting("Thinking", onCancel)
+                voiceState is VoiceInputState.Processing -> Waiting("Thinking", cancelListening)
 
                 voiceState is VoiceInputState.Error -> {
                     SheetTitle("Something went wrong")
@@ -228,10 +238,18 @@ fun PhoneDayPlanSheet(
                     }
 
                     is DayOrganizerState.Error -> {
-                        SheetTitle("Something went wrong")
-                        SheetBody(organizerState.message, error = true)
-                        MainButton("Start over", onStartOver)
-                        TextButton(onClick = onCancel) { Text("Close") }
+                        if (organizerState.retry == PlannerRetry.CALENDAR_READ) {
+                            SheetTitle(organizerState.message)
+                            SheetBody("You can plan without it, but Claude will not know what is already on today.")
+                            MainButton("Try again", onTryCalendarAgain)
+                            TextButton(onClick = onPlanAnyway) { Text("Plan anyway") }
+                            TextButton(onClick = onCancel) { Text("Close") }
+                        } else {
+                            SheetTitle("Something went wrong")
+                            SheetBody(organizerState.message, error = true)
+                            MainButton("Start over", onStartOver)
+                            TextButton(onClick = onCancel) { Text("Close") }
+                        }
                     }
                 }
             }
@@ -299,6 +317,10 @@ private fun TimelineRow(
     onTap: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    // Sage, as on the wall, so Accept is the only coral on the sheet. The Material scheme has no
+    // sage role, so it is read from WallColors (the third allowed exception on the phone).
+    val wall = LocalWallColors.current
+    val planBlockColor = wall.planAccent.copy(alpha = if (wall.isDark) 0.28f else 0.20f)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
         Text(
             text = row.start.format(timeFormat),
@@ -332,8 +354,8 @@ private fun TimelineRow(
         } else {
             Surface(
                 onClick = onTap,
-                color = if (pendingRemove) cs.errorContainer else cs.primaryContainer,
-                contentColor = if (pendingRemove) cs.onErrorContainer else cs.onPrimaryContainer,
+                color = if (pendingRemove) cs.errorContainer else planBlockColor,
+                contentColor = if (pendingRemove) cs.onErrorContainer else cs.onSurface,
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f),
                 content = body

@@ -301,7 +301,7 @@ internal fun buildVoiceClaudePrompt(
     sleepHour: Int = 23
 ): ClaudePrompt {
     val dayPlanIntent = """
-   - "day_plan" — the user wants to plan, organize, or schedule their day/morning/afternoon/evening. They are describing what they need to do and want you to help arrange it. Examples: "what should I do today", "I need to exercise, have a meeting at 2, and do groceries", "organize my afternoon"."""
+   - "day_plan" — ONLY when the user explicitly asks you to plan, organize, or schedule their day/morning/afternoon/evening. Examples: "plan my day", "what should I do today", "organize my afternoon". A plain list of things to do, even with clock times in it ("I need to exercise, have a meeting at 2, and do groceries"), is NOT a day plan: it is "add", one task per item."""
 
     val systemInstruction = """
 You are an expert voice-to-task assistant. You convert natural, conversational speech into structured task operations. Users speak casually and verbosely — your job is to extract precise, actionable intent.
@@ -318,6 +318,7 @@ INSTRUCTIONS:
    - "amend" — modifying the most recent voice input ("actually make that Friday", "change it to...")$dayPlanIntent
 
    For complete/reschedule/delete: match the spoken description to an existing task by semantic similarity. Set the matching task's ID in the first task item's parentTaskId field (repurposed as "target existing task ID").
+   Existing tasks marked "Subtask" sit under a parent task. When the user's words describe a subtask, use the SUBTASK's own ID, never its parent's: "mark buy wood screws as done" completes the subtask "Buy wood screws", not "Go to hardware store". Use a parent's ID only when the user names the parent. A subtask is never a parent for new tasks: when adding subtasks, parentTaskId may only be the ID of a task that is not marked "Subtask".
 
 2) MULTI-TASK EXTRACTION
    A single utterance may contain multiple tasks. Split compound speech into individual tasks:
@@ -343,6 +344,8 @@ INSTRUCTIONS:
    - An unfamiliar name is most likely a real place, business or person. Keep it as
      spoken; do not replace it with a generic word and do not ask what it is.
    - If a phrase is repeated word for word, it was heard twice: return it once.
+   - A spoken list is "add", never "day_plan", unless the user explicitly asks you to plan,
+     organize or schedule the day.
    - For non-add intents, there is typically only 1 task (the target of the action).
 
    SUBTASK GROUPING: When the user describes a main activity with sub-items, use
@@ -546,7 +549,11 @@ INSTRUCTIONS:
         ""
     } else {
         "\nExisting Tasks:\n" + existingTasks.joinToString(separator = "\n") { task ->
-            "- Task: ${task.title} [id=${task.id}] in listId=${task.listId}"
+            if (task.parentId != null) {
+                "- Subtask: ${task.title} [id=${task.id}] of \"${task.parentTitle.orEmpty()}\" [id=${task.parentId}] in listId=${task.listId}"
+            } else {
+                "- Task: ${task.title} [id=${task.id}] in listId=${task.listId}"
+            }
         }
     }
     val hour = currentTime.hour

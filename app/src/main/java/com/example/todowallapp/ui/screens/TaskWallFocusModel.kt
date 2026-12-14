@@ -40,6 +40,10 @@ internal data class FolderSectionModel(
     val completedCount: Int
 ) {
     val pendingCount: Int = pendingGroups.sumOf { group -> 1 + group.children.size }
+
+    /** The first pending task's title, shown faded under a collapsed folder's name (decision 4). */
+    val collapsedPreview: String? =
+        pendingGroups.firstOrNull()?.parent?.title?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 internal enum class FocusNodeType {
@@ -151,6 +155,127 @@ internal class EncoderClickDetector(private val windowMs: Long = DOUBLE_CLICK_WI
     }
 }
 
+/**
+ * The task a delayed single click should complete, or null when it should do nothing.
+ *
+ * The click is read 350 ms after it arrives, and a sync can land in between. So it acts on the
+ * task that had focus at the moment of the click ([clickedKey]), and only if that task is still
+ * the focused one and still in the latest focus order. If a sync removed it (focus has moved
+ * on), the click does nothing rather than completing whichever task took its place.
+ */
+internal fun taskForDeferredClick(
+    clickedKey: String,
+    selectedKey: String?,
+    latestOrder: List<FocusNode>
+): Task? {
+    if (selectedKey != clickedKey) return null
+    return latestOrder.firstOrNull { it.key == clickedKey }?.task
+}
+
+/** True for the two keys a counter-clockwise turn of the encoder arrives as. */
+internal fun isCounterClockwiseKey(key: Key): Boolean = key == Key.DirectionUp || key == Key.DirectionLeft
+
+/** The four keys a turn of the encoder arrives as. */
+internal val ROTATION_KEYS = setOf(Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)
+
+internal fun taskUndoStopId(serial: Long): String = "task-undo-$serial"
+internal fun planUndoStopId(serial: Long): String = "plan-undo-$serial"
+
+/**
+ * The undo toast as a focus stop of its own (decision R1). A click while a task has focus always
+ * acts on that task; Undo is never taken from a click aimed at something else.
+ *
+ * While a toast is showing it sits one counter-clockwise detent before whatever had focus when it
+ * appeared (the anchor). Turning counter-clockwise from the anchor puts the focus glow on the
+ * toast and a click there undoes. Turning clockwise from the toast goes back to the anchor. When
+ * the toast times out, or is replaced, focus is back on the anchor. With both a plan toast and a
+ * task toast showing, the stops run plan, task, then the anchor (the order they stack on screen).
+ *
+ * [anchor] is learned at the first turn after a toast appears, which is after the screen has
+ * moved focus on by itself, so after a completion the anchor is the next open task. No clock and
+ * no Compose: callers pass the ids of the toasts showing ([taskUndoStopId], [planUndoStopId]),
+ * top of the stack first, and a key naming what has focus.
+ */
+internal data class UndoFocus(
+    val anchor: String? = null,
+    val focused: String? = null,
+    val seen: List<String> = emptyList()
+) {
+    /** The toast that holds focus among those showing, or null (focus is on the anchor's side). */
+    fun focusedAmong(toasts: List<String>): String? = focused?.takeIf { it in toasts }
+}
+
+internal enum class UndoTurn {
+    /**
+     * Not ours: the turn moves focus as it always does. This includes counter-clockwise on the top
+     * toast, which releases it (focus returns to the anchor) and lets the turn move one item up.
+     */
+    NOT_HANDLED,
+    /** Focus moved onto a toast (or up from one toast to the one above). */
+    TO_TOAST,
+    /** Clockwise from the last toast: focus is back where it was. */
+    BACK_TO_ANCHOR
+}
+
+internal data class UndoTurnResult(val state: UndoFocus, val turn: UndoTurn)
+
+/**
+ * A turn of the encoder. [focusKey] names what has focus now (the view switcher, a header button,
+ * a task, a calendar date), so the toast stop is only reachable from the anchor.
+ */
+internal fun undoFocusTurn(
+    state: UndoFocus,
+    toasts: List<String>,
+    focusKey: String,
+    counterClockwise: Boolean
+): UndoTurnResult {
+    val focused = state.focusedAmong(toasts)
+    // A toast that was not showing at the last turn is new, so the anchor is learned afresh.
+    val anchor = if (toasts.isEmpty() || (focused == null && toasts.any { it !in state.seen })) null else state.anchor
+    val base = UndoFocus(anchor = anchor, focused = focused, seen = toasts)
+    if (toasts.isEmpty()) return UndoTurnResult(base, UndoTurn.NOT_HANDLED)
+
+    if (focused != null) {
+        val at = toasts.indexOf(focused)
+        return if (counterClockwise) {
+            if (at > 0) UndoTurnResult(base.copy(focused = toasts[at - 1]), UndoTurn.TO_TOAST)
+            else UndoTurnResult(base.copy(focused = null), UndoTurn.NOT_HANDLED)
+        } else {
+            if (at < toasts.lastIndex) UndoTurnResult(base.copy(focused = toasts[at + 1]), UndoTurn.TO_TOAST)
+            else UndoTurnResult(base.copy(focused = null), UndoTurn.BACK_TO_ANCHOR)
+        }
+    }
+
+    val here = anchor ?: focusKey
+    val learned = base.copy(anchor = here)
+    return if (counterClockwise && focusKey == here) {
+        UndoTurnResult(learned.copy(focused = toasts.last()), UndoTurn.TO_TOAST)
+    } else {
+        UndoTurnResult(learned, UndoTurn.NOT_HANDLED)
+    }
+}
+
+/** The toast a click should undo: the one with focus, or null when a click acts on whatever else has focus. */
+internal fun undoFocusClick(state: UndoFocus, toasts: List<String>): String? = state.focusedAmong(toasts)
+
+/**
+ * Lets one click through and swallows a second press that follows within [windowMs]. For
+ * one-shot saving or destructive rows that are not task clicks (the schedule sheet's Confirm,
+ * Settings' sign out), where a double press must not run the action twice. Each swallowed press
+ * extends the window, so the tail of a fast burst is all dropped. No Compose, no clock: callers
+ * pass the time.
+ */
+internal class OneShotClickGuard(private val windowMs: Long = DOUBLE_CLICK_WINDOW_MS) {
+    private var lastPressMs: Long = Long.MIN_VALUE
+
+    /** True when this press should act; false when it is the second half of a double press. */
+    fun accept(nowMs: Long): Boolean {
+        val tooSoon = lastPressMs != Long.MIN_VALUE && nowMs - lastPressMs < windowMs
+        lastPressMs = nowMs
+        return !tooSoon
+    }
+}
+
 /** [currentHour] is a parameter so tests can pin the clock; production callers use the default. */
 internal fun isInSleepSchedule(startHour: Int, endHour: Int, currentHour: Int = LocalTime.now().hour): Boolean {
     return if (startHour > endHour) {
@@ -186,6 +311,39 @@ internal fun buildPendingTaskGroups(tasks: List<Task>, subtaskProgressByParentId
         groups += PendingTaskGroup(orphan, emptyList(), subtaskProgressByParentId[orphan.id] ?: SubtaskProgress())
     }
     return groups
+}
+
+/**
+ * Where encoder focus goes when the focused open task has just been completed, or null when it
+ * has not been ([selectedKey] still names an open task, or is not a task in [previous]).
+ *
+ * A completed task moves to the Completed section, and focus used to ride down with it, nine
+ * detents away from the open list. Instead focus stays where it was in the open list: on the
+ * task that took its place, or the one above it when it was last, or the folder header when
+ * nothing open is left. [previous] and [current] are the focus orders before and after.
+ */
+internal fun focusKeyAfterCompletion(
+    previous: List<FocusNode>,
+    current: List<FocusNode>,
+    selectedKey: String
+): String? {
+    val before = previous.firstOrNull { it.key == selectedKey } ?: return null
+    if (before.type != FocusNodeType.PENDING_PARENT && before.type != FocusNodeType.PENDING_CHILD) return null
+    val after = current.firstOrNull { it.key == selectedKey } ?: return null
+    if (after.type != FocusNodeType.COMPLETED_TASK) return null
+
+    val stillOpen = current
+        .filter { it.type == FocusNodeType.PENDING_PARENT || it.type == FocusNodeType.PENDING_CHILD }
+        .map { it.key }
+        .toSet()
+    val openBefore = previous.filter {
+        it.folderId == before.folderId &&
+            (it.type == FocusNodeType.PENDING_PARENT || it.type == FocusNodeType.PENDING_CHILD)
+    }
+    val at = openBefore.indexOfFirst { it.key == selectedKey }
+    val next = openBefore.drop(at + 1).firstOrNull { it.key in stillOpen }
+    val above = openBefore.take(at).lastOrNull { it.key in stillOpen }
+    return (next ?: above)?.key ?: folderHeaderKey(before.folderId)
 }
 
 internal fun buildFocusOrder(models: List<FolderSectionModel>, expandedFolderId: String?): List<FocusNode> {
