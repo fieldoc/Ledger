@@ -639,9 +639,6 @@ private fun WallModeContent(
                         onPlanDay = {
                             scope.launch {
                                 pagerState.animateScrollToPage(1)
-                                // The plan is shown in 3-day, but this is not the user choosing
-                                // a view, so the saved view is left alone.
-                                viewModel.setCalendarViewMode(CalendarViewMode.THREE_DAY, persist = false)
                                 viewModel.startDayOrganizer()
                             }
                         },

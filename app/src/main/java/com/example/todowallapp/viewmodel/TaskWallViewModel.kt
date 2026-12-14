@@ -160,6 +160,7 @@ class TaskWallViewModel(
 
     /** Set once the user picks a calendar view, so the saved view read at start never overrides it. */
     private var calendarViewModeChosen = false
+    private val planViewTracker = PlanViewTracker()
     val uiState: StateFlow<TaskWallUiState> = _uiState.asStateFlow()
     val voiceState: StateFlow<VoiceInputState> = voiceCaptureManager.state
 
@@ -1676,6 +1677,8 @@ class TaskWallViewModel(
         viewModelScope.launch {
             // The notice belongs to the plan or question it was said about.
             dayOrganizerCoordinator.state.collect { state ->
+                // The calendar shows a plan in 3-day view and goes back to his view afterwards.
+                planViewTracker.onPlannerState(state, _uiState.value.calendarViewMode)?.let { showCalendarView(it) }
                 if (state !is DayOrganizerState.PlanReady && state !is DayOrganizerState.AwaitingAnswer) {
                     plannerNoticeJob?.cancel()
                     _dayPlannerNotice.value = null
@@ -1771,14 +1774,20 @@ class TaskWallViewModel(
      */
     fun setCalendarViewMode(mode: CalendarViewMode, persist: Boolean = true) {
         calendarViewModeChosen = true
-        _uiState.update { it.copy(calendarViewMode = mode) }
-        loadCalendarRange(mode, _uiState.value.selectedCalendarDate)
+        if (persist) planViewTracker.userChose()
+        showCalendarView(mode)
         if (persist) {
             viewModelScope.launch {
                 suspendRunCatching { settingsRepository.setCalendarViewMode(mode) }
                     .onFailure { error -> Log.e(TAG, "Saving the calendar view failed", error) }
             }
         }
+    }
+
+    /** Shows [mode] without saving it or counting it as his choice (the planner uses this). */
+    private fun showCalendarView(mode: CalendarViewMode) {
+        _uiState.update { it.copy(calendarViewMode = mode) }
+        loadCalendarRange(mode, _uiState.value.selectedCalendarDate)
     }
 
     private fun loadCalendarRange(mode: CalendarViewMode, anchor: LocalDate) {
