@@ -1156,7 +1156,7 @@ class TaskWallViewModel(
             inFlightChanges.end(task.id)
             result.onFailure { error ->
                 if (retryAfterAuthFailure(error)) return@launch
-                _uiState.update { it.copy(error = "Failed to delete task: ${error.message}") }
+                reportActionFailure("Couldn't delete \"${task.title}\". Check the connection and try again.")
             }
         }
     }
@@ -2130,13 +2130,15 @@ class TaskWallViewModel(
                     handleCalendarForbidden(error)
                     return@fold
                 }
-                val message = error.message?.let { ": $it" } ?: ""
+                val message = "Couldn't schedule \"${draft.task.title}\". Check the connection and try again."
                 _uiState.update { it.copy(
                     promotionDraft = null,
                     isCalendarLoading = false,
                     promotionSuccessMessage = null,
-                    calendarError = "Failed to create calendar event${message}"
+                    calendarError = message
                 ) }
+                // The tasks page shows its own error badge, the calendar page shows calendarError.
+                reportActionFailure(message)
             }
         )
     }
@@ -2408,7 +2410,7 @@ class TaskWallViewModel(
                 result.onFailure { error ->
                     // Revert
                     applyTaskUpdate(task.id) { it.copy(priority = task.priority) }
-                    _uiState.update { it.copy(error = "Failed to update priority: ${error.message}") }
+                    reportActionFailure("Couldn't change the priority. Check the connection and try again.")
                 }
             } finally {
                 inFlightChanges.end(task.id)
@@ -2491,7 +2493,7 @@ class TaskWallViewModel(
 
                 val result = tasksRepository.moveTask(taskListId, taskId, previousTaskId)
                 result.onFailure {
-                    _uiState.update { s -> s.copy(error = "Failed to save position: ${it.message}") }
+                    reportActionFailure("Couldn't save the new order. Check the connection and try again.")
                     // Google still has the old order, so stop protecting ours and show that one.
                     finishSaving()
                     performRefresh(showSyncIndicator = false)
@@ -2508,7 +2510,7 @@ class TaskWallViewModel(
             val result = tasksRepository.moveTask(taskListId, task.id, null)
             result.onSuccess { performRefresh(showSyncIndicator = false) }
             result.onFailure {
-                _uiState.update { s -> s.copy(error = "Failed to pin task: ${it.message}") }
+                reportActionFailure("Couldn't move that to the top. Check the connection and try again.")
             }
         }
     }
@@ -2528,7 +2530,7 @@ class TaskWallViewModel(
                 val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
                 result.onFailure { error ->
                     applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
-                    _uiState.update { it.copy(error = "Failed to set recurrence: ${error.message}") }
+                    reportActionFailure("Couldn't set the repeat. Check the connection and try again.")
                 }
             } finally {
                 inFlightChanges.end(task.id)
@@ -2548,7 +2550,7 @@ class TaskWallViewModel(
                 val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
                 result.onFailure { error ->
                     applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
-                    _uiState.update { it.copy(error = "Failed to remove recurrence: ${error.message}") }
+                    reportActionFailure("Couldn't remove the repeat. Check the connection and try again.")
                 }
             } finally {
                 inFlightChanges.end(task.id)
