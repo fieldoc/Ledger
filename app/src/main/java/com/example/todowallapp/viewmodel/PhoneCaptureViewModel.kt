@@ -121,7 +121,7 @@ class PhoneCaptureViewModel(
     private var activePendingCaptureId: String? = null
 
     private val voiceParsingCoordinator = VoiceParsingCoordinator(
-        voiceCaptureManager, claudeRepository, claudeKeyStore
+        voiceCaptureManager, claudeRepository, claudeKeyStore, onPhone = true
     )
 
     /** The shared day planner, the same one the wall drives. */

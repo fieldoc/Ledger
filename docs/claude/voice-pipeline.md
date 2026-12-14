@@ -49,7 +49,7 @@ One plain `HttpURLConnection` POST to `https://api.anthropic.com/v1/messages` (`
 |---|---|---|
 | `Overloaded(httpCode)` | 429, 500, 503, 529 | "Claude's busy — try again in a minute" |
 | `BadApiKey` | 401, 403 | "Claude API key looks wrong — check Settings" |
-| `NoNetwork` | IOException, timeout | "No connection — check the wall is online" |
+| `NoNetwork` | IOException, timeout | "No connection — check the wall is online" (the phone says "check your connection") |
 | `BadResponse` | 400, 413, malformed JSON, or a reply that stopped on `max_tokens` or `refusal` | "Claude sent something unexpected — try again" |
 | `Unknown` | anything else | "Couldn't reach Claude — try again" |
 

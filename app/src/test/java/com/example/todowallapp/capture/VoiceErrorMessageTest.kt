@@ -32,6 +32,14 @@ class VoiceErrorMessageTest {
     }
 
     @Test
+    fun `on the phone no network asks to check your connection, not the wall`() {
+        assertEquals(
+            "No connection \u2014 check your connection",
+            VoiceParsingCoordinator.errorToMessage(ClaudeError.NoNetwork("timeout"), onPhone = true)
+        )
+    }
+
+    @Test
     fun `bad response says Claude sent something unexpected`() {
         assertEquals(
             "Claude sent something unexpected \u2014 try again",

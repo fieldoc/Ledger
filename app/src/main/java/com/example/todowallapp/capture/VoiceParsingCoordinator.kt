@@ -44,7 +44,9 @@ data class RescheduleRetryContext(
 class VoiceParsingCoordinator(
     private val voiceCaptureManager: VoiceCaptureManager,
     private val claudeCaptureRepository: ClaudeCaptureRepository,
-    private val claudeKeyStore: ClaudeKeyStore
+    private val claudeKeyStore: ClaudeKeyStore,
+    /** True on the phone, where "check the wall is online" would be the wrong thing to say. */
+    private val onPhone: Boolean = false
 ) {
     var lastResponse: ParsedVoiceResponse? = null
         private set
@@ -255,7 +257,7 @@ class VoiceParsingCoordinator(
                 onFailure = { error ->
                     if (error is CancellationException) throw error
                     clearMetadata()
-                    voiceCaptureManager.setRetryableError(errorToMessage(error))
+                    voiceCaptureManager.setRetryableError(errorToMessage(error, onPhone))
                 }
             )
         }
@@ -291,13 +293,13 @@ class VoiceParsingCoordinator(
          * Maps a failed Claude parse to the retryable-error text shown on the voice overlay.
          * Lives in the companion so tests can call it without building a coordinator.
          */
-        fun errorToMessage(error: Throwable): String = when (error) {
+        fun errorToMessage(error: Throwable, onPhone: Boolean = false): String = when (error) {
             is ClaudeError.Overloaded ->
                 "Claude's busy — try again in a minute"
             is ClaudeError.BadApiKey ->
                 "Claude API key looks wrong — check Settings"
             is ClaudeError.NoNetwork ->
-                "No connection — check the wall is online"
+                if (onPhone) "No connection — check your connection" else "No connection — check the wall is online"
             is ClaudeError.BadResponse ->
                 "Claude sent something unexpected — try again"
             else ->
