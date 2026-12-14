@@ -328,7 +328,7 @@ internal fun TaskWallVoiceOverlay(
                             Text(
                                 "Voice error",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error,
+                                color = colors.danger,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

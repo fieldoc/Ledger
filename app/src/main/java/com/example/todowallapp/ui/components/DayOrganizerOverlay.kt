@@ -583,18 +583,18 @@ private fun PlanBlockRow(
 
         // Block card
         val borderColor = when {
-            isPendingRemove -> scheme.error
+            isPendingRemove -> colors.danger
             isFocused -> colors.accentPrimary
             isExisting -> Color.Transparent
             else -> colors.planAccent.copy(alpha = 0.4f)
         }
         val bgColor = when {
-            isPendingRemove -> scheme.errorContainer
+            isPendingRemove -> colors.surfaceElevated
             isExisting && !isFocused -> colors.surfaceCard.copy(alpha = 0.5f)
             else -> colors.surfaceCard
         }
-        val textOnCard = if (isPendingRemove) scheme.onErrorContainer else colors.textPrimary
-        val subTextOnCard = if (isPendingRemove) scheme.onErrorContainer else colors.textSecondary
+        val textOnCard = colors.textPrimary
+        val subTextOnCard = colors.textSecondary
 
         Box(modifier = Modifier.weight(1f)) {
             Column(
@@ -684,7 +684,7 @@ private fun PlanBlockRow(
                             if (isLowConfidence) {
                                 Text(
                                     text = "Low confidence (${(block.confidence * 100).toInt()}%)",
-                                    color = if (isPendingRemove) scheme.onErrorContainer else scheme.tertiary,
+                                    color = if (isPendingRemove) colors.textSecondary else scheme.tertiary,
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -710,12 +710,12 @@ private fun PlanBlockRow(
                     modifier = Modifier
                         .matchParentSize()
                         .clip(cardShape)
-                        .background(scheme.errorContainer),
+                        .background(colors.surfaceElevated),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Remove? Click to confirm",
-                        color = scheme.onErrorContainer,
+                        color = colors.danger,
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -750,7 +750,7 @@ private fun ErrorContent(
     ) {
         Text(
             text = "Planning error",
-            color = MaterialTheme.colorScheme.error,
+            color = colors.danger,
             style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

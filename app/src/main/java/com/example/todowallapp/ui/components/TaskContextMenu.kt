@@ -155,7 +155,7 @@ fun TaskContextMenu(
                     Text(
                         text = action.label,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (action.isDestructive) MaterialTheme.colorScheme.error else colors.textPrimary,
+                        color = if (action.isDestructive) colors.danger else colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
