@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.subtaskFlags
+import com.example.todowallapp.capture.voiceRescheduleDateLabel
 import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
@@ -241,7 +242,13 @@ private fun previewLines(preview: VoiceInputState.Preview): List<DraftLine> {
         if (task.title.isBlank()) return@mapIndexedNotNull null
         // The time leads, so it is never the part a long title pushes off the line.
         val text = task.timeLabel()?.let { "$it \u00B7 ${task.title}" } ?: task.title
-        DraftLine(text, flags[index])
+        // A move shows where the task is going, so the tap on Reschedule is an informed one.
+        val withDate = if (preview.response.intent == VoiceIntent.RESCHEDULE && task.dueDate != null) {
+            "$text \u00B7 ${voiceRescheduleDateLabel(task.dueDate)}"
+        } else {
+            text
+        }
+        DraftLine(withDate, flags[index])
     }
     return lines.ifEmpty { listOf(DraftLine(preview.response.rawTranscript, isSubtask = false)) }
 }

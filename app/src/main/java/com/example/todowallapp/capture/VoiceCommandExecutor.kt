@@ -10,6 +10,7 @@ import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
 import java.time.Duration
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 /** What happened when a voice command was run against the Tasks API. */
 sealed interface VoiceOutcome {
@@ -63,6 +64,14 @@ data class VoiceAddOptions(
     val calendarAvailable: Boolean = false,
     val calendarId: String? = null,
 )
+
+/** A reschedule's new day as it is written on screen, such as "Fri Dec 18". */
+fun voiceRescheduleDateLabel(dueDate: LocalDate): String =
+    dueDate.format(DateTimeFormatter.ofPattern("EEE MMM d"))
+
+/** The short line shown after a voice reschedule, on the wall and the phone alike. */
+fun voiceRescheduleMessage(dueDate: LocalDate?): String =
+    if (dueDate == null) "Due date cleared" else "Moved to ${voiceRescheduleDateLabel(dueDate)}"
 
 /**
  * Where an ADD put what it saved, for the one calm line the wall shows afterwards. Pass one to
@@ -144,6 +153,10 @@ class VoiceCommandExecutor(
 
     suspend fun delete(target: VoiceTarget): VoiceOutcome =
         tasks.deleteTask(target.taskListId, target.taskId).toOutcome()
+
+    /** RESCHEDULE: sets the target's due date, or clears it when [dueDate] is null. */
+    suspend fun reschedule(target: VoiceTarget, dueDate: LocalDate?): VoiceOutcome =
+        tasks.updateTaskDueDate(target.taskListId, target.taskId, dueDate).toOutcome()
 
     /**
      * ADD: creates each task in turn, in an existing list or a new one, with its subtasks.

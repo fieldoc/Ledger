@@ -346,6 +346,20 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
+    fun `reschedule sets the due date of the target and reports a failure`() = runTest {
+        val target = VoiceTarget("t1", "work")
+        val friday = LocalDate.parse("2026-12-18")
+
+        assertEquals(VoiceOutcome.Done, executor.reschedule(target, friday))
+        assertEquals(listOf(Triple("work", "t1", friday)), tasks.dueDateUpdates)
+        assertEquals("Moved to Fri Dec 18", voiceRescheduleMessage(friday))
+        assertEquals("Due date cleared", voiceRescheduleMessage(null))
+
+        tasks.failUpdateDueDate = IOException("offline")
+        assertEquals(VoiceOutcome.Failed(tasks.failUpdateDueDate), executor.reschedule(target, friday))
+    }
+
+    @Test
     fun `amend saves one task and ignores a failed list creation`() = runTest {
         tasks.failCreateList = IOException("no list")
 
@@ -612,6 +626,8 @@ class VoiceCommandExecutorTest {
         val deleted = mutableListOf<Pair<String, String>>()
         var failCreateList: Throwable? = null
         var failCreateTask: Throwable? = null
+        var failUpdateDueDate: Throwable? = null
+        val dueDateUpdates = mutableListOf<Triple<String, String, LocalDate?>>()
         var failComplete: Throwable? = null
         var failDelete: Throwable? = null
 
@@ -635,7 +651,11 @@ class VoiceCommandExecutorTest {
             taskListId: String,
             taskId: String,
             dueDate: LocalDate?
-        ): Result<Task> = Result.success(Task(id = taskId, title = ""))
+        ): Result<Task> {
+            failUpdateDueDate?.let { return Result.failure(it) }
+            dueDateUpdates += Triple(taskListId, taskId, dueDate)
+            return Result.success(Task(id = taskId, title = ""))
+        }
 
         override suspend fun deleteTask(taskListId: String, taskId: String): Result<Unit> {
             failDelete?.let { return Result.failure(it) }

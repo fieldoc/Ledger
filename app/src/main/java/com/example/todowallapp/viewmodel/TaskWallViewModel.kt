@@ -27,6 +27,8 @@ import com.example.todowallapp.capture.undoCompletionWithCopy
 import com.example.todowallapp.capture.voiceAddMessage
 import com.example.todowallapp.capture.VoiceAddSummary
 import com.example.todowallapp.capture.VoiceOutcome
+import com.example.todowallapp.capture.VoiceTarget
+import com.example.todowallapp.capture.voiceRescheduleMessage
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
@@ -1330,16 +1332,13 @@ class TaskWallViewModel(
             return
         }
         finishVoiceCommand()
-        tasksRepository.updateTaskDueDate(targetListId, targetId, task.dueDate).fold(
-            onSuccess = {
-                val dateLabel = task.dueDate?.format(DateTimeFormatter.ofPattern("EEE MMM d")) ?: "cleared"
-                setTransientMessage("Moved to $dateLabel")
+        when (voiceCommandExecutor.reschedule(VoiceTarget(targetId, targetListId), task.dueDate)) {
+            is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to reschedule task")
+            else -> {
+                setTransientMessage(voiceRescheduleMessage(task.dueDate))
                 refresh()
-            },
-            onFailure = {
-                voiceCaptureManager.setError("Failed to reschedule task")
             }
-        )
+        }
     }
 
     /** QUERY: shows a one-line summary of the pending tasks. */

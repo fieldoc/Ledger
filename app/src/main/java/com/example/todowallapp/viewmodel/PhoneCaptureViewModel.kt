@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.buildVoiceAddOptions
 import com.example.todowallapp.capture.openVoiceCommandRefs
+import com.example.todowallapp.capture.voiceRescheduleMessage
 import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.capture.CalendarReadFailed
@@ -555,7 +556,20 @@ class PhoneCaptureViewModel(
                 }
 
                 VoiceIntent.RESCHEDULE -> {
-                    voiceCaptureManager.setError("Rescheduling not yet supported")
+                    // Same write as the wall's reschedule, through the shared executor.
+                    val target = voiceCommandExecutor.resolveTarget(response, ::findTaskListId)
+                        ?: run {
+                            voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
+                            return@launch
+                        }
+                    val dueDate = response.tasks.firstOrNull()?.dueDate
+                    when (voiceCommandExecutor.reschedule(target, dueDate)) {
+                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to reschedule task")
+                        else -> {
+                            finishVoiceCommand()
+                            _uiState.update { it.copy(infoMessage = voiceRescheduleMessage(dueDate)) }
+                        }
+                    }
                 }
 
                 VoiceIntent.QUERY -> {
