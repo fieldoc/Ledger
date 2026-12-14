@@ -88,8 +88,17 @@ class VoiceCommandExecutor(
         return VoiceTarget(taskId, taskListId)
     }
 
-    suspend fun complete(target: VoiceTarget): VoiceOutcome =
-        tasks.completeTask(target.taskListId, target.taskId).toOutcome()
+    /**
+     * Completes the target. Pass the [task] itself when it is known, so a repeating task gets
+     * its next occurrence the same way a tap does ([completeWithNextCopy]). Without it the task
+     * is completed and nothing more.
+     */
+    suspend fun complete(target: VoiceTarget, task: Task? = null): Result<CompletionResult> =
+        if (task == null) {
+            tasks.completeTask(target.taskListId, target.taskId).map { CompletionResult(it) }
+        } else {
+            tasks.completeWithNextCopy(target.taskListId, task)
+        }
 
     suspend fun delete(target: VoiceTarget): VoiceOutcome =
         tasks.deleteTask(target.taskListId, target.taskId).toOutcome()

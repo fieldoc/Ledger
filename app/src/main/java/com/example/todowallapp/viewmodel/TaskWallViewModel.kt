@@ -18,6 +18,8 @@ import com.example.todowallapp.capture.RescheduleRetryContext
 import com.example.todowallapp.capture.buildVoiceAddOptions
 import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.capture.completeWithNextCopy
+import com.example.todowallapp.capture.undoCompletionWithCopy
 import com.example.todowallapp.capture.VoiceOutcome
 import com.example.todowallapp.capture.VoiceParsingCoordinator
 import com.example.todowallapp.capture.repository.ExistingListRef
@@ -159,6 +161,12 @@ class TaskWallViewModel(
     private val _undoState = MutableStateFlow<UndoState?>(null)
     val undoState: StateFlow<UndoState?> = _undoState.asStateFlow()
     private var undoTimeoutJob: Job? = null
+    // The next occurrence a completion made, by the id of the task completed, so Undo can delete
+    // it. Touched on the main thread only.
+    private val nextCopies = HashMap<String, String>()
+    // The last failure message from something the user did. A sync does not wipe it; the error
+    // badge clears it after 10 s.
+    private var actionError: String? = null
 
     // Connectivity monitoring
     val isOnline: StateFlow<Boolean> = connectivityMonitor.isOnline
@@ -592,7 +600,7 @@ class TaskWallViewModel(
                     isLoading = false,
                     lastSyncTime = if (allLoaded) LocalDateTime.now() else it.lastSyncTime,
                     lastSyncSuccess = allLoaded,
-                    error = if (allLoaded) null else "Couldn't update every list. $reason",
+                    error = if (allLoaded) actionError else "Couldn't update every list. $reason",
                     taskLoadFailure = if (sortedTaskLists.isEmpty() && !allLoaded) reason else null
                 ) }
                 scheduleSyncFeedbackClear()
@@ -849,9 +857,16 @@ class TaskWallViewModel(
     }
 
     /**
-     * Mark a task as completed
+     * Mark a task as completed. A repeating task gets its next occurrence.
      */
-    fun completeTask(task: Task) {
+    fun completeTask(task: Task) = completeAndRepeat(task, makeNextCopy = true)
+
+    /**
+     * Completes [task] through the one shared step ([completeWithNextCopy]) that also makes the
+     * next occurrence of a repeating task, and remembers that copy so Undo can delete it.
+     * [makeNextCopy] false ends the series ("skip occurrence").
+     */
+    private fun completeAndRepeat(task: Task, makeNextCopy: Boolean) {
         viewModelScope.launch {
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
 
@@ -865,13 +880,21 @@ class TaskWallViewModel(
             applyTaskUpdate(task.id) { completedTask }
 
             // API call
-            val result = tasksRepository.completeTask(taskListId, task.id)
+            val result = tasksRepository.completeWithNextCopy(taskListId, task, makeNextCopy)
 
-            result.onSuccess { serverTask ->
+            result.onSuccess { completion ->
                 inFlightChanges.end(task.id)
-                applyTaskUpdate(task.id) { serverTask }
-                if (task.recurrenceRule != null) {
-                    spawnNextRecurrence(task, taskListId)
+                applyTaskUpdate(task.id) { completion.serverTask }
+                completion.nextCopy?.let { nextCopies[task.id] = it.id }
+                if (completion.nextCopyError != null) {
+                    Log.w(TAG, "Failed to make next copy of '${task.title}': ${completion.nextCopyError.message}")
+                    reportActionFailure(
+                        "Marked done, but couldn't make the next \"${task.title}\". It won't come back on its own."
+                    )
+                }
+                // Bring the new copy onto the screen.
+                if (completion.nextCopy != null || completion.nextCopyError != null) {
+                    performRefresh(showSyncIndicator = false)
                 }
             }
             result.onFailure { error ->
@@ -881,31 +904,12 @@ class TaskWallViewModel(
                 _undoState.value = null
                 undoTimeoutJob?.cancel()
                 if (retryAfterAuthFailure(error)) return@launch
-                _uiState.update { it.copy(error = "Failed to complete task: ${error.message}") }
+                reportActionFailure(
+                    if (makeNextCopy) "Couldn't mark that done. Check the connection and try again."
+                    else "Couldn't skip that one. Check the connection and try again."
+                )
             }
         }
-    }
-
-    /**
-     * Spawn a fresh recurring task instance after the previous one is completed.
-     * Uses LocalDate.now() as the 'from' date so the next due date rolls forward
-     * from today regardless of when the task was originally due.
-     */
-    private suspend fun spawnNextRecurrence(completedTask: Task, taskListId: String) {
-        val rule = completedTask.recurrenceRule ?: return
-        val nextDue = rule.nextDueDate(LocalDate.now())
-        val encodedNotes = TaskMetadata.encode(completedTask.cleanNotes, rule, completedTask.priority)
-        tasksRepository.createTask(
-            taskListId = taskListId,
-            title = completedTask.title,
-            dueDate = nextDue,
-            parentId = completedTask.parentId,
-            notes = encodedNotes
-        ).onFailure { error ->
-            Log.w(TAG, "Failed to spawn recurrence for '${completedTask.title}': ${error.message}")
-            _uiState.update { it.copy(error = "Recurring task created but next instance failed: ${error.message}") }
-        }
-        performRefresh(showSyncIndicator = false)
     }
 
     /**
@@ -916,7 +920,7 @@ class TaskWallViewModel(
         undoTimeoutJob?.cancel()
         _undoState.value = null
         when (undo.action) {
-            UndoAction.COMPLETE -> uncompleteTask(undo.task)
+            UndoAction.COMPLETE -> undoCompletedTask(undo.task)
             UndoAction.DELETE -> {
                 // Re-create the deleted task
                 viewModelScope.launch {
@@ -933,6 +937,42 @@ class TaskWallViewModel(
                         notes = encodedNotes.ifEmpty { null }
                     ).onSuccess { refresh() }
                 }
+            }
+        }
+    }
+
+    /**
+     * Undoes a completion: the task goes back to open and the next copy that completion made, if
+     * any, is deleted, so one task is left.
+     */
+    private fun undoCompletedTask(original: Task) {
+        viewModelScope.launch {
+            val taskListId = findTaskListIdForTask(original.id) ?: return@launch
+            val restored = original.copy(isCompleted = false, completedAt = null)
+            val copyId = nextCopies.remove(original.id)
+
+            // Optimistic update
+            inFlightChanges.begin(original.id)
+            copyId?.let { inFlightChanges.begin(it) }
+            applyTaskUpdate(original.id) { restored }
+            copyId?.let { applyTaskRemoval(it) }
+
+            val result = tasksRepository.undoCompletionWithCopy(taskListId, original.id, copyId)
+
+            inFlightChanges.end(original.id)
+            copyId?.let { inFlightChanges.end(it) }
+            result.onSuccess { undone ->
+                applyTaskUpdate(original.id) { undone.restored }
+                if (undone.nextCopyError != null) {
+                    reportActionFailure("Undone, but the next \"${original.title}\" is still there. Delete it by hand.")
+                    performRefresh(showSyncIndicator = false)
+                }
+            }
+            result.onFailure { error ->
+                // Revert on failure
+                applyTaskUpdate(original.id) { original }
+                if (retryAfterAuthFailure(error)) return@launch
+                reportActionFailure("Failed to uncomplete task: ${error.message}")
             }
         }
     }
@@ -1137,14 +1177,23 @@ class TaskWallViewModel(
         }
         // Find the actual Task object for undo support
         val actualTask = findTask(target.taskId)
-        if (voiceCommandExecutor.complete(target) is VoiceOutcome.Done) {
-            finishVoiceCommand()
-            // Set undo state like encoder completion does
-            if (actualTask != null) showUndo(actualTask, target.taskListId, UndoAction.COMPLETE)
-            refresh()
-        } else {
-            voiceCaptureManager.setError("Failed to complete task")
-        }
+        voiceCommandExecutor.complete(target, actualTask).fold(
+            onSuccess = { completion ->
+                finishVoiceCommand()
+                // Set undo state like encoder completion does, with the next copy it made
+                if (actualTask != null) {
+                    showUndo(actualTask, target.taskListId, UndoAction.COMPLETE)
+                    completion.nextCopy?.let { nextCopies[actualTask.id] = it.id }
+                    if (completion.nextCopyError != null) {
+                        reportActionFailure(
+                            "Marked done, but couldn't make the next \"${actualTask.title}\". It won't come back on its own."
+                        )
+                    }
+                }
+                refresh()
+            },
+            onFailure = { voiceCaptureManager.setError("Failed to complete task") }
+        )
     }
 
     private suspend fun deleteTaskFromVoice(response: ParsedVoiceResponse) {
@@ -1836,10 +1885,17 @@ class TaskWallViewModel(
         _uiState.update { it.copy(calendarError = null) }
     }
 
+    /** Shows [message] as the error badge. A sync that lands after it does not erase it. */
+    private fun reportActionFailure(message: String) {
+        actionError = message
+        _uiState.update { it.copy(error = message) }
+    }
+
     /**
      * Clear error message
      */
     fun clearError() {
+        actionError = null
         _uiState.update { it.copy(error = null) }
     }
 
@@ -2236,32 +2292,7 @@ class TaskWallViewModel(
         }
     }
 
-    fun skipRecurrence(task: Task) {
-        // Complete the task but suppress spawning the next instance
-        viewModelScope.launch {
-            val taskListId = findTaskListIdForTask(task.id) ?: return@launch
-
-            showUndo(task, taskListId, UndoAction.COMPLETE)
-
-            val completedTask = task.copy(isCompleted = true, completedAt = LocalDateTime.now())
-            inFlightChanges.begin(task.id)
-            applyTaskUpdate(task.id) { completedTask }
-
-            val result = tasksRepository.completeTask(taskListId, task.id)
-            result.onSuccess {
-                inFlightChanges.end(task.id)
-                applyTaskUpdate(task.id) { it }
-                // Deliberately NOT calling spawnNextRecurrence
-            }
-            result.onFailure { error ->
-                inFlightChanges.end(task.id)
-                applyTaskUpdate(task.id) { task }
-                _undoState.value = null
-                undoTimeoutJob?.cancel()
-                _uiState.update { it.copy(error = "Failed to skip occurrence: ${error.message}") }
-            }
-        }
-    }
+    fun skipRecurrence(task: Task) = completeAndRepeat(task, makeNextCopy = false)
 
     override fun onCleared() {
         autoSyncJob?.cancel()

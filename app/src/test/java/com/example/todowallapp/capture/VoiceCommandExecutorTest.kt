@@ -318,7 +318,7 @@ class VoiceCommandExecutorTest {
         ) { "list-of-$it" }!!
 
         assertEquals(VoiceTarget("t1", "list-of-t1"), target)
-        assertEquals(VoiceOutcome.Done, executor.complete(target))
+        assertTrue(executor.complete(target).isSuccess)
         assertEquals(VoiceOutcome.Done, executor.delete(target))
         assertEquals(listOf("list-of-t1" to "t1"), tasks.completed)
         assertEquals(listOf("list-of-t1" to "t1"), tasks.deleted)
@@ -341,7 +341,7 @@ class VoiceCommandExecutorTest {
         tasks.failComplete = IOException("complete")
         tasks.failDelete = IOException("delete")
 
-        assertEquals(VoiceOutcome.Failed(tasks.failComplete), executor.complete(target))
+        assertSame(tasks.failComplete, executor.complete(target).exceptionOrNull())
         assertEquals(VoiceOutcome.Failed(tasks.failDelete), executor.delete(target))
     }
 

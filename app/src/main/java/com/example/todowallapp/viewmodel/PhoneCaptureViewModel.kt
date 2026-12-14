@@ -13,6 +13,8 @@ import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.VoiceCommandExecutor
+import com.example.todowallapp.capture.completeWithNextCopy
+import com.example.todowallapp.capture.undoCompletionWithCopy
 import com.example.todowallapp.capture.plannerEventLines
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.repository.WallSettingsRepository
@@ -134,7 +136,8 @@ class PhoneCaptureViewModel(
     private var wakeHour = 7
     private var sleepHour = 23
 
-    private data class PhoneUndoState(val task: Task, val taskListId: String)
+    /** [nextCopyId] is the next occurrence the completion made for a repeating task, so Undo can delete it. */
+    private data class PhoneUndoState(val task: Task, val taskListId: String, val nextCopyId: String? = null)
     private val _undoState = MutableStateFlow<PhoneUndoState?>(null)
     private var undoTimeoutJob: Job? = null
 
@@ -290,23 +293,30 @@ class PhoneCaptureViewModel(
         val isCompleting = !task.isCompleted
 
         viewModelScope.launch {
-            val result = if (task.isCompleted) {
-                tasksRepository.uncompleteTask(taskListId, task.id)
-            } else {
-                tasksRepository.completeTask(taskListId, task.id)
+            if (!isCompleting) {
+                tasksRepository.uncompleteTask(taskListId, task.id).fold(
+                    onSuccess = { refreshTaskListsWithIndicator() },
+                    onFailure = { error ->
+                        _uiState.value = _uiState.value.copy(
+                            error = "Failed to update task: ${error.message ?: error.javaClass.simpleName}"
+                        )
+                    }
+                )
+                return@launch
             }
-
-            result.fold(
-                onSuccess = {
-                    if (isCompleting) {
-                        _undoState.value = PhoneUndoState(task, taskListId)
-                        _uiState.value = _uiState.value.copy(undoTask = task)
-                        undoTimeoutJob?.cancel()
-                        undoTimeoutJob = viewModelScope.launch {
-                            delay(5_000)
-                            _undoState.value = null
-                            _uiState.value = _uiState.value.copy(undoTask = null)
-                        }
+            // The one shared step: completes the task and makes the next occurrence of a repeating one.
+            tasksRepository.completeWithNextCopy(taskListId, task).fold(
+                onSuccess = { completion ->
+                    _undoState.value = PhoneUndoState(task, taskListId, completion.nextCopy?.id)
+                    _uiState.value = _uiState.value.copy(undoTask = task)
+                    undoTimeoutJob?.cancel()
+                    undoTimeoutJob = viewModelScope.launch {
+                        delay(5_000)
+                        _undoState.value = null
+                        _uiState.value = _uiState.value.copy(undoTask = null)
+                    }
+                    if (completion.nextCopyError != null) {
+                        _uiState.value = _uiState.value.copy(infoMessage = nextCopyFailedMessage(task))
                     }
                     refreshTaskListsWithIndicator()
                 },
@@ -319,13 +329,17 @@ class PhoneCaptureViewModel(
         }
     }
 
+    private fun nextCopyFailedMessage(task: Task) =
+        "Marked done, but couldn't make the next \"${task.title}\". It won't come back on its own."
+
     fun undoCompletion() {
         val undo = _undoState.value ?: return
         undoTimeoutJob?.cancel()
         _undoState.value = null
         _uiState.value = _uiState.value.copy(undoTask = null)
         viewModelScope.launch {
-            tasksRepository.uncompleteTask(undo.taskListId, undo.task.id)
+            // Puts the task back and deletes the next occurrence its completion made.
+            tasksRepository.undoCompletionWithCopy(undo.taskListId, undo.task.id, undo.nextCopyId)
             refreshTaskListsWithIndicator()
         }
     }
@@ -452,10 +466,18 @@ class PhoneCaptureViewModel(
                             voiceCaptureManager.setError("Couldn't tell which task you meant — try its name again")
                             return@launch
                         }
-                    when (voiceCommandExecutor.complete(target)) {
-                        is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to complete task")
-                        else -> finishVoiceCommand()
-                    }
+                    val task = _uiState.value.taskLists.asSequence()
+                        .flatMap { it.tasks.asSequence() }
+                        .firstOrNull { it.id == target.taskId }
+                    voiceCommandExecutor.complete(target, task).fold(
+                        onSuccess = { completion ->
+                            if (completion.nextCopyError != null && task != null) {
+                                _uiState.value = _uiState.value.copy(infoMessage = nextCopyFailedMessage(task))
+                            }
+                            finishVoiceCommand()
+                        },
+                        onFailure = { voiceCaptureManager.setError("Failed to complete task") }
+                    )
                 }
 
                 VoiceIntent.DELETE -> {
