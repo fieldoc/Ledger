@@ -542,7 +542,7 @@ fun CalendarScreen(
                 if (showTaskPicker) {
                     val focusCount = taskPickerFocusableCount(pendingTasksByList, taskPickerExpandedList)
                     when (keyEvent.key) {
-                        Key.DirectionUp, Key.DirectionRight -> {
+                        Key.DirectionUp, Key.DirectionLeft -> {
                             if (taskPickerFocusIndex > 0) {
                                 taskPickerFocusIndex -= 1
                                 // Auto-expand if focus lands on a different list header
@@ -561,7 +561,7 @@ fun CalendarScreen(
                             }
                             return@onKeyEvent true
                         }
-                        Key.DirectionDown, Key.DirectionLeft -> {
+                        Key.DirectionDown, Key.DirectionRight -> {
                             if (taskPickerFocusIndex < focusCount - 1) {
                                 taskPickerFocusIndex += 1
                                 val headerIdx = taskPickerResolveHeaderListIndex(
@@ -643,11 +643,11 @@ fun CalendarScreen(
                 val actionTarget = eventActionTarget
                 if (showEventAction && actionTarget != null) {
                     when (keyEvent.key) {
-                        Key.DirectionUp, Key.DirectionRight -> {
+                        Key.DirectionUp, Key.DirectionLeft -> {
                             if (eventActionFocus > 0) eventActionFocus -= 1
                             return@onKeyEvent true
                         }
-                        Key.DirectionDown, Key.DirectionLeft -> {
+                        Key.DirectionDown, Key.DirectionRight -> {
                             if (eventActionFocus < EVENT_ACTION_COUNT - 1) eventActionFocus += 1
                             return@onKeyEvent true
                         }

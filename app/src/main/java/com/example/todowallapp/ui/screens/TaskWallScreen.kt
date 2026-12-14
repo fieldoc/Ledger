@@ -1174,11 +1174,11 @@ internal fun TaskWallScreen(
                     when (keyEvent.type) {
                         KeyEventType.KeyDown -> {
                             when (keyEvent.key) {
-                                Key.DirectionUp, Key.DirectionRight -> {
+                                Key.DirectionUp, Key.DirectionLeft -> {
                                     contextMenuSelectedIndex = (contextMenuSelectedIndex - 1).coerceAtLeast(0)
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
-                                Key.DirectionDown, Key.DirectionLeft -> {
+                                Key.DirectionDown, Key.DirectionRight -> {
                                     contextMenuSelectedIndex = (contextMenuSelectedIndex + 1)
                                         .coerceAtMost((contextMenuDisplayActions.size - 1).coerceAtLeast(0))
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
@@ -1205,11 +1205,11 @@ internal fun TaskWallScreen(
                     when (keyEvent.type) {
                         KeyEventType.KeyDown -> {
                             when (keyEvent.key) {
-                                Key.DirectionDown, Key.DirectionLeft -> {
+                                Key.DirectionDown, Key.DirectionRight -> {
                                     val _ = onMoveReorder(1) // whether the task could move further is not needed here
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
-                                Key.DirectionUp, Key.DirectionRight -> {
+                                Key.DirectionUp, Key.DirectionLeft -> {
                                     val _ = onMoveReorder(-1)
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
@@ -1233,11 +1233,11 @@ internal fun TaskWallScreen(
                 if (showRecurrencePicker) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         when (keyEvent.key) {
-                            Key.DirectionUp, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionLeft -> {
                                 recurrencePickerState.rotate(-1)
                                 performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                             }
-                            Key.DirectionDown, Key.DirectionLeft -> {
+                            Key.DirectionDown, Key.DirectionRight -> {
                                 recurrencePickerState.rotate(1)
                                 performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                             }
@@ -1269,13 +1269,13 @@ internal fun TaskWallScreen(
                 if (showDetailOverlay) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         when (keyEvent.key) {
-                            Key.DirectionUp, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionLeft -> {
                                 if (detailScrollState.value > 0) {
                                     clickScope.launch { detailScrollState.animateScrollBy(-detailScrollStepPx) }
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
                             }
-                            Key.DirectionDown, Key.DirectionLeft -> {
+                            Key.DirectionDown, Key.DirectionRight -> {
                                 if (detailScrollState.value < detailScrollState.maxValue) {
                                     clickScope.launch { detailScrollState.animateScrollBy(detailScrollStepPx) }
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
@@ -1305,11 +1305,11 @@ internal fun TaskWallScreen(
                         )
                         val position = rows.indexOf(searchOverlayIndex)
                         when (keyEvent.key) {
-                            Key.DirectionUp, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionLeft -> {
                                 searchOverlayIndex = rows[(position - 1).coerceAtLeast(0)]
                                 performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                             }
-                            Key.DirectionDown, Key.DirectionLeft -> {
+                            Key.DirectionDown, Key.DirectionRight -> {
                                 // A stale index (row just hidden) lands on Done, never on an action.
                                 searchOverlayIndex = if (position < 0) {
                                     SearchFilterRows.DONE
@@ -1357,10 +1357,10 @@ internal fun TaskWallScreen(
                         when (keyEvent.key) {
                             // A turn is a new gesture: a waiting first click is dropped, so it can
                             // never complete whichever task the turn moved focus to.
-                            Key.DirectionUp, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionLeft -> {
                                 cancelPendingClickJob(); clickDetector.cancelArmed(); navigateUp(); true
                             }
-                            Key.DirectionDown, Key.DirectionLeft -> {
+                            Key.DirectionDown, Key.DirectionRight -> {
                                 cancelPendingClickJob(); clickDetector.cancelArmed(); navigateDown(); true
                             }
                             Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
