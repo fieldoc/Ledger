@@ -12,6 +12,7 @@ import com.example.todowallapp.capture.openVoiceTaskRefs
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.deletePlanEvents
 import com.example.todowallapp.capture.VoiceCommandExecutor
 import com.example.todowallapp.capture.completeWithNextCopy
 import com.example.todowallapp.capture.undoCompletionWithCopy
@@ -83,7 +84,9 @@ data class PhoneCaptureUiState(
     /** Today's events from the primary calendar; empty without calendar access. */
     val todayEvents: List<CalendarEvent> = emptyList(),
     /** How many events an accepted day plan wrote, while its 8-second undo is open. */
-    val planUndoCount: Int? = null
+    val planUndoCount: Int? = null,
+    /** Set when an undo could not remove every event: what happened, offered with Try again for 8 seconds. */
+    val planUndoRetryMessage: String? = null
 )
 
 class PhoneCaptureViewModel(
@@ -129,7 +132,12 @@ class PhoneCaptureViewModel(
     /** Words that asked for a plan before calendar access was granted, planned once it is. */
     private var pendingPlanTranscript: String? = null
 
-    private data class PhonePlanUndo(val eventIds: List<String>, val calendarId: String)
+    private data class PhonePlanUndo(
+        val eventIds: List<String>,
+        val calendarId: String,
+        /** The one try-again offer after an undo that left some events behind. */
+        val isRetry: Boolean = false
+    )
     private var planUndo: PhonePlanUndo? = null
     private var planUndoTimeoutJob: Job? = null
 
@@ -708,19 +716,33 @@ class PhoneCaptureViewModel(
         }
     }
 
-    /** Undo on the snackbar: deletes the events the accepted plan wrote. */
+    /**
+     * Undo on the snackbar: deletes the events the accepted plan wrote and says what really
+     * happened. If some could not be removed, one more try is offered for just those; a second
+     * failure is reported and not offered again.
+     */
     fun undoDayPlan() {
         val undo = planUndo ?: return
         planUndoTimeoutJob?.cancel()
         planUndo = null
-        _uiState.update { it.copy(planUndoCount = null) }
+        _uiState.update { it.copy(planUndoCount = null, planUndoRetryMessage = null) }
         viewModelScope.launch {
-            var deleted = 0
-            for (eventId in undo.eventIds) {
-                if (calendarRepository.deleteEvent(calendarId = undo.calendarId, eventId = eventId).isSuccess) deleted++
-            }
-            _uiState.update {
-                it.copy(infoMessage = "Removed $deleted event${if (deleted != 1) "s" else ""} from your calendar")
+            val outcome = deletePlanEvents(calendarRepository, undo.calendarId, undo.eventIds)
+            when {
+                outcome.allRemoved ->
+                    _uiState.update { it.copy(infoMessage = outcome.message()) }
+                undo.isRetry ->
+                    _uiState.update { it.copy(infoMessage = outcome.stillThereMessage()) }
+                else -> {
+                    planUndo = PhonePlanUndo(outcome.failedIds, undo.calendarId, isRetry = true)
+                    _uiState.update { it.copy(planUndoRetryMessage = outcome.message()) }
+                    planUndoTimeoutJob?.cancel()
+                    planUndoTimeoutJob = viewModelScope.launch {
+                        delay(PLAN_UNDO_TIMEOUT_MS)
+                        planUndo = null
+                        _uiState.update { it.copy(planUndoRetryMessage = null) }
+                    }
+                }
             }
             refreshTodaySchedule()
         }

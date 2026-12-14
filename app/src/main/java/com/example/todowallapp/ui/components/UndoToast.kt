@@ -46,6 +46,8 @@ fun UndoToast(
     modifier: Modifier = Modifier,
     taskTitle: String? = null,
     overrideMessage: String? = null,
+    /** The first action. "Undo" unless the toast offers something else, such as "Try again". */
+    actionLabel: String = "Undo",
     onUndo: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -72,7 +74,7 @@ fun UndoToast(
                     .clip(cardShape)
                     .background(colors.surfaceElevated)
                     .border(1.dp, colors.borderColor, cardShape)
-                    .semantics { contentDescription = "$message. Undo available." }
+                    .semantics { contentDescription = "$message. $actionLabel available." }
                     .padding(start = Spacing.l, end = Spacing.s, top = Spacing.s, bottom = Spacing.s),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -87,7 +89,7 @@ fun UndoToast(
 
                 Spacer(modifier = Modifier.width(Spacing.m))
 
-                ToastAction(label = "Undo", color = colors.accentPrimary, bold = true, onClick = onUndo)
+                ToastAction(label = actionLabel, color = colors.accentPrimary, bold = true, onClick = onUndo)
 
                 Spacer(modifier = Modifier.width(Spacing.xs))
 

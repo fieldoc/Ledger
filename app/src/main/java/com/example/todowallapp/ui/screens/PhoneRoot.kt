@@ -155,6 +155,20 @@ fun PhoneRoot(
         }
     }
 
+    // An undo that left some events on the calendar says so, with one Try again for those.
+    val planUndoRetryMessage = uiState.planUndoRetryMessage
+    LaunchedEffect(planUndoRetryMessage) {
+        if (planUndoRetryMessage != null) {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(
+                message = planUndoRetryMessage,
+                actionLabel = "Try again",
+                duration = SnackbarDuration.Indefinite,
+            )
+            if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
+        }
+    }
+
     // Info messages ("Claude key saved", "Added 3 tasks…") show once, then clear from the state.
     // The snackbar runs in the screen's scope so clearing the message does not cancel it.
     val infoMessage = uiState.infoMessage

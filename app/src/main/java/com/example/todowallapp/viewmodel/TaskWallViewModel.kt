@@ -14,6 +14,8 @@ import com.example.todowallapp.auth.isTransientSignInFailure
 import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.DayOrganizerCoordinator
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.deletePlanEvents
+import com.example.todowallapp.capture.eventCountLabel
 import com.example.todowallapp.capture.RescheduleRetryContext
 import com.example.todowallapp.capture.buildVoiceAddOptions
 import com.example.todowallapp.capture.openVoiceTaskRefs
@@ -215,7 +217,13 @@ class TaskWallViewModel(
         val eventIds: List<String>,
         val calendarId: String,
         /** Each offer gets its own number, so a click after a turn is told apart (UndoClickCapture). */
-        val serial: Long = 0L
+        val serial: Long = 0L,
+        /**
+         * True for the one offer to try again after an undo that could not remove every event.
+         * [eventIds] are then only the events still on the calendar, and [message] says what happened.
+         */
+        val isRetry: Boolean = false,
+        val message: String? = null
     )
     private var planUndoSerial = 0L
     private val _planUndoState = MutableStateFlow<PlanUndoState?>(null)
@@ -1442,34 +1450,11 @@ class TaskWallViewModel(
     fun acceptDayPlan() {
         viewModelScope.launch {
             dayOrganizerCoordinator.acceptPlan()
-                .onSuccess { count ->
-                    val createdIds = dayOrganizerCoordinator.getLastCreatedEventIds()
-
-                    // Set recently-created IDs for highlight animation (clear after 3s)
-                    _recentlyCreatedEventIds.value = createdIds.toSet()
-                    viewModelScope.launch {
-                        delay(NEW_EVENT_HIGHLIGHT_MS)
-                        _recentlyCreatedEventIds.value = emptySet()
-                    }
-
-                    // Set plan undo state with the 8-second timeout
-                    _planUndoState.value = PlanUndoState(
-                        eventCount = count,
-                        eventIds = createdIds,
-                        calendarId = dayOrganizerCoordinator.getTargetCalendarId(),
-                        serial = ++planUndoSerial
-                    )
-                    planUndoTimeoutJob?.cancel()
-                    planUndoTimeoutJob = viewModelScope.launch {
-                        delay(PLAN_UNDO_TIMEOUT_MS)
-                        _planUndoState.value = null
-                    }
-
+                .onSuccess {
+                    offerPlanUndo()
                     loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
                 }
-                .onFailure { error ->
-                    setTransientMessage("Failed to create events: ${error.message}")
-                }
+                // A failed write leaves the planner's own card up, with Retry and Dismiss rows.
             // Only restore voice pipeline when coordinator has fully finished (not PartialSuccess)
             if (dayOrganizerCoordinator.state.value is DayOrganizerState.Idle) {
                 restoreVoicePipelineCallback()
@@ -1477,24 +1462,68 @@ class TaskWallViewModel(
         }
     }
 
+    /**
+     * Opens the 8-second undo for every event the plan has written so far, including any that a
+     * "Retry failed" wrote later, and lights them up for 3 seconds.
+     */
+    private fun offerPlanUndo() {
+        val createdIds = dayOrganizerCoordinator.getLastCreatedEventIds()
+        if (createdIds.isEmpty()) return
+
+        // Set recently-created IDs for highlight animation (clear after 3s)
+        _recentlyCreatedEventIds.value = createdIds.toSet()
+        viewModelScope.launch {
+            delay(NEW_EVENT_HIGHLIGHT_MS)
+            _recentlyCreatedEventIds.value = emptySet()
+        }
+
+        startPlanUndo(
+            PlanUndoState(
+                eventCount = createdIds.size,
+                eventIds = createdIds,
+                calendarId = dayOrganizerCoordinator.getTargetCalendarId(),
+                serial = ++planUndoSerial
+            )
+        )
+    }
+
+    /** Shows [offer] and takes it away after 8 seconds. */
+    private fun startPlanUndo(offer: PlanUndoState) {
+        _planUndoState.value = offer
+        planUndoTimeoutJob?.cancel()
+        planUndoTimeoutJob = viewModelScope.launch {
+            delay(PLAN_UNDO_TIMEOUT_MS)
+            _planUndoState.value = null
+        }
+    }
+
+    /**
+     * Deletes the plan's events and says what really happened. If some could not be removed, the
+     * toast offers one more try for just those; a second failure is reported and not offered again.
+     */
     fun undoPlanAcceptance() {
         val state = _planUndoState.value ?: return
         planUndoTimeoutJob?.cancel()
         _planUndoState.value = null
         _recentlyCreatedEventIds.value = emptySet()
         viewModelScope.launch {
-            var deleted = 0
-            val deletedEventIds = mutableSetOf<String>()
-            for (eventId in state.eventIds) {
-                val result = calendarRepository.deleteEvent(calendarId = state.calendarId, eventId = eventId)
-                if (result.isSuccess) {
-                    deleted++
-                    deletedEventIds += eventId
-                }
-            }
+            val outcome = deletePlanEvents(calendarRepository, state.calendarId, state.eventIds)
             // Tasks the plan had scheduled are no longer scheduled.
-            clearScheduledMarksForEvents(deletedEventIds)
-            setTransientMessage("Removed $deleted event${if (deleted != 1) "s" else ""} from calendar")
+            clearScheduledMarksForEvents(outcome.removedIds.toSet())
+            when {
+                outcome.allRemoved -> setTransientMessage(outcome.message())
+                state.isRetry -> reportActionFailure(outcome.stillThereMessage())
+                else -> startPlanUndo(
+                    PlanUndoState(
+                        eventCount = outcome.failedIds.size,
+                        eventIds = outcome.failedIds,
+                        calendarId = state.calendarId,
+                        serial = ++planUndoSerial,
+                        isRetry = true,
+                        message = outcome.message()
+                    )
+                )
+            }
             loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
         }
     }
@@ -1599,12 +1628,12 @@ class TaskWallViewModel(
         viewModelScope.launch {
             dayOrganizerCoordinator.retryFailedBlocks(blocks)
                 .onSuccess { count ->
-                    setTransientMessage("$count additional event${if (count != 1) "s" else ""} created")
+                    setTransientMessage("${eventCountLabel(count)} added")
+                    // The events this wrote join the plan's undo, so one Undo removes them all.
+                    offerPlanUndo()
                     loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
                 }
-                .onFailure { error ->
-                    setTransientMessage("Retry failed: ${error.message}")
-                }
+                // Every block failing again leaves the planner's card up, with Retry and Dismiss.
             if (dayOrganizerCoordinator.state.value is DayOrganizerState.Idle) {
                 restoreVoicePipelineCallback()
             }

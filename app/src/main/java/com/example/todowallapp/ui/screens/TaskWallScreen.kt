@@ -1854,7 +1854,8 @@ internal fun TaskWallScreen(
             // Plan undo toast — above the task undo toast
             UndoToast(
                 visible = planUndoState != null,
-                overrideMessage = planUndoState?.let { planAddedMessage(it.eventCount) },
+                overrideMessage = planUndoState?.let { it.message ?: planAddedMessage(it.eventCount) },
+            actionLabel = if (planUndoState?.isRetry == true) "Try again" else "Undo",
                 onUndo = onUndoPlanAcceptance,
                 onDismiss = onDismissPlanUndo
             )
