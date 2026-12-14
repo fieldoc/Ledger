@@ -1,5 +1,8 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.viewmodel.syncProblemLine
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.LocalDateTime
 import com.example.todowallapp.ui.components.rememberPhoneTimeFormat
@@ -108,6 +111,10 @@ private fun priorityRank(priority: TaskPriority): Int = when (priority) {
     TaskPriority.NORMAL -> 2
 }
 
+/** The clock time of an epoch-millisecond moment, in the phone's own 12 or 24 hour style. */
+private fun clockTimeText(epochMillis: Long, format: DateTimeFormatter): String =
+    Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalTime().format(format)
+
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
 private fun agoText(thenMillis: Long, nowMillis: Long): String {
     val minutes = (nowMillis - thenMillis).coerceAtLeast(0L) / 60_000L
@@ -193,6 +200,19 @@ fun PhoneTodayScreen(
             }
         }
 
+        if (uiState.lastSyncFailed) {
+            item(key = "sync_problem") {
+                PhoneGutter {
+                    Text(
+                        text = syncProblemLine(lastSynced?.let { clockTimeText(it, timeFormat) }),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = Spacing.s),
+                    )
+                }
+            }
+        }
+
         item(key = "capture") {
             PhoneGutter { CaptureCard(onVoiceClick = onVoiceClick, onCameraClick = onCameraClick, onPlanDayClick = onPlanDayClick) }
         }
@@ -243,6 +263,9 @@ fun PhoneTodayScreen(
         when {
             // While the first load runs, the spinner in the title is enough.
             hasNoTasks && uiState.isLoading -> Unit
+
+            // The lists could not be read, so "No tasks yet" would not be true; the line above says so.
+            hasNoTasks && uiState.lastSyncFailed -> Unit
 
             hasNoTasks -> item(key = "empty") {
                 PhoneGutter {

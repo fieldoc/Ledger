@@ -80,6 +80,8 @@ data class PhoneCaptureUiState(
     val undoTask: Task? = null,
     /** When the task lists last loaded successfully (epoch ms), or null before the first sync. */
     val lastSyncedAtMillis: Long? = null,
+    /** The last refresh did not load every list, so what shows may be older than "Updated" says. */
+    val lastSyncFailed: Boolean = false,
     /** The day planner's sheet is open. */
     val showDayPlanSheet: Boolean = false,
     /** The planner sheet is asking for calendar access before it can plan. */
@@ -307,25 +309,7 @@ class PhoneCaptureViewModel(
         refreshTodaySchedule()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, error = null)
-            val result = loadTaskLists()
-            result.fold(
-                onSuccess = { loaded ->
-                    _uiState.value = _uiState.value.copy(
-                        taskLists = loaded,
-                        isLoading = false,
-                        isSyncing = false,
-                        claudeKeyPresent = claudeKeyStore.hasApiKey(),
-                        lastSyncedAtMillis = System.currentTimeMillis()
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        isSyncing = false,
-                        error = "Failed to load tasks: ${error.message ?: error.javaClass.simpleName}"
-                    )
-                }
-            )
+            applyTaskLoad(loadTaskLists())
         }
     }
 
@@ -334,24 +318,52 @@ class PhoneCaptureViewModel(
         refreshTodaySchedule()
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isSyncing = true, error = null)
-            val result = loadTaskLists()
-            result.fold(
-                onSuccess = { loaded ->
-                    _uiState.value = _uiState.value.copy(
-                        taskLists = loaded,
+            applyTaskLoad(loadTaskLists())
+        }
+    }
+
+    /**
+     * The refresh the phone does by itself, on returning to the app and at the sync interval while
+     * it is in front. Skipped while another is running or if the last good one was under
+     * [minGapMillis] ago. It shows no spinner and no error card: a failure only leaves the quiet
+     * "Couldn't update" line on Today.
+     */
+    fun refreshInBackground(minGapMillis: Long) {
+        val state = _uiState.value
+        val busy = state.isLoading || state.isSyncing
+        if (!state.sessionReady) return
+        if (!shouldRefreshNow(state.lastSyncedAtMillis, System.currentTimeMillis(), minGapMillis, busy)) return
+        refreshTodaySchedule()
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSyncing = true)
+            applyTaskLoad(loadTaskLists())
+        }
+    }
+
+    /**
+     * Shows a finished load. The time "Updated" counts from moves only when every list loaded; a
+     * list that failed keeps its last tasks, and the quiet line on Today says the data is older.
+     */
+    private fun applyTaskLoad(result: Result<PhoneTaskLoad>) {
+        result.fold(
+            onSuccess = { load ->
+                _uiState.update {
+                    it.copy(
+                        taskLists = load.lists,
+                        isLoading = false,
                         isSyncing = false,
                         claudeKeyPresent = claudeKeyStore.hasApiKey(),
-                        lastSyncedAtMillis = System.currentTimeMillis()
-                    )
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        isSyncing = false,
-                        error = "Failed to refresh tasks: ${error.message ?: error.javaClass.simpleName}"
+                        lastSyncedAtMillis = if (load.allLoaded) System.currentTimeMillis() else it.lastSyncedAtMillis,
+                        lastSyncFailed = !load.allLoaded
                     )
                 }
-            )
-        }
+            },
+            onFailure = {
+                _uiState.update {
+                    it.copy(isLoading = false, isSyncing = false, lastSyncFailed = true)
+                }
+            }
+        )
     }
 
     /** Draws [update] applied to the task with [taskId] now, without waiting for Google. */
@@ -1270,23 +1282,23 @@ class PhoneCaptureViewModel(
         )
     }
 
-    private suspend fun loadTaskLists(): Result<List<TaskListWithTasks>> {
+    /** What one pass over every list brought back. [allLoaded] is false if any list could not be read. */
+    private class PhoneTaskLoad(val lists: List<TaskListWithTasks>, val allLoaded: Boolean)
+
+    private suspend fun loadTaskLists(): Result<PhoneTaskLoad> {
         return suspendRunCatching {
             val lists = tasksRepository.getTaskLists().getOrThrow()
-            val tasksByList = coroutineScope {
+            val fetched = coroutineScope {
                 lists.map { list ->
-                    async {
-                        val tasks = tasksRepository.getTasks(list.id).getOrElse { emptyList() }
-                        TaskListWithTasks(
-                            taskList = list,
-                            tasks = sortTasksForDisplay(tasks)
-                        )
-                    }
+                    // A list that fails to load has null tasks: it is not the same as an empty list.
+                    async { FetchedList(list, tasksRepository.getTasks(list.id).getOrNull()) }
                 }
             }.awaitAll()
 
-            tasksByList
-                .sortedWith(compareBy<TaskListWithTasks> { it.tasks.none { task -> !task.isCompleted } }.thenBy { it.taskList.title.lowercase() })
+            PhoneTaskLoad(
+                lists = buildPhoneLists(fetched, local = _uiState.value.taskLists),
+                allLoaded = fetched.all { it.tasks != null }
+            )
         }
     }
 
