@@ -14,6 +14,7 @@ import com.example.todowallapp.security.KeyValueStore
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -66,6 +67,8 @@ class DayOrganizerCoordinatorTest {
     /** Event writes fail unless [writesWork]; [failFrom] lets the first few writes through. */
     private class FakeCalendar(var writesWork: Boolean = false, private val failFrom: Int = 0) : CalendarRepository {
         private var written = 0
+        var createDelayMs = 0L
+        val created get() = written
         override fun initialize(account: Account?) = Unit
         override suspend fun getCalendars(): Result<List<GoogleCalendar>> = Result.success(emptyList())
         override suspend fun getEventsForDateRange(startDate: LocalDate, endDateInclusive: LocalDate, calendarId: String) =
@@ -74,6 +77,7 @@ class DayOrganizerCoordinatorTest {
             Result.failure<CalendarEvent>(UnsupportedOperationException())
         override suspend fun createEvent(title: String, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String, description: String?): Result<CalendarEvent> {
             written++
+            if (createDelayMs > 0) delay(createDelayMs)
             return if (writesWork && (failFrom == 0 || written < failFrom)) {
                 Result.success(CalendarEvent(id = "event-$written", title = title))
             } else {
@@ -465,5 +469,24 @@ class DayOrganizerCoordinatorTest {
         val sent = claude.requests.single().toString()
         assertTrue(sent.contains("calendar could not be read"))
         assertTrue(!sent.contains("No existing events"))
+    }
+
+    // ── A second click on Accept ──────────────────────────────────────
+
+    @Test
+    fun `a second Accept while the first is writing adds nothing twice`() = runBlocking {
+        val calendar = FakeCalendar(writesWork = true).apply { createDelayMs = 200 }
+        val c = coordinator(FakeClaude(reply(null, true)), calendar)
+        c.start(this)
+        c.awaitState<DayOrganizerState.PlanReady>()
+
+        val first = async { c.acceptPlan() }
+        yield() // the first Accept is now mid-write
+        val second = c.acceptPlan()
+
+        assertTrue(second.exceptionOrNull() is AlreadyWriting)
+        assertTrue(first.await().isSuccess)
+        assertEquals(1, calendar.created)
+        assertEquals(1, c.getLastCreatedEventIds().size)
     }
 }

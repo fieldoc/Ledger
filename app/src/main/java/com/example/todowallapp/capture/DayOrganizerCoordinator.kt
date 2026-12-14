@@ -146,6 +146,9 @@ enum class PlannerErrorRow { RETRY, PLAN_ANYWAY, DISMISS }
  * Thrown by a planner's events provider when the calendar could not be read. An empty list means
  * "nothing is on today"; this means "we do not know", and the planner must not pretend otherwise.
  */
+/** Returned by a write while an earlier write is still going. The caller ignores it. */
+class AlreadyWriting : Exception("The events are already being added")
+
 class CalendarReadFailed(cause: Throwable? = null) : Exception("Couldn't read your calendar", cause)
 
 /**
@@ -346,6 +349,8 @@ class DayOrganizerCoordinator(
     }
 
     suspend fun acceptPlan(): Result<Int> {
+        // A second click on Accept while the first is writing would write every event twice.
+        if (_state.value is DayOrganizerState.Confirming) return Result.failure(AlreadyWriting())
         val plan = currentPlan ?: return Result.failure(IllegalStateException("No plan available"))
         val newBlocks = plan.blocks.filter { !it.isExistingEvent }
         _state.value = DayOrganizerState.Confirming(current = 0, total = newBlocks.size)
@@ -403,6 +408,7 @@ class DayOrganizerCoordinator(
 
     /** Retry creating only the blocks that failed in a previous acceptPlan() call. */
     suspend fun retryFailedBlocks(blocks: List<PlanBlock>): Result<Int> {
+        if (_state.value is DayOrganizerState.Confirming) return Result.failure(AlreadyWriting())
         if (blocks.isEmpty()) return Result.success(0)
         _state.value = DayOrganizerState.Confirming(current = 0, total = blocks.size)
 
