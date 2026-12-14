@@ -130,6 +130,9 @@ class VoiceParsingCoordinator(
         val taskProvider = captureTaskProvider ?: { emptyList() }
         val listIdValidator = captureListIdValidator ?: return
         val text = lastTranscript ?: return
+        // Show Processing at once: the error card used to sit unchanged for the whole call,
+        // which looked like a dead button and invited a Dismiss that then let a draft appear.
+        voiceCaptureManager.setProcessing()
         handleRawTranscription(
             rawText = text,
             scope = scope,

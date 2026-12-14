@@ -1387,6 +1387,8 @@ class TaskWallViewModel(
     }
 
     fun dismissVoiceError() {
+        // A Retry may still be parsing; without this its draft would appear after the dismiss.
+        voiceParsingCoordinator.cancelParse()
         voiceParsingCoordinator.clearMetadata()
         voiceCaptureManager.resetToIdle()
     }
