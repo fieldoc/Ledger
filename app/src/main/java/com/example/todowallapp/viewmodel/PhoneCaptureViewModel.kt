@@ -470,6 +470,17 @@ class PhoneCaptureViewModel(
         voiceCaptureManager.cancel()
     }
 
+    /**
+     * The app left the screen while the phone was listening. Ends the session at once, which
+     * also unmutes the ringer, alarm and notification streams, and gives the recognizer back to
+     * the voice parser in case the day planner had borrowed it.
+     */
+    fun cancelListeningWhenAppStops() {
+        if (voiceCaptureManager.state.value !is VoiceInputState.Listening) return
+        cancelVoiceInput()
+        configureVoiceParsing()
+    }
+
     fun dismissVoiceError() {
         // A Retry may still be parsing; without this its draft would appear after the dismiss.
         voiceParsingCoordinator.cancelParse()
