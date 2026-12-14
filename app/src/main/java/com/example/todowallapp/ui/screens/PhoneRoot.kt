@@ -124,12 +124,17 @@ fun PhoneRoot(
     val currentUndo by rememberUpdatedState(onUndoCompletion)
     val currentDismissMessage by rememberUpdatedState(onDismissMessage)
 
+    // How many day-plan snackbars (Undo, Try again) are showing or about to. The plan's Undo is the
+    // only way to take back what it wrote to the calendar, so nothing else may dismiss it: a
+    // completed task's Undo waits its turn behind it instead (a ticked task can be unticked).
+    val planSnackbars = remember { intArrayOf(0) }
+
     // Undo lives exactly as long as uiState.undoTask: when the ViewModel's timer clears it,
     // this effect restarts and cancelling showSnackbar takes the snackbar down.
     val undoTask = uiState.undoTask
     LaunchedEffect(undoTask) {
         if (undoTask != null) {
-            snackbar.currentSnackbarData?.dismiss()
+            if (planSnackbars[0] == 0) snackbar.currentSnackbarData?.dismiss()
             val result = snackbar.showSnackbar(
                 message = "Task completed",
                 actionLabel = "Undo",
@@ -146,12 +151,17 @@ fun PhoneRoot(
     LaunchedEffect(planUndoCount) {
         if (planUndoCount != null) {
             snackbar.currentSnackbarData?.dismiss()
-            val result = snackbar.showSnackbar(
-                message = "Added ${countLabel(planUndoCount, "block", "blocks")} to your calendar",
-                actionLabel = "Undo",
-                duration = SnackbarDuration.Indefinite,
-            )
-            if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
+            planSnackbars[0]++
+            try {
+                val result = snackbar.showSnackbar(
+                    message = "Added ${countLabel(planUndoCount, "block", "blocks")} to your calendar",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Indefinite,
+                )
+                if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
+            } finally {
+                planSnackbars[0]--
+            }
         }
     }
 
@@ -160,12 +170,17 @@ fun PhoneRoot(
     LaunchedEffect(planUndoRetryMessage) {
         if (planUndoRetryMessage != null) {
             snackbar.currentSnackbarData?.dismiss()
-            val result = snackbar.showSnackbar(
-                message = planUndoRetryMessage,
-                actionLabel = "Try again",
-                duration = SnackbarDuration.Indefinite,
-            )
-            if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
+            planSnackbars[0]++
+            try {
+                val result = snackbar.showSnackbar(
+                    message = planUndoRetryMessage,
+                    actionLabel = "Try again",
+                    duration = SnackbarDuration.Indefinite,
+                )
+                if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
+            } finally {
+                planSnackbars[0]--
+            }
         }
     }
 
