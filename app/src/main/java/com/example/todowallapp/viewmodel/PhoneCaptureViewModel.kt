@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 data class PhoneCaptureUiState(
     val sessionReady: Boolean = false,
@@ -139,6 +140,8 @@ class PhoneCaptureViewModel(
     /** [nextCopyId] is the next occurrence the completion made for a repeating task, so Undo can delete it. */
     private data class PhoneUndoState(val task: Task, val taskListId: String, val nextCopyId: String? = null)
     private val _undoState = MutableStateFlow<PhoneUndoState?>(null)
+    // Saves for one task run in order, so a quick second tap cannot race the first.
+    private val taskSaves = KeyedMutex()
     private var undoTimeoutJob: Job? = null
 
     private val commitOrchestrator = CaptureCommitOrchestrator(
@@ -283,6 +286,17 @@ class PhoneCaptureViewModel(
         }
     }
 
+    /** Draws [update] applied to the task with [taskId] now, without waiting for Google. */
+    private fun showTask(taskId: String, update: (Task) -> Task) {
+        val lists = updateTaskAcrossLists(_uiState.value.taskLists, taskId, LocalDate.now(), update) ?: return
+        _uiState.value = _uiState.value.copy(taskLists = lists)
+    }
+
+    /**
+     * Ticks or unticks [task]. The screen changes at once and goes back, with a message, if
+     * Google does not accept it. Saves for one task run in order, so a quick second tap cannot
+     * race the first.
+     */
     fun toggleTaskCompletion(task: Task) {
         val taskListId = _uiState.value.taskLists
             .firstOrNull { list -> list.tasks.any { it.id == task.id } }
@@ -291,41 +305,49 @@ class PhoneCaptureViewModel(
             ?: return
 
         val isCompleting = !task.isCompleted
+        showTask(task.id) {
+            if (isCompleting) it.copy(isCompleted = true, completedAt = LocalDateTime.now())
+            else it.copy(isCompleted = false, completedAt = null)
+        }
 
         viewModelScope.launch {
-            if (!isCompleting) {
-                tasksRepository.uncompleteTask(taskListId, task.id).fold(
-                    onSuccess = { refreshTaskListsWithIndicator() },
-                    onFailure = { error ->
+            taskSaves.withLock(task.id) {
+                if (!isCompleting) {
+                    tasksRepository.uncompleteTask(taskListId, task.id).fold(
+                        onSuccess = { refreshTaskListsWithIndicator() },
+                        onFailure = {
+                            showTask(task.id) { task }
+                            _uiState.value = _uiState.value.copy(
+                                infoMessage = "Couldn't reopen \"${task.title}\". Check the connection and try again."
+                            )
+                        }
+                    )
+                    return@withLock
+                }
+                // The one shared step: completes the task and makes the next occurrence of a repeating one.
+                tasksRepository.completeWithNextCopy(taskListId, task).fold(
+                    onSuccess = { completion ->
+                        _undoState.value = PhoneUndoState(task, taskListId, completion.nextCopy?.id)
+                        _uiState.value = _uiState.value.copy(undoTask = task)
+                        undoTimeoutJob?.cancel()
+                        undoTimeoutJob = viewModelScope.launch {
+                            delay(5_000)
+                            _undoState.value = null
+                            _uiState.value = _uiState.value.copy(undoTask = null)
+                        }
+                        if (completion.nextCopyError != null) {
+                            _uiState.value = _uiState.value.copy(infoMessage = nextCopyFailedMessage(task))
+                        }
+                        refreshTaskListsWithIndicator()
+                    },
+                    onFailure = {
+                        showTask(task.id) { task }
                         _uiState.value = _uiState.value.copy(
-                            error = "Failed to update task: ${error.message ?: error.javaClass.simpleName}"
+                            infoMessage = "Couldn't mark \"${task.title}\" done. Check the connection and try again."
                         )
                     }
                 )
-                return@launch
             }
-            // The one shared step: completes the task and makes the next occurrence of a repeating one.
-            tasksRepository.completeWithNextCopy(taskListId, task).fold(
-                onSuccess = { completion ->
-                    _undoState.value = PhoneUndoState(task, taskListId, completion.nextCopy?.id)
-                    _uiState.value = _uiState.value.copy(undoTask = task)
-                    undoTimeoutJob?.cancel()
-                    undoTimeoutJob = viewModelScope.launch {
-                        delay(5_000)
-                        _undoState.value = null
-                        _uiState.value = _uiState.value.copy(undoTask = null)
-                    }
-                    if (completion.nextCopyError != null) {
-                        _uiState.value = _uiState.value.copy(infoMessage = nextCopyFailedMessage(task))
-                    }
-                    refreshTaskListsWithIndicator()
-                },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(
-                        error = "Failed to update task: ${error.message ?: error.javaClass.simpleName}"
-                    )
-                }
-            )
         }
     }
 
@@ -337,24 +359,33 @@ class PhoneCaptureViewModel(
         undoTimeoutJob?.cancel()
         _undoState.value = null
         _uiState.value = _uiState.value.copy(undoTask = null)
+        // What is on screen now, so a failed undo can put exactly that back.
+        val stillDone = _uiState.value.taskLists.asSequence()
+            .flatMap { it.tasks.asSequence() }
+            .firstOrNull { it.id == undo.task.id && it.isCompleted }
+            ?: undo.task.copy(isCompleted = true, completedAt = LocalDateTime.now())
+        showTask(undo.task.id) { undo.task }
         viewModelScope.launch {
-            // Puts the task back and deletes the next occurrence its completion made.
-            tasksRepository.undoCompletionWithCopy(undo.taskListId, undo.task.id, undo.nextCopyId).fold(
-                onSuccess = { undone ->
-                    if (undone.nextCopyError != null) {
+            taskSaves.withLock(undo.task.id) {
+                // Puts the task back and deletes the next occurrence its completion made.
+                tasksRepository.undoCompletionWithCopy(undo.taskListId, undo.task.id, undo.nextCopyId).fold(
+                    onSuccess = { undone ->
+                        if (undone.nextCopyError != null) {
+                            _uiState.value = _uiState.value.copy(
+                                infoMessage = "Undone, but the next \"${undo.task.title}\" is still there. Delete it by hand."
+                            )
+                        }
+                    },
+                    onFailure = {
+                        // Google still has it done, so the screen shows it done.
+                        showTask(undo.task.id) { stillDone }
                         _uiState.value = _uiState.value.copy(
-                            infoMessage = "Undone, but the next \"${undo.task.title}\" is still there. Delete it by hand."
+                            infoMessage = "Couldn't undo that. \"${undo.task.title}\" is still marked done."
                         )
                     }
-                },
-                onFailure = {
-                    // Google still has it done, and the screen still shows it done.
-                    _uiState.value = _uiState.value.copy(
-                        infoMessage = "Couldn't undo that. \"${undo.task.title}\" is still marked done."
-                    )
-                }
-            )
-            refreshTaskListsWithIndicator()
+                )
+                refreshTaskListsWithIndicator()
+            }
         }
     }
 
