@@ -277,7 +277,8 @@ private fun CalendarVoiceOverlay(
                         WaveformVisualizer(
                             amplitudeLevel = state.amplitudeLevel,
                             isActive = true,
-                            modifier = Modifier.size(200.dp)
+                            modifier = Modifier.size(200.dp),
+                            color = colors.onScrim
                         )
                         Spacer(Modifier.height(Spacing.s))
                         // Drawn straight on the scrim, so both lines use the scrim's own text colours.
@@ -310,7 +311,7 @@ private fun CalendarVoiceOverlay(
                 is VoiceInputState.Processing -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(
-                            color = LocalWallColors.current.accentPrimary,
+                            color = colors.onScrimMuted,
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(modifier = Modifier.height(Spacing.l))

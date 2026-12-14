@@ -174,7 +174,7 @@ private fun ProcessingContent(
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         CircularProgressIndicator(
             modifier = Modifier.size(48.dp),
-            color = colors.accentPrimary,
+            color = colors.onScrimMuted,
             strokeWidth = 3.dp
         )
         Spacer(Modifier.height(Spacing.m))

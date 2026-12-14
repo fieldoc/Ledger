@@ -114,7 +114,8 @@ internal fun TaskWallVoiceOverlay(
                             WaveformVisualizer(
                                 amplitudeLevel = state.amplitudeLevel,
                                 isActive = true,
-                                modifier = Modifier.size(200.dp)
+                                modifier = Modifier.size(200.dp),
+                                color = colors.onScrim
                             )
                             Spacer(Modifier.height(Spacing.s))
                             // Drawn straight on the scrim, so both lines use the scrim's own text colours.
@@ -138,7 +139,7 @@ internal fun TaskWallVoiceOverlay(
                 is VoiceInputState.Processing -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(
-                            color = colors.accentPrimary,
+                            color = colors.onScrimMuted,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(48.dp)
                         )
