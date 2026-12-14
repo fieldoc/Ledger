@@ -272,6 +272,11 @@ class TaskWallViewModel(
     // recurrence and reorders, from the moment they start saving until a sync that began earlier
     // has landed. See InFlightChanges.
     private val inFlightChanges = InFlightChanges()
+    // Saves for one task run one after another, so an Undo clicked while the completion is still
+    // saving waits for it instead of racing it to Google.
+    private val taskSaves = KeyedMutex()
+    // Tasks whose Undo is waiting for the completion save, so that save does not draw them done.
+    private val undoWaiting = HashSet<String>()
     // Set when a silent sign-in failed only because Google could not be reached and there is no
     // saved account to carry on with. The next time the network returns, sign-in is tried again.
     private var silentRetryPending = false
@@ -882,13 +887,21 @@ class TaskWallViewModel(
             inFlightChanges.begin(task.id)
             applyTaskUpdate(task.id) { completedTask }
 
-            // API call
-            val result = tasksRepository.completeWithNextCopy(taskListId, task, makeNextCopy)
+            // API call. An Undo clicked now waits here until this save, and the copy it may have
+            // made, are done.
+            val result = taskSaves.withLock(task.id) {
+                val saved = tasksRepository.completeWithNextCopy(taskListId, task, makeNextCopy)
+                saved.onSuccess { completion ->
+                    inFlightChanges.end(task.id)
+                    // Not drawn done if an Undo is already waiting: it has put the task back.
+                    if (task.id !in undoWaiting) applyTaskUpdate(task.id) { completion.serverTask }
+                    completion.nextCopy?.let { nextCopies[task.id] = it.id }
+                }
+                saved.onFailure { inFlightChanges.end(task.id) }
+                saved
+            }
 
             result.onSuccess { completion ->
-                inFlightChanges.end(task.id)
-                applyTaskUpdate(task.id) { completion.serverTask }
-                completion.nextCopy?.let { nextCopies[task.id] = it.id }
                 if (completion.nextCopyError != null) {
                     Log.w(TAG, "Failed to make next copy of '${task.title}': ${completion.nextCopyError.message}")
                     reportActionFailure(
@@ -901,7 +914,6 @@ class TaskWallViewModel(
                 }
             }
             result.onFailure { error ->
-                inFlightChanges.end(task.id)
                 // Revert on failure
                 applyTaskUpdate(task.id) { task }
                 _undoState.value = null
@@ -958,22 +970,29 @@ class TaskWallViewModel(
             // What is on screen now, so a failed undo can put exactly that back.
             val stillDone = findTask(original.id)?.takeIf { it.isCompleted }
                 ?: original.copy(isCompleted = true, completedAt = LocalDateTime.now())
-            val copyId = nextCopies.remove(original.id)
 
             // Optimistic update
             inFlightChanges.begin(original.id)
-            copyId?.let { inFlightChanges.begin(it) }
+            undoWaiting += original.id
             applyTaskUpdate(original.id) { restored }
 
-            val result = tasksRepository.undoCompletionWithCopy(taskListId, original.id, copyId)
-
-            result.onSuccess { undone ->
-                applyTaskUpdate(original.id) { undone.restored }
-                // The copy is gone from Google; a sync that began earlier must not bring it back.
-                if (copyId != null && undone.nextCopyError == null) applyTaskRemoval(copyId)
+            // Waits for the completion's own save when it is still on its way, so this one is
+            // sent after it. The copy that completion made is known only once it has finished.
+            val result = taskSaves.withLock(original.id) {
+                val copyId = nextCopies.remove(original.id)
+                copyId?.let { inFlightChanges.begin(it) }
+                applyTaskUpdate(original.id) { restored }
+                undoWaiting -= original.id
+                val undone = tasksRepository.undoCompletionWithCopy(taskListId, original.id, copyId)
+                undone.onSuccess { done ->
+                    applyTaskUpdate(original.id) { done.restored }
+                    // The copy is gone from Google; a sync that began earlier must not bring it back.
+                    if (copyId != null && done.nextCopyError == null) applyTaskRemoval(copyId)
+                }
+                copyId?.let { inFlightChanges.end(it) }
+                undone
             }
             inFlightChanges.end(original.id)
-            copyId?.let { inFlightChanges.end(it) }
             result.onSuccess { undone ->
                 if (undone.nextCopyError != null) {
                     reportActionFailure("Undone, but the next \"${original.title}\" is still there. Delete it by hand.")
@@ -1019,8 +1038,8 @@ class TaskWallViewModel(
             inFlightChanges.begin(task.id)
             applyTaskUpdate(task.id) { uncompletedTask }
 
-            // API call
-            val result = tasksRepository.uncompleteTask(taskListId, task.id)
+            // API call, after any save still running for this task
+            val result = taskSaves.withLock(task.id) { tasksRepository.uncompleteTask(taskListId, task.id) }
 
             result.onSuccess { serverTask ->
                 inFlightChanges.end(task.id)
