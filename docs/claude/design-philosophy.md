@@ -38,7 +38,7 @@ Load when touching anything under `ui/`, theming, animation, typography/spacing,
 - **Amber is reserved for urgency.** Overdue, due today and due soon are three strengths of amber (see decision 8), so an overdue task can never be mistaken for the focused one.
 - Sage green marks day-plan blocks and the online dot. A coral online dot would read as an alert.
 - Dark and light themes both feel intentional and complete, not one derived from the other.
-- Text drawn straight on a dimming overlay (voice, day planner) uses `WallColors.onScrim` and `onScrimMuted`, because the scrim is the same in both themes. Text on an accent fill uses `onAccent`. Neither follows the theme's text colours.
+- Text and shapes drawn straight on a dimming overlay (voice, day planner) use `WallColors.onScrim` and `onScrimMuted`, including the listening waveform and the Processing and Planning spinners, because the scrim is the same in both themes. Text on an accent fill uses `onAccent`. Neither follows the theme's text colours.
 
 ## Two modes, one system
 
@@ -67,7 +67,7 @@ Both modes share the palette, the font, the spacing steps and the corner shapes.
 ESP32 BLE HID emulating a keyboard. **Only 3 inputs exist:** rotate CW, rotate CCW, click. There are no letter keys, no Escape, no Shift. Never propose keyboard shortcuts that require any other key — they are unreachable.
 
 **Mapping:**
-- Rotate → scroll/navigate (CW = down/right, CCW = up/left)
+- Rotate → scroll/navigate (CW = down/right, CCW = up/left). This holds on every wall screen: the tasks page, calendar page, context menu, pickers, settings and the planner all move down or forward on a clockwise turn.
 - Click → select / confirm / toggle completion. On a task the single click acts only after the double-click window has passed, so a double-click can never also complete the task.
 - Double-click on focused task → context menu. The window is the constant `DOUBLE_CLICK_WINDOW_MS` (350 ms).
 - **Hold/long-press is NOT supported in hardware** — all hold-timing code was removed 2026-04-02.
@@ -83,8 +83,8 @@ ESP32 BLE HID emulating a keyboard. **Only 3 inputs exist:** rotate CW, rotate C
 - **The first input while the wall is dimmed only wakes it.** The click or turn is swallowed, along with the rest of the same gesture, so it cannot act on something the owner could not see. Input is only ever swallowed while the screen in front of the owner visibly shows the dimming, so the calendar page draws the same quiet fade and sleep black as the tasks page. Open overlays hold the wall awake.
 - **Idle time is counted for the whole wall, not per page.** Input on the calendar page and every page change count as activity, so the tasks page is never dimmed behind the calendar.
 - **Task clicks go through `EncoderClickDetector`** (`ui/screens/TaskWallFocusModel.kt`, with unit tests). It reads a click as single or double, and swallows the tail of any click already used for something else (waking the wall, an overlay row, undo, opening the menu), so half of a double-click never completes a task.
-- **Undo takes a click only until the next turn.** Right after a completion, a click with no turn since is Undo and does nothing else. Any turn ends that for the toast on screen: the toast stays for its 5 s and still works by touch, but a click now acts on whatever has focus, so turning to the next task and clicking completes it, and a click on a header button runs the button (`UndoClickCapture` in `TaskWallFocusModel.kt`, with unit tests). A completion after a turn is captured afresh.
-- **Coral marks only the focused element and the one main action.** Focus is the coral glow plus a 2 dp coral edge, the same on task cards, header buttons and the page and view switchers on both pages.
+- **Undo takes a click only until the next turn.** Right after a completion, a click with no turn since is Undo and does nothing else. Any turn ends that for the toast on screen: the toast stays for its 5 s and still works by touch, but a click now acts on whatever has focus, so turning to the next task and clicking completes it, and a click on a header button runs the button (`UndoClickCapture` in `TaskWallFocusModel.kt`, with unit tests). A completion after a turn is captured afresh. The day plan's 8 s Undo works the same way, on both pages: a click with no turn since it appeared undoes the plan.
+- **Coral marks only the focused element and the one main action.** Focus is the coral glow plus a 2 dp coral edge, the same on header buttons, folder headers, Month calendar cells and the page and view switchers on both pages, and on task cards in light theme. A task card in dark theme keeps the glow with a thin edge (coral at 20%, 1 dp), because the glow is strong enough there. The selected tab, the current page dot, the Syncing pill, scheduled badges, priority pips and scheduled-task titles on the calendar are not coral: they read by weight and a neutral fill. Delete and error text use `WallColors.danger`, not Material's red, which sits next to coral.
 
 ## Task Completion Feel
 
@@ -93,4 +93,4 @@ Marking a task done is a **mini reward** — small, satisfying, premium. Think A
 - **Haptic**: short, crisp pulse — a *thunk*, not a buzz. `HapticFeedbackConstants` or a tuned `VibrationEffect`.
 - **Visual**: confident state change — task gently contracts, text softens, surface settles into "done". Like something clicking into place, not disappearing.
 - **Avoid**: green checkmarks, confetti, particle effects, celebratory sounds, anything resembling a mobile-game reward.
-- **Timing**: haptic, visual, and encoder click land **simultaneously**. Any delay breaks the illusion.
+- **Timing**: the haptic and the visual change land together. On a task, the single click acts only after the 350 ms double-click window has passed (so a double-click can open the menu without completing the task), so both arrive 350 ms after the click, not at the instant of it. The haptic and the visual never come apart.
