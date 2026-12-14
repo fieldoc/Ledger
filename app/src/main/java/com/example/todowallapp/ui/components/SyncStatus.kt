@@ -44,12 +44,13 @@ internal fun syncStatusText(minutesSinceSync: Long?, lastSyncSuccess: Boolean?):
     }
 }
 
-private val QuietTimeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
-private val QuietDayTimeFormat = DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.ENGLISH)
+// Same 24-hour "HH:mm" as the clock in the header (ClockHeader.kt), so the two read alike.
+private val QuietTimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+private val QuietDayTimeFormat = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.ENGLISH)
 
 /**
  * The one muted line the dimmed wall shows when its data may be old, such as "Last updated
- * 6:40 am". Null when the last sync worked and is recent, or when nothing has loaded yet (the
+ * 06:40". Null when the last sync worked and is recent, or when nothing has loaded yet (the
  * screen says that itself).
  */
 internal fun quietStaleLine(
@@ -63,6 +64,6 @@ internal fun quietStaleLine(
         ChronoUnit.MINUTES.between(lastSyncTime, now) > staleAfterMinutes
     if (!stale) return null
     val format = if (lastSyncTime.toLocalDate() == now.toLocalDate()) QuietTimeFormat else QuietDayTimeFormat
-    val text = lastSyncTime.format(format).replace(" AM", " am").replace(" PM", " pm")
+    val text = lastSyncTime.format(format)
     return "Last updated $text"
 }

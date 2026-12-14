@@ -34,13 +34,13 @@ class SyncStatusTest {
     @Test
     fun `the quiet line shows after a failed sync`() {
         val last = LocalDateTime.of(2026, 12, 14, 6, 40)
-        assertEquals("Last updated 6:40 am", quietStaleLine(last, lastSyncSuccess = false, now = now, staleAfterMinutes = 15))
+        assertEquals("Last updated 06:40", quietStaleLine(last, lastSyncSuccess = false, now = now, staleAfterMinutes = 15))
     }
 
     @Test
     fun `the quiet line shows when data is older than the limit and not before`() {
         val old = LocalDateTime.of(2026, 12, 14, 6, 40)
-        assertEquals("Last updated 6:40 am", quietStaleLine(old, null, now, 15))
+        assertEquals("Last updated 06:40", quietStaleLine(old, null, now, 15))
         val fresh = LocalDateTime.of(2026, 12, 14, 6, 55)
         assertNull(quietStaleLine(fresh, null, now, 15))
         val exactly = LocalDateTime.of(2026, 12, 14, 6, 50)
@@ -50,7 +50,7 @@ class SyncStatusTest {
     @Test
     fun `the quiet line says the day when the last update was not today`() {
         val yesterday = LocalDateTime.of(2026, 12, 13, 21, 15)
-        assertEquals("Last updated Dec 13, 9:15 pm", quietStaleLine(yesterday, null, now, 15))
+        assertEquals("Last updated Dec 13, 21:15", quietStaleLine(yesterday, null, now, 15))
     }
 
     @Test
