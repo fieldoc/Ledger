@@ -623,9 +623,13 @@ class TaskWallViewModel(
                     protectedIds
                 )
 
-                val selectedId = preferredTaskListId
-                    ?.takeIf { preferredId -> sortedTaskLists.any { it.taskList.id == preferredId } }
-                    ?: sortedTaskLists.firstOrNull()?.taskList?.id
+                // The folder on screen now wins over the one read before the fetch started, so a
+                // sync that lands after he moved on does not point voice adds at the old folder.
+                val selectedId = pickSelectedTaskListId(
+                    currentId = _uiState.value.selectedTaskListId,
+                    preferredId = preferredTaskListId,
+                    lists = sortedTaskLists
+                )
 
                 val selectedList = sortedTaskLists.find { it.taskList.id == selectedId }?.taskList
                 val selectedTasks = sortedTaskLists.find { it.taskList.id == selectedId }?.tasks.orEmpty()
