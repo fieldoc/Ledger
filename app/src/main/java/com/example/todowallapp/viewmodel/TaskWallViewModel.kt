@@ -1829,9 +1829,9 @@ class TaskWallViewModel(
                     loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
                 },
                 onFailure = { error ->
-                    val message = error.message?.let { ": $it" } ?: ""
+                    Log.w(TAG, "Failed to delete calendar event", error)
                     _uiState.update { it.copy(
-                        calendarError = "Failed to delete event${message}"
+                        calendarError = "Couldn't delete that event. Check the connection and try again."
                     ) }
                 }
             )
@@ -2258,11 +2258,11 @@ class TaskWallViewModel(
                     handleCalendarForbidden(error)
                     return@fold
                 }
-                val message = error.message?.let { ": $it" } ?: ""
+                Log.w(TAG, "Failed to load calendars", error)
                 _uiState.update { it.copy(
                     calendars = emptyList(),
                     selectedCalendarId = GoogleCalendarRepository.PRIMARY_CALENDAR_ID,
-                    calendarError = "Failed to load calendars$message"
+                    calendarError = "Couldn't load your calendars. Check the connection and try again."
                 ) }
             }
         )
