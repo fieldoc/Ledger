@@ -1190,7 +1190,8 @@ private fun PhoneModeContent(
         onRequestCalendarAccess = onRequestCalendarAccess,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f,
         onToggleNewList = phoneViewModel::toggleVoiceNewListOffer,
-        onConfirmAndPlan = phoneViewModel::confirmVoiceTasksAndPlan,
+        onConfirmAndPlan = { listId -> phoneViewModel.confirmVoiceTasksAndPlan(listId) },
+        taskLists = phoneUiState.taskLists,
         onEditTitles = phoneViewModel::editVoiceTaskTitles
     )
 

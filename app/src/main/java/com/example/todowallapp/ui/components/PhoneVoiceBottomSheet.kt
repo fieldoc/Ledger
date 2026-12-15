@@ -11,7 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -48,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.allowsTitleEdits
+import com.example.todowallapp.capture.draftDestinationLine
+import com.example.todowallapp.capture.draftDestinations
+import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.capture.subtaskFlags
 import com.example.todowallapp.capture.voiceRescheduleDateLabel
 import com.example.todowallapp.capture.offersSaveAndPlan
@@ -74,7 +81,9 @@ fun PhoneVoiceBottomSheet(
     amplitudeLevel: Float = 0f,
     onToggleNewList: () -> Unit = {},
     // "Save and plan my day": saves the draft, then opens the day planner for it.
-    onConfirmAndPlan: () -> Unit = {},
+    onConfirmAndPlan: (String?) -> Unit = {},
+    // The user's lists, to show and change where the draft will be saved.
+    taskLists: List<TaskListWithTasks> = emptyList(),
     // Titles typed over on the draft, keyed by task index; applied before any save.
     onEditTitles: (Map<Int, String>) -> Unit = {}
 ) {
@@ -89,10 +98,13 @@ fun PhoneVoiceBottomSheet(
     // so the draft is not rebuilt on every keystroke.
     var editing by remember { mutableStateOf(false) }
     val edits = remember { mutableStateMapOf<Int, TextFieldValue>() }
+    // A list picked on the sheet, which every item of the draft goes to instead of Claude's.
+    var pickedListId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(voiceState is VoiceInputState.Preview) {
         if (voiceState !is VoiceInputState.Preview) {
             editing = false
             edits.clear()
+            pickedListId = null
         }
     }
     val hasBlankEdit = editing && edits.values.any { it.text.isBlank() }
@@ -272,15 +284,31 @@ fun PhoneVoiceBottomSheet(
                                     }
                                 }
                             }
-                            voiceState.response.visibleNewListOffer()?.let { offer ->
-                                NewListChip(offer, onToggleNewList)
+                            // Where it will be saved, so a list Claude picked from misheard
+                            // words is seen, and can be changed, before anything is saved.
+                            val destinationLine = draftDestinationLine(
+                                draftDestinations(voiceState.response, taskLists, calendarAvailable, pickedListId)
+                            )
+                            if (destinationLine != null) {
+                                ListPickerChip(
+                                    label = destinationLine,
+                                    lists = taskLists,
+                                    pickedListId = pickedListId,
+                                    onPick = { pickedListId = it }
+                                )
+                            }
+                            // A picked list replaces the new list, so the offer is moot then.
+                            if (pickedListId == null) {
+                                voiceState.response.visibleNewListOffer()?.let { offer ->
+                                    NewListChip(offer, onToggleNewList)
+                                }
                             }
                             SheetMainButton(
                                 label = confirmLabel(voiceState),
                                 enabled = !hasBlankEdit,
                                 onClick = {
                                     commitEdits()
-                                    onConfirm(null)
+                                    onConfirm(pickedListId)
                                 }
                             )
                             // Two or more things for today: offer to plan the day with them.
@@ -288,7 +316,7 @@ fun PhoneVoiceBottomSheet(
                                 OutlinedButton(
                                     onClick = {
                                         commitEdits()
-                                        onConfirmAndPlan()
+                                        onConfirmAndPlan(pickedListId)
                                     },
                                     enabled = !hasBlankEdit,
                                     modifier = Modifier.fillMaxWidth()
@@ -464,6 +492,61 @@ private fun NewListChip(offer: NewListOffer, onToggle: () -> Unit) {
             null
         }
     )
+}
+
+/**
+ * "Goes to Home ▾". Tapping opens the user's lists; picking one sends every item of the draft
+ * there (a subtask still goes to its parent's list, which Google Tasks requires). "As
+ * suggested" puts Claude's choice back.
+ */
+@Composable
+private fun ListPickerChip(
+    label: String,
+    lists: List<TaskListWithTasks>,
+    pickedListId: String?,
+    onPick: (String?) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        AssistChip(
+            onClick = { open = true },
+            enabled = lists.isNotEmpty(),
+            label = { Text(label) },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.ArrowDropDown,
+                    contentDescription = "Change list",
+                    modifier = Modifier.size(FilterChipDefaults.IconSize)
+                )
+            }
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (pickedListId != null) {
+                DropdownMenuItem(
+                    text = { Text("As suggested") },
+                    onClick = {
+                        onPick(null)
+                        open = false
+                    }
+                )
+            }
+            lists.forEach { list ->
+                val id = list.taskList.id
+                DropdownMenuItem(
+                    text = { Text(list.taskList.title) },
+                    leadingIcon = if (id == pickedListId) {
+                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        onPick(id)
+                        open = false
+                    }
+                )
+            }
+        }
+    }
 }
 
 /** The one filled button of a sheet state. */

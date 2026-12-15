@@ -626,10 +626,10 @@ class PhoneCaptureViewModel(
      * tasks. Offered for an add with at least two items for today (see [offersSaveAndPlan]). The
      * planner sheet asks for calendar access itself when it is missing.
      */
-    fun confirmVoiceTasksAndPlan() {
+    fun confirmVoiceTasksAndPlan(overrideListId: String? = null) {
         val voicePreview = voiceCaptureManager.state.value as? VoiceInputState.Preview ?: return
         if (!offersSaveAndPlan(voicePreview.response, LocalDate.now())) return
-        startVoiceSave(overrideListId = null, planAfter = true)
+        startVoiceSave(overrideListId = overrideListId, planAfter = true)
     }
 
     fun confirmVoiceTasks(overrideListId: String? = null) = startVoiceSave(overrideListId, planAfter = false)
