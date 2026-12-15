@@ -191,7 +191,7 @@ internal fun TaskWallScreen(
     lastSyncTime: LocalDateTime? = null,
     lastSyncSuccess: Boolean? = null,
     undoVisible: Boolean = false,
-    undoSerial: Long = 0L,
+    taskUndoToastId: String? = null,
     undoMessage: String? = null,
     onUndo: () -> Unit = {},
     onDismissUndo: () -> Unit = {},
@@ -279,7 +279,7 @@ internal fun TaskWallScreen(
     var undoFocus by remember { mutableStateOf(UndoFocus()) }
     val undoToastIds = listOfNotNull(
         planUndoState?.let { planUndoStopId(it.serial) },
-        if (undoVisible) taskUndoStopId(undoSerial) else null
+        if (undoVisible) taskUndoToastId else null
     )
     val focusedUndoToast = undoFocus.focusedAmong(undoToastIds)
     val ownIdleState = rememberAmbientTierState()
@@ -1073,7 +1073,7 @@ internal fun TaskWallScreen(
                             clickDetector.onClickConsumed(eventTimeMs)
                             swallowNextKeyUp = true
                             undoFocus = undoFocus.copy(focused = null)
-                            if (toast == taskUndoStopId(undoSerial)) onUndo() else onUndoPlanAcceptance()
+                            if (toast == taskUndoToastId) onUndo() else onUndoPlanAcceptance()
                             return@onKeyEvent true
                         }
                     }
@@ -1859,7 +1859,7 @@ internal fun TaskWallScreen(
             UndoToast(
                 visible = undoVisible,
                 taskTitle = undoMessage,
-                focused = undoVisible && focusedUndoToast == taskUndoStopId(undoSerial),
+                focused = undoVisible && focusedUndoToast != null && focusedUndoToast == taskUndoToastId,
                 onUndo = onUndo,
                 onDismiss = onDismissUndo
             )

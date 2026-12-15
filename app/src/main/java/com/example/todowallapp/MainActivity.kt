@@ -84,6 +84,7 @@ import com.example.todowallapp.ui.screens.AmbientTierEffects
 import com.example.todowallapp.ui.screens.TaskWallScreen
 import com.example.todowallapp.ui.screens.isInSleepSchedule
 import com.example.todowallapp.ui.screens.shouldRollCalendarToToday
+import com.example.todowallapp.ui.screens.taskUndoStopId
 import com.example.todowallapp.ui.screens.WALL_IDLE_LOG_TAG
 import com.example.todowallapp.ui.screens.WALL_WAKE_GUARD_MS
 import com.example.todowallapp.ui.screens.WallIdleReset
@@ -605,7 +606,7 @@ private fun WallModeContent(
                         lastSyncTime = uiState.lastSyncTime,
                         lastSyncSuccess = uiState.lastSyncSuccess,
                         undoVisible = undoState != null,
-                        undoSerial = undoState?.serial ?: 0L,
+                        taskUndoToastId = undoState?.let { taskUndoStopId(it.serial) },
                         undoMessage = undoState?.let { undo ->
                             when (undo.action) {
                                 UndoAction.COMPLETE -> undo.task.title
