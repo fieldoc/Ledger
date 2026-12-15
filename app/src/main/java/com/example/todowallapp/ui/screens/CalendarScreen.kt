@@ -180,6 +180,7 @@ fun CalendarScreen(
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
     onToggleVoiceNewList: () -> Unit = {},
+    onSaveAndPlanVoice: () -> Unit = {},
     voiceStateIdle: Boolean = true,
     hasSeenPlanDayHint: Boolean = true,
     onDismissPlanDayHint: () -> Unit = {},
@@ -469,6 +470,7 @@ fun CalendarScreen(
                         }
                         is VoiceInputState.Preview -> {
                             val hasNewListRow = voiceState.response.visibleNewListOffer() != null
+                            val hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope)
                             when (keyEvent.key) {
                                 Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
                                     val forward = keyEvent.key == Key.DirectionRight || keyEvent.key == Key.DirectionDown
@@ -477,7 +479,8 @@ fun CalendarScreen(
                                         forward = forward,
                                         hasNewListRow = hasNewListRow,
                                         canScrollDown = voiceDraftScrollState.canScrollForward,
-                                        canScrollUp = voiceDraftScrollState.canScrollBackward
+                                        canScrollUp = voiceDraftScrollState.canScrollBackward,
+                                        hasPlanRow = hasPlanRow
                                     )) {
                                         is VoicePreviewTurn.Focus -> voicePreviewFocus = turn.row
                                         VoicePreviewTurn.ScrollDown -> voiceScrollScope.launch {
@@ -492,6 +495,10 @@ fun CalendarScreen(
                                     when (voicePreviewFocus) {
                                         // Switching the row keeps focus on it.
                                         VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
+                                        VOICE_FOCUS_SAVE_AND_PLAN -> {
+                                            onSaveAndPlanVoice()
+                                            voicePreviewFocus = VOICE_FOCUS_CONFIRM
+                                        }
                                         VOICE_FOCUS_CANCEL -> {
                                             onCancelVoice()
                                             voicePreviewFocus = VOICE_FOCUS_CONFIRM
@@ -1120,6 +1127,7 @@ fun CalendarScreen(
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
         onToggleVoiceNewList = onToggleVoiceNewList,
+        onSaveAndPlanVoice = onSaveAndPlanVoice,
         voiceDraftScrollState = voiceDraftScrollState
     )
     // Bottom toast, as on the tasks page: the plan's undo stays reachable here, because Plan my day

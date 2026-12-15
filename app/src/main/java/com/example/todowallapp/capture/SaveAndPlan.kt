@@ -1,0 +1,131 @@
+package com.example.todowallapp.capture
+
+import com.example.todowallapp.capture.repository.ExistingTaskRef
+import com.example.todowallapp.capture.repository.ParsedVoiceResponse
+import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
+import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.data.model.TaskListWithTasks
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+/*
+ * "Save and plan my day". A spoken list of today's things is saved as tasks (it is an add, never
+ * a day plan), and the draft card offers to plan the day with them straight after. Whether the
+ * offer shows, what the planner is told and which tasks it is shown are decided here, so the wall
+ * and the phone agree.
+ */
+
+/** The fewest items for today, with no clock time, before "Save and plan my day" is offered. */
+internal const val MIN_SAVE_AND_PLAN_ITEMS = 2
+
+/** The most open tasks the day planner is shown. */
+internal const val DAY_PLAN_TASK_LIMIT = 40
+
+/**
+ * The draft's items the planner would schedule: a title, due on [today], no clock time (those
+ * become calendar events) and not a subtask (the planner only sees top-level tasks).
+ */
+internal fun plannableTodayItems(response: ParsedVoiceResponse, today: LocalDate): List<ParsedVoiceTaskItem> =
+    response.tasks.filter { task ->
+        task.title.isNotBlank() &&
+            task.dueDate == today &&
+            task.startTime == null &&
+            task.parentTaskId == null &&
+            task.sharedParentName.isNullOrBlank()
+    }
+
+/**
+ * True when the draft card should offer "Save and plan my day" next to the plain save: an add
+ * holding at least [MIN_SAVE_AND_PLAN_ITEMS] items due [today] with no clock time. The wall also
+ * needs calendar access before it shows the row; the phone's planner asks for access itself.
+ */
+fun offersSaveAndPlan(response: ParsedVoiceResponse, today: LocalDate): Boolean =
+    response.intent == VoiceIntent.ADD &&
+        plannableTodayItems(response, today).size >= MIN_SAVE_AND_PLAN_ITEMS
+
+/**
+ * The request the planner gets after "Save and plan my day" saved [response]. It says the items
+ * were just saved as tasks and must each be linked to its task, and what happened to the items
+ * with a clock time: on the calendar already when [eventsOnCalendar] (so they come through as
+ * existing events and must not be scheduled again), otherwise saved as tasks with the time in
+ * the title.
+ */
+fun saveAndPlanRequestText(
+    response: ParsedVoiceResponse,
+    today: LocalDate,
+    eventsOnCalendar: Boolean,
+): String {
+    val untimed = plannableTodayItems(response, today).map { it.title.trim() }
+    val timed = response.tasks.filter { it.title.isNotBlank() && it.startTime != null }
+    val clock = DateTimeFormatter.ofPattern("HH:mm")
+    return buildString {
+        append("Plan my day. I just saved these as tasks for today: ")
+        append(untimed.joinToString(", "))
+        append(". Schedule each of them, and link each block to its task by copying the ids from ")
+        append("that task's line in EXISTING GOOGLE TASKS.")
+        if (timed.isNotEmpty()) {
+            val labels = timed.joinToString(", ") { "${it.title.trim()} at ${it.startTime!!.format(clock)}" }
+            if (eventsOnCalendar) {
+                append(" These have a set time and were just added to the calendar, so they are already ")
+                append("in EXISTING CALENDAR EVENTS. Keep them as existing events and do not schedule ")
+                append("them a second time: $labels.")
+            } else {
+                append(" These were saved as tasks with the time in the title. Schedule each one at that ")
+                append("time: $labels.")
+            }
+        }
+        val said = response.rawTranscript.trim()
+        if (said.isNotEmpty()) append(" What I said: \"$said\"")
+    }
+}
+
+/**
+ * The order the planner is shown open tasks in, before the cap: the tasks [justSaved] by "Save
+ * and plan my day" first, so they can never be cut off, then the tasks due [today], then the
+ * rest, each group in its existing order. A just-saved task not yet in [open] (the refresh has
+ * not brought it in) is still shown, from [justSaved]. Subtasks among [justSaved] are left out,
+ * as the planner sees only top-level tasks.
+ */
+internal fun orderTasksForPlan(
+    open: List<ExistingTaskRef>,
+    today: LocalDate,
+    justSaved: List<ExistingTaskRef> = emptyList(),
+): List<ExistingTaskRef> {
+    val openById = open.associateBy { it.id }
+    val saved = justSaved
+        .filter { it.parentId == null }
+        .map { openById[it.id] ?: it }
+        .distinctBy { it.id }
+    val savedIds = saved.mapTo(mutableSetOf()) { it.id }
+    val (dueToday, other) = open.filter { it.id !in savedIds }.partition { it.dueDate == today }
+    return saved + dueToday + other
+}
+
+/**
+ * The open top-level tasks handed to the day planner, ordered by [orderTasksForPlan] and capped
+ * at [limit]. Used by both the wall and the phone.
+ */
+fun dayPlanTaskRefs(
+    lists: List<TaskListWithTasks>,
+    today: LocalDate,
+    justSaved: List<ExistingTaskRef> = emptyList(),
+    limit: Int = DAY_PLAN_TASK_LIMIT,
+): List<ExistingTaskRef> {
+    val open = lists.flatMap { list ->
+        list.tasks.filter { it.parentId == null && !it.isCompleted }.map { task ->
+            ExistingTaskRef(
+                id = task.id,
+                title = task.title,
+                listId = list.taskList.id,
+                listTitle = list.taskList.title,
+                dueDate = task.dueDate,
+                priority = task.priority,
+                preferredTime = task.preferredTime,
+                recurrenceInfo = task.recurrenceRule?.toHumanReadable()
+            )
+        }
+    }
+    val titleOfList = lists.associate { it.taskList.id to it.taskList.title }
+    val saved = justSaved.map { ref -> ref.copy(listTitle = ref.listTitle ?: titleOfList[ref.listId]) }
+    return orderTasksForPlan(open, today, saved).take(limit)
+}

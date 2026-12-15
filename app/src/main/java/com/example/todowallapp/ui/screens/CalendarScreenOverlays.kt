@@ -135,7 +135,8 @@ internal fun CalendarOverlayLayer(
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
     onToggleVoiceNewList: () -> Unit,
-    voiceDraftScrollState: ScrollState
+    voiceDraftScrollState: ScrollState,
+    onSaveAndPlanVoice: () -> Unit = {}
 ) {
     val overlayColors = LocalWallColors.current
     TaskPickerOverlay(
@@ -232,7 +233,9 @@ internal fun CalendarOverlayLayer(
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
         onToggleNewList = onToggleVoiceNewList,
-        draftScrollState = voiceDraftScrollState
+        draftScrollState = voiceDraftScrollState,
+        calendarAvailable = hasCalendarScope,
+        onSaveAndPlan = onSaveAndPlanVoice
     )
 }
 
@@ -248,7 +251,9 @@ private fun CalendarVoiceOverlay(
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
     onToggleNewList: () -> Unit,
-    draftScrollState: ScrollState
+    draftScrollState: ScrollState,
+    calendarAvailable: Boolean,
+    onSaveAndPlan: () -> Unit
 ) {
     val colors = LocalWallColors.current
     // Task voice overlay (when unified voice routes to task action)
@@ -376,6 +381,13 @@ private fun CalendarVoiceOverlay(
                                     offer = offer,
                                     focused = voicePreviewFocus == VOICE_FOCUS_NEW_LIST,
                                     onToggle = onToggleNewList
+                                )
+                            }
+                            if (showsSaveAndPlanRow(response, calendarAvailable)) {
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoiceSaveAndPlanRow(
+                                    focused = voicePreviewFocus == VOICE_FOCUS_SAVE_AND_PLAN,
+                                    onClick = onSaveAndPlan
                                 )
                             }
                             Spacer(modifier = Modifier.height(Spacing.xl))

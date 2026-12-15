@@ -49,12 +49,15 @@ import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.subtaskFlags
 import com.example.todowallapp.capture.visibleNewListOffer
+import com.example.todowallapp.capture.offersSaveAndPlan
+import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.ui.components.WaveformVisualizer
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.voice.VoiceInputState
+import java.time.LocalDate
 
 /**
  * The full-screen voice layer on the wall: dim plus waveform while listening, a spinner while
@@ -78,8 +81,10 @@ internal fun TaskWallVoiceOverlay(
     onDismissVoiceError: () -> Unit,
     onToggleNewList: () -> Unit = {},
     // False when the account has not granted calendar access: a timed item is then saved as a
-    // task with the time in its title, and the card must say so.
+    // task with the time in its title, and the card must say so. The "Save and plan my day" row
+    // also needs it, because the wall's planner reads the calendar.
     calendarAvailable: Boolean = true,
+    onSaveAndPlan: () -> Unit = {},
     // Held by the screen so the encoder can scroll a long draft (see voicePreviewTurn).
     draftScrollState: ScrollState = rememberScrollState()
 ) {
@@ -296,6 +301,13 @@ internal fun TaskWallVoiceOverlay(
                                     onToggle = onToggleNewList
                                 )
                             }
+                            if (showsSaveAndPlanRow(response, calendarAvailable)) {
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoiceSaveAndPlanRow(
+                                    focused = voicePreviewFocus == VOICE_FOCUS_SAVE_AND_PLAN,
+                                    onClick = onSaveAndPlan
+                                )
+                            }
                             Spacer(modifier = Modifier.height(Spacing.xl))
                             val confirmLabel = when (response.intent) {
                                 VoiceIntent.ADD -> if (response.tasks.size > 1) "Add all" else "Confirm"
@@ -473,17 +485,35 @@ internal fun VoicePreviewActions(
 internal const val VOICE_FOCUS_CONFIRM = 0
 internal const val VOICE_FOCUS_CANCEL = 1
 internal const val VOICE_FOCUS_NEW_LIST = 2
+internal const val VOICE_FOCUS_SAVE_AND_PLAN = 3
+
+/**
+ * Whether the wall's draft card shows "Save and plan my day": the shared rule
+ * ([offersSaveAndPlan]) and calendar access, which the wall's planner needs.
+ */
+internal fun showsSaveAndPlanRow(
+    response: ParsedVoiceResponse,
+    calendarAvailable: Boolean,
+    today: LocalDate = LocalDate.now()
+): Boolean = calendarAvailable && offersSaveAndPlan(response, today)
 
 /**
  * Where one encoder detent moves the draft-card focus. The order follows the card from top to
- * bottom: the "New list" row when there is one, then Confirm, then Cancel. Focus stops at
- * either end rather than wrapping. A focus that is no longer on the card goes to Confirm.
+ * bottom: the "New list" row when there is one, the "Save and plan my day" row when there is
+ * one, then Confirm, then Cancel. Focus stops at either end rather than wrapping. A focus that
+ * is no longer on the card goes to Confirm.
  */
-internal fun nextVoicePreviewFocus(current: Int, forward: Boolean, hasNewListRow: Boolean): Int {
-    val order = if (hasNewListRow) {
-        listOf(VOICE_FOCUS_NEW_LIST, VOICE_FOCUS_CONFIRM, VOICE_FOCUS_CANCEL)
-    } else {
-        listOf(VOICE_FOCUS_CONFIRM, VOICE_FOCUS_CANCEL)
+internal fun nextVoicePreviewFocus(
+    current: Int,
+    forward: Boolean,
+    hasNewListRow: Boolean,
+    hasPlanRow: Boolean = false
+): Int {
+    val order = buildList {
+        if (hasNewListRow) add(VOICE_FOCUS_NEW_LIST)
+        if (hasPlanRow) add(VOICE_FOCUS_SAVE_AND_PLAN)
+        add(VOICE_FOCUS_CONFIRM)
+        add(VOICE_FOCUS_CANCEL)
     }
     val index = order.indexOf(current)
     if (index < 0) return VOICE_FOCUS_CONFIRM
@@ -508,12 +538,50 @@ internal fun voicePreviewTurn(
     forward: Boolean,
     hasNewListRow: Boolean,
     canScrollDown: Boolean,
-    canScrollUp: Boolean
+    canScrollUp: Boolean,
+    hasPlanRow: Boolean = false
 ): VoicePreviewTurn {
     if (forward && canScrollDown) return VoicePreviewTurn.ScrollDown
-    val firstRow = if (hasNewListRow) VOICE_FOCUS_NEW_LIST else VOICE_FOCUS_CONFIRM
+    val firstRow = when {
+        hasNewListRow -> VOICE_FOCUS_NEW_LIST
+        hasPlanRow -> VOICE_FOCUS_SAVE_AND_PLAN
+        else -> VOICE_FOCUS_CONFIRM
+    }
     if (!forward && canScrollUp && current == firstRow) return VoicePreviewTurn.ScrollUp
-    return VoicePreviewTurn.Focus(nextVoicePreviewFocus(current, forward, hasNewListRow))
+    return VoicePreviewTurn.Focus(nextVoicePreviewFocus(current, forward, hasNewListRow, hasPlanRow))
+}
+
+/**
+ * "Save and plan my day": saves the draft as the plain save does, then opens the day planner
+ * for it. A secondary action, so it is outlined like the "New list" row and never coral-filled;
+ * focus uses the same tinted coral row.
+ */
+@Composable
+internal fun VoiceSaveAndPlanRow(
+    focused: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalWallColors.current
+    val shape = MaterialTheme.shapes.medium
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (focused) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent)
+            .border(1.dp, if (focused) colors.accentPrimary else colors.borderColor, shape)
+            .clickable { onClick() }
+            .padding(horizontal = Spacing.l, vertical = Spacing.m),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "Save and plan my day",
+            color = if (focused) colors.textPrimary else colors.textSecondary,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 /**

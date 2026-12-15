@@ -446,6 +446,21 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
+    fun `the summary keeps each saved task with its real id, and no event`() = runTest {
+        val summary = VoiceAddSummary()
+
+        calendarExecutor.add(
+            response(VoiceIntent.ADD, item("Milk", targetListId = "work"), item("Call mom"), timed("Dentist")),
+            options().copy(calendarAvailable = true),
+            summary
+        )
+
+        assertEquals(listOf("Milk", "Call mom"), summary.savedTasks.map { it.title })
+        assertEquals(listOf("work", "default"), summary.savedTasks.map { it.listId })
+        assertEquals(listOf("task-1", "task-2"), summary.savedTasks.map { it.id })
+    }
+
+    @Test
     fun `the summary counts a new list by its name and leaves out what failed`() = runTest {
         val summary = VoiceAddSummary()
         tasks.failCreateTask = IOException("offline")

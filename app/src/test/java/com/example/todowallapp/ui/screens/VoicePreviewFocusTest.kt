@@ -62,4 +62,36 @@ class VoicePreviewFocusTest {
             voicePreviewTurn(VOICE_FOCUS_CONFIRM, forward = true, hasNewListRow = false, canScrollDown = false, canScrollUp = false)
         )
     }
+
+    @Test
+    fun `with the plan row the encoder walks new list, plan, Confirm, Cancel`() {
+        fun next(current: Int, forward: Boolean) =
+            nextVoicePreviewFocus(current, forward, hasNewListRow = true, hasPlanRow = true)
+        assertEquals(VOICE_FOCUS_SAVE_AND_PLAN, next(VOICE_FOCUS_CONFIRM, forward = false))
+        assertEquals(VOICE_FOCUS_NEW_LIST, next(VOICE_FOCUS_SAVE_AND_PLAN, forward = false))
+        assertEquals(VOICE_FOCUS_NEW_LIST, next(VOICE_FOCUS_NEW_LIST, forward = false))
+        assertEquals(VOICE_FOCUS_SAVE_AND_PLAN, next(VOICE_FOCUS_NEW_LIST, forward = true))
+        assertEquals(VOICE_FOCUS_CONFIRM, next(VOICE_FOCUS_SAVE_AND_PLAN, forward = true))
+        assertEquals(VOICE_FOCUS_CANCEL, next(VOICE_FOCUS_CANCEL, forward = true))
+    }
+
+    @Test
+    fun `the plan row alone sits just above Confirm and is the first row for scrolling`() {
+        assertEquals(
+            VOICE_FOCUS_SAVE_AND_PLAN,
+            nextVoicePreviewFocus(VOICE_FOCUS_CONFIRM, forward = false, hasNewListRow = false, hasPlanRow = true)
+        )
+        assertEquals(
+            VoicePreviewTurn.ScrollUp,
+            voicePreviewTurn(
+                VOICE_FOCUS_SAVE_AND_PLAN, forward = false, hasNewListRow = false,
+                canScrollDown = false, canScrollUp = true, hasPlanRow = true
+            )
+        )
+        // Focus left on the plan row after it has gone returns to Confirm.
+        assertEquals(
+            VOICE_FOCUS_CONFIRM,
+            nextVoicePreviewFocus(VOICE_FOCUS_SAVE_AND_PLAN, forward = true, hasNewListRow = false, hasPlanRow = false)
+        )
+    }
 }

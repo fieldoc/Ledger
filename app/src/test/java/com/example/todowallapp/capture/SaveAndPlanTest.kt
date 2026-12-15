@@ -1,0 +1,204 @@
+package com.example.todowallapp.capture
+
+import com.example.todowallapp.capture.repository.ExistingTaskRef
+import com.example.todowallapp.capture.repository.ParsedVoiceResponse
+import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
+import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.capture.repository.createDayPlanClaudePrompt
+import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.TaskList
+import com.example.todowallapp.data.model.TaskListWithTasks
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalTime
+
+class SaveAndPlanTest {
+
+    private val today = LocalDate.parse("2026-12-14")
+    private val tomorrow = today.plusDays(1)
+
+    private fun item(
+        title: String,
+        dueDate: LocalDate? = today,
+        startTime: LocalTime? = null,
+        sharedParentName: String? = null,
+        parentTaskId: String? = null,
+    ) = ParsedVoiceTaskItem(
+        title = title,
+        dueDate = dueDate,
+        preferredTime = null,
+        targetListId = null,
+        newListName = null,
+        parentTaskId = parentTaskId,
+        confidence = 1f,
+        duplicateOf = null,
+        sharedParentName = sharedParentName,
+        startTime = startTime
+    )
+
+    private fun response(intent: VoiceIntent, vararg items: ParsedVoiceTaskItem, said: String = "") =
+        ParsedVoiceResponse(intent, items.toList(), clarification = null, rawTranscript = said)
+
+    // ── When the offer shows ──────────────────────────────────────────
+
+    @Test
+    fun `two things for today with no time are offered`() {
+        assertTrue(offersSaveAndPlan(response(VoiceIntent.ADD, item("Groceries"), item("Gym")), today))
+    }
+
+    @Test
+    fun `one thing for today is not enough`() {
+        assertFalse(offersSaveAndPlan(response(VoiceIntent.ADD, item("Groceries")), today))
+    }
+
+    @Test
+    fun `items with a clock time, another day or no date do not count`() {
+        val draft = response(
+            VoiceIntent.ADD,
+            item("Groceries"),
+            item("Dentist", startTime = LocalTime.of(14, 0)),
+            item("Taxes", dueDate = tomorrow),
+            item("Someday", dueDate = null)
+        )
+        assertFalse(offersSaveAndPlan(draft, today))
+    }
+
+    @Test
+    fun `subtasks do not count, since the planner only sees top-level tasks`() {
+        val draft = response(
+            VoiceIntent.ADD,
+            item("Groceries"),
+            item("Milk", sharedParentName = "Groceries"),
+            item("Paint", parentTaskId = "existing")
+        )
+        assertFalse(offersSaveAndPlan(draft, today))
+    }
+
+    @Test
+    fun `only an add is offered`() {
+        for (intent in VoiceIntent.values().filter { it != VoiceIntent.ADD }) {
+            assertFalse(intent.name, offersSaveAndPlan(response(intent, item("A"), item("B")), today))
+        }
+    }
+
+    @Test
+    fun `blank titles do not count`() {
+        assertFalse(offersSaveAndPlan(response(VoiceIntent.ADD, item("Groceries"), item("  ")), today))
+    }
+
+    // ── What the planner is told ──────────────────────────────────────
+
+    @Test
+    fun `the request names the saved tasks and asks for each block to be linked`() {
+        val text = saveAndPlanRequestText(
+            response(VoiceIntent.ADD, item("Groceries"), item("Gym"), said = "groceries and gym today"),
+            today,
+            eventsOnCalendar = true
+        )
+        assertTrue(text, text.startsWith("Plan my day. I just saved these as tasks for today: Groceries, Gym."))
+        assertTrue(text, text.contains("link each block to its task"))
+        assertTrue(text, text.contains("What I said: \"groceries and gym today\""))
+        assertFalse(text, text.contains("calendar"))
+    }
+
+    @Test
+    fun `timed items already on the calendar must not be scheduled again`() {
+        val text = saveAndPlanRequestText(
+            response(VoiceIntent.ADD, item("Groceries"), item("Gym"), item("Dentist", startTime = LocalTime.of(14, 0))),
+            today,
+            eventsOnCalendar = true
+        )
+        assertTrue(text, text.contains("already in EXISTING CALENDAR EVENTS"))
+        assertTrue(text, text.contains("do not schedule them a second time: Dentist at 14:00."))
+        assertFalse(text, text.contains("for today: Groceries, Gym, Dentist"))
+    }
+
+    @Test
+    fun `without the calendar timed items are tasks to place at their time`() {
+        val text = saveAndPlanRequestText(
+            response(VoiceIntent.ADD, item("Groceries"), item("Gym"), item("Dentist", startTime = LocalTime.of(9, 30))),
+            today,
+            eventsOnCalendar = false
+        )
+        assertTrue(text, text.contains("saved as tasks with the time in the title"))
+        assertTrue(text, text.contains("Dentist at 09:30"))
+        assertFalse(text, text.contains("EXISTING CALENDAR EVENTS"))
+    }
+
+    // ── Which tasks the planner sees ──────────────────────────────────
+
+    private fun ref(id: String, due: LocalDate? = null, parentId: String? = null) =
+        ExistingTaskRef(id = id, title = id, listId = "l", dueDate = due, parentId = parentId)
+
+    @Test
+    fun `tasks due today come first, each group keeping its order`() {
+        val open = listOf(ref("a"), ref("b", today), ref("c", tomorrow), ref("d", today), ref("e", today.minusDays(3)))
+        assertEquals(listOf("b", "d", "a", "c", "e"), orderTasksForPlan(open, today).map { it.id })
+    }
+
+    @Test
+    fun `just-saved tasks come before everything, once, even if the refresh missed them`() {
+        val open = listOf(ref("a"), ref("b", today), ref("new1", today))
+        val saved = listOf(ref("new1", today), ref("new2", today), ref("child", today, parentId = "new1"))
+        assertEquals(
+            listOf("new1", "new2", "b", "a"),
+            orderTasksForPlan(open, today, saved).map { it.id }
+        )
+    }
+
+    private fun task(id: String, due: LocalDate? = null, done: Boolean = false, parentId: String? = null) =
+        Task(id = id, title = id, dueDate = due, isCompleted = done, parentId = parentId)
+
+    @Test
+    fun `the cap cannot cut off today's tasks or the ones just saved`() {
+        val many = (1..50).map { task("old$it") }
+        val lists = listOf(
+            TaskListWithTasks(TaskList("home", "Home"), many + task("todayTask", today)),
+            TaskListWithTasks(TaskList("errands", "Errands"), listOf(task("done", today, done = true), task("sub", today, parentId = "old1")))
+        )
+        val justSaved = listOf(ExistingTaskRef(id = "fresh", title = "Groceries", listId = "errands", dueDate = today))
+
+        val refs = dayPlanTaskRefs(lists, today, justSaved)
+
+        assertEquals(DAY_PLAN_TASK_LIMIT, refs.size)
+        assertEquals(listOf("fresh", "todayTask"), refs.take(2).map { it.id })
+        assertEquals("Errands", refs.first().listTitle)
+        assertEquals("Home", refs[1].listTitle)
+        assertFalse(refs.any { it.id == "done" || it.id == "sub" })
+    }
+
+    // ── The planner prompt ────────────────────────────────────────────
+
+    @Test
+    fun `the plan prompt schedules today's tasks by default and others only when mentioned`() {
+        val prompt = createDayPlanClaudePrompt(
+            rawTranscription = "plan my day",
+            existingEvents = emptyList(),
+            existingTasks = listOf(ref("a", today)),
+            targetDate = today,
+            currentTime = LocalTime.of(8, 0)
+        )
+        val system = prompt.systemInstruction
+        assertTrue(system, system.contains("every task in EXISTING GOOGLE TASKS that is due on the TARGET DATE"))
+        assertTrue(system, system.contains("Schedule an overdue task, a task with no due date or a task due later only when the user mentions it."))
+        assertTrue(system, system.contains("one due today that you are scheduling"))
+        assertTrue(prompt.userContent, prompt.userContent.contains("those due on the target date are scheduled by default"))
+    }
+
+    @Test
+    fun `the plan prompt shows tasks in the order it is given, up to the cap`() {
+        val refs = (1..45).map { ref("t$it") }
+        val user = createDayPlanClaudePrompt(
+            rawTranscription = "plan my day",
+            existingEvents = emptyList(),
+            existingTasks = refs,
+            targetDate = today,
+            currentTime = LocalTime.of(8, 0)
+        ).userContent
+        assertTrue(user.contains("[id=t40,"))
+        assertFalse(user.contains("[id=t41,"))
+    }
+}

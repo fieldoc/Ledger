@@ -10,7 +10,11 @@ import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.buildVoiceAddOptions
 import com.example.todowallapp.capture.openVoiceCommandRefs
 import com.example.todowallapp.capture.voiceRescheduleMessage
-import com.example.todowallapp.capture.openVoiceTaskRefs
+import com.example.todowallapp.capture.dayPlanTaskRefs
+import com.example.todowallapp.capture.offersSaveAndPlan
+import com.example.todowallapp.capture.saveAndPlanRequestText
+import com.example.todowallapp.capture.VoiceAddSummary
+import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.capture.CalendarReadFailed
 import com.example.todowallapp.capture.DayOrganizerCoordinator
@@ -156,6 +160,9 @@ class PhoneCaptureViewModel(
 
     /** Words that asked for a plan before calendar access was granted, planned once it is. */
     private var pendingPlanTranscript: String? = null
+
+    /** The tasks "Save and plan my day" saved, kept with [pendingPlanTranscript] while access is asked for. */
+    private var pendingPlanJustSaved: List<ExistingTaskRef> = emptyList()
 
     private data class PhonePlanUndo(
         val eventIds: List<String>,
@@ -607,7 +614,21 @@ class PhoneCaptureViewModel(
         voiceCaptureManager.toggleNewListOffer()
     }
 
-    fun confirmVoiceTasks(overrideListId: String? = null) {
+    /**
+     * "Save and plan my day" on the voice sheet: saves the draft exactly as the plain save does,
+     * then, only if everything saved, refreshes the lists and opens the planner sheet for the new
+     * tasks. Offered for an add with at least two items for today (see [offersSaveAndPlan]). The
+     * planner sheet asks for calendar access itself when it is missing.
+     */
+    fun confirmVoiceTasksAndPlan() {
+        val voicePreview = voiceCaptureManager.state.value as? VoiceInputState.Preview ?: return
+        if (!offersSaveAndPlan(voicePreview.response, LocalDate.now())) return
+        startVoiceSave(overrideListId = null, planAfter = true)
+    }
+
+    fun confirmVoiceTasks(overrideListId: String? = null) = startVoiceSave(overrideListId, planAfter = false)
+
+    private fun startVoiceSave(overrideListId: String?, planAfter: Boolean) {
         val voicePreview = voiceCaptureManager.state.value as? VoiceInputState.Preview ?: return
         val response = voicePreview.response
         val addOptions = buildVoiceAddOptions(
@@ -624,7 +645,7 @@ class PhoneCaptureViewModel(
         voiceSaveAbandoned = false
         viewModelScope.launch {
             try {
-                runVoiceSave(response, addOptions)
+                runVoiceSave(response, addOptions, planAfter)
             } finally {
                 voiceSaveRunning = false
                 voiceSaveAbandoned = false
@@ -666,11 +687,20 @@ class PhoneCaptureViewModel(
         }
     }
 
-    private suspend fun runVoiceSave(response: ParsedVoiceResponse, addOptions: VoiceAddOptions) {
+    private suspend fun runVoiceSave(
+        response: ParsedVoiceResponse,
+        addOptions: VoiceAddOptions,
+        planAfter: Boolean = false
+    ) {
         when (response.intent) {
             VoiceIntent.ADD -> {
-                when (val outcome = voiceCommandExecutor.add(response, addOptions)) {
-                    VoiceOutcome.Done -> finishVoiceSave(response)
+                val summary = VoiceAddSummary()
+                when (val outcome = voiceCommandExecutor.add(response, addOptions, summary)) {
+                    VoiceOutcome.Done -> if (planAfter) {
+                        planJustSavedTasks(response, summary, eventsOnCalendar = addOptions.calendarAvailable)
+                    } else {
+                        finishVoiceSave(response)
+                    }
                     VoiceOutcome.NothingToDo -> voiceSaveFailed(
                         "Nothing was saved — your task lists haven't loaded yet"
                     )
@@ -785,6 +815,7 @@ class PhoneCaptureViewModel(
         _uiState.update { it.copy(showDayPlanSheet = true, dayPlanNotice = null) }
         if (dayOrganizerCoordinator.state.value !is DayOrganizerState.Idle) return
         pendingPlanTranscript = null
+        pendingPlanJustSaved = emptyList()
         if (!authManager.hasCalendarScope()) {
             _uiState.update { it.copy(dayPlanNeedsCalendar = true) }
             return
@@ -796,15 +827,44 @@ class PhoneCaptureViewModel(
         listenForDayPlannerReply { text -> startPlanFromTranscript(text) }
     }
 
+    /**
+     * The planner step of "Save and plan my day", reached only when everything saved. The sheet
+     * stays on its saving step while the lists reload, so the planner sees the new tasks; it is
+     * also shown them first, with their real ids, so each block links to its task. If he left the
+     * sheet during the save, nothing opens and a snackbar says it saved.
+     */
+    private suspend fun planJustSavedTasks(
+        response: ParsedVoiceResponse,
+        summary: VoiceAddSummary,
+        eventsOnCalendar: Boolean
+    ) {
+        if (_uiState.value.sessionReady && !voiceSaveAbandoned) {
+            refreshTodaySchedule()
+            _uiState.update { it.copy(isSyncing = true, error = null) }
+            applyTaskLoad(loadTaskLists())
+        }
+        if (voiceSaveAbandoned) {
+            finishVoiceSave(response)
+            return
+        }
+        closeVoiceSheet()
+        startPlanFromTranscript(
+            transcript = saveAndPlanRequestText(response, LocalDate.now(), eventsOnCalendar),
+            justSaved = summary.savedTasks.toList()
+        )
+    }
+
     /** Hands spoken words to the shared planner, or first asks for calendar access. */
-    private fun startPlanFromTranscript(transcript: String) {
+    private fun startPlanFromTranscript(transcript: String, justSaved: List<ExistingTaskRef> = emptyList()) {
         _uiState.update { it.copy(showDayPlanSheet = true, dayPlanNotice = null) }
         if (!authManager.hasCalendarScope()) {
             pendingPlanTranscript = transcript
+            pendingPlanJustSaved = justSaved
             _uiState.update { it.copy(dayPlanNeedsCalendar = true) }
             return
         }
         pendingPlanTranscript = null
+        pendingPlanJustSaved = emptyList()
         _uiState.update { it.copy(dayPlanNeedsCalendar = false) }
         dayOrganizerCoordinator.generatePlan(
             transcription = transcript,
@@ -812,7 +872,8 @@ class PhoneCaptureViewModel(
             listProvider = {
                 _uiState.value.taskLists.map { ExistingListRef(id = it.taskList.id, title = it.taskList.title) }
             },
-            taskProvider = { openVoiceTaskRefs(_uiState.value.taskLists).take(PLAN_TASK_REF_LIMIT) },
+            // Tasks due today, and any just saved, first, so the cap cannot cut them off.
+            taskProvider = { dayPlanTaskRefs(_uiState.value.taskLists, LocalDate.now(), justSaved) },
             // A calendar that could not be read stops the planner with a choice, not a day it takes for free.
             eventsProvider = {
                 plannerEventLines(fetchTodayEvents().getOrElse { throw CalendarReadFailed(it) })
@@ -847,7 +908,7 @@ class PhoneCaptureViewModel(
         if (state.showDayPlanSheet && state.dayPlanNeedsCalendar) {
             _uiState.update { it.copy(dayPlanNeedsCalendar = false) }
             val waiting = pendingPlanTranscript
-            if (waiting != null) startPlanFromTranscript(waiting) else listenForPlanRequest()
+            if (waiting != null) startPlanFromTranscript(waiting, pendingPlanJustSaved) else listenForPlanRequest()
         }
     }
 
@@ -995,6 +1056,7 @@ class PhoneCaptureViewModel(
         // Accept, Cancel, Close or a swipe: whatever the planner last borrowed goes back.
         returnRecognizerToVoiceParser()
         pendingPlanTranscript = null
+        pendingPlanJustSaved = emptyList()
         _uiState.update { it.copy(showDayPlanSheet = false, dayPlanNeedsCalendar = false, dayPlanNotice = null) }
     }
 
@@ -1366,7 +1428,6 @@ class PhoneCaptureViewModel(
         private const val PLAN_UNDO_TIMEOUT_MS = 8_000L
 
         /** The most open tasks the planner is shown, the same cap as the wall's. */
-        private const val PLAN_TASK_REF_LIMIT = 40
 
         /** Builds the ViewModel from the app-wide [com.example.todowallapp.di.AppContainer]. */
         val Factory: ViewModelProvider.Factory = viewModelFactory {

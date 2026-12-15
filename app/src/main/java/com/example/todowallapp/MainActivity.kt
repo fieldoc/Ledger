@@ -585,6 +585,7 @@ private fun WallModeContent(
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
                         onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
+                        onSaveAndPlanVoice = viewModel::confirmVoiceTasksAndPlan,
                         dayOrganizerState = dayOrganizerState,
                         onAcceptDayPlan = { viewModel.acceptDayPlan() },
                         onAdjustDayPlan = { viewModel.adjustDayPlan() },
@@ -806,6 +807,7 @@ private fun WallModeContent(
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
                         onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
+                        onSaveAndPlanVoice = viewModel::confirmVoiceTasksAndPlan,
                         voiceStateIdle = voiceState is VoiceInputState.Idle,
                         hasSeenPlanDayHint = hasSeenPlanDayHint,
                         onDismissPlanDayHint = viewModel::dismissPlanDayHint,
@@ -1125,7 +1127,8 @@ private fun PhoneModeContent(
         calendarAvailable = calendarAvailable,
         onRequestCalendarAccess = onRequestCalendarAccess,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f,
-        onToggleNewList = phoneViewModel::toggleVoiceNewListOffer
+        onToggleNewList = phoneViewModel::toggleVoiceNewListOffer,
+        onConfirmAndPlan = phoneViewModel::confirmVoiceTasksAndPlan
     )
 
     val dayPlanState by phoneViewModel.dayOrganizerState.collectAsStateWithLifecycle()

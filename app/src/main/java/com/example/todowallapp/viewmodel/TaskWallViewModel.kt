@@ -20,6 +20,9 @@ import com.example.todowallapp.capture.deletePlanEvents
 import com.example.todowallapp.capture.eventCountLabel
 import com.example.todowallapp.capture.RescheduleRetryContext
 import com.example.todowallapp.capture.buildVoiceAddOptions
+import com.example.todowallapp.capture.dayPlanTaskRefs
+import com.example.todowallapp.capture.offersSaveAndPlan
+import com.example.todowallapp.capture.saveAndPlanRequestText
 import com.example.todowallapp.capture.openVoiceCommandRefs
 import com.example.todowallapp.capture.VoiceCommandExecutor
 import com.example.todowallapp.capture.completeWithNextCopy
@@ -274,6 +277,7 @@ class TaskWallViewModel(
         private const val TRANSIENT_MESSAGE_MS = 2_000L
         private const val PLANNER_NOTICE_MS = 6_000L
         const val DIDNT_CATCH_MESSAGE = "Didn't catch that. Try again."
+        const val PLAN_NEEDS_CALENDAR_MESSAGE = "Day planning requires calendar access. Grant permission in Settings."
         const val CALENDAR_LOAD_FAILED_MESSAGE = "Couldn't load these days."
         private const val PROMOTION_ANCHOR_EXPIRY_MS = 7_200_000L
         private const val SESSION_EXPIRED_MESSAGE = "Session expired. Sign in again."
@@ -1229,6 +1233,21 @@ class TaskWallViewModel(
         }
     }
 
+    /**
+     * "Save and plan my day" on the draft card: saves the draft exactly as the plain save does,
+     * then, only if everything saved, opens the day planner for the new tasks. Offered only for
+     * an add with at least two items for today (see [offersSaveAndPlan]) and with calendar access.
+     * Like [confirmVoiceTasks] it leaves Preview before saving, so a second click cannot run twice.
+     */
+    fun confirmVoiceTasksAndPlan() {
+        val currentState = voiceCaptureManager.state.value
+        if (currentState !is VoiceInputState.Preview) return
+        val response = currentState.response
+        if (!_uiState.value.hasCalendarScope || !offersSaveAndPlan(response, LocalDate.now())) return
+        voiceCaptureManager.setProcessing()
+        viewModelScope.launch { addTasksFromVoice(response, overrideListId = null, planAfter = true) }
+    }
+
     /** Switches the draft's suggested new list on or off. */
     fun toggleVoiceNewListOffer() {
         voiceCaptureManager.toggleNewListOffer()
@@ -1249,12 +1268,23 @@ class TaskWallViewModel(
         calendarId = _uiState.value.selectedCalendarId
     )
 
-    private suspend fun addTasksFromVoice(response: ParsedVoiceResponse, overrideListId: String?) {
+    /**
+     * @param planAfter "Save and plan my day": once everything has saved, wait for the task lists
+     *   to come back and open the day planner for the new tasks. A partial or failed save never
+     *   opens it.
+     */
+    private suspend fun addTasksFromVoice(
+        response: ParsedVoiceResponse,
+        overrideListId: String?,
+        planAfter: Boolean = false
+    ) {
         val summary = VoiceAddSummary()
-        when (val outcome = voiceCommandExecutor.add(response, voiceAddOptions(overrideListId), summary)) {
+        val options = voiceAddOptions(overrideListId)
+        when (val outcome = voiceCommandExecutor.add(response, options, summary)) {
             VoiceOutcome.Done -> {
                 finishVoiceCommand()
-                refresh()
+                // The planner reads the task lists, so it waits for this refresh to finish.
+                if (planAfter) performRefresh(showSyncIndicator = true) else refresh()
                 // One calm line saying where things went, since the folder may be closed and
                 // an event is on another page.
                 val lists = _uiState.value.allTaskLists
@@ -1265,6 +1295,7 @@ class TaskWallViewModel(
                 if (_uiState.value.hasCalendarScope && response.tasks.any { it.startTime != null }) {
                     loadCalendarRange(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
                 }
+                if (planAfter) planJustSavedTasks(response, summary, eventsOnCalendar = options.calendarAvailable)
             }
             VoiceOutcome.NothingToDo ->
                 voiceCaptureManager.setError("Nothing was saved — your task lists haven't loaded yet")
@@ -1396,26 +1427,42 @@ class TaskWallViewModel(
 
     private fun planDayFromVoice(response: ParsedVoiceResponse) {
         if (!_uiState.value.hasCalendarScope) {
-            voiceCaptureManager.setError("Day planning requires calendar access. Grant permission in Settings.")
+            voiceCaptureManager.setError(PLAN_NEEDS_CALENDAR_MESSAGE)
             return
         }
         finishVoiceCommand()
+        launchWallPlanner(response.rawTranscript)
+    }
+
+    /**
+     * The planner step of "Save and plan my day". The request says the items were just saved and
+     * the planner is shown those tasks first, with their real ids, so each block links to its task.
+     */
+    private fun planJustSavedTasks(
+        response: ParsedVoiceResponse,
+        summary: VoiceAddSummary,
+        eventsOnCalendar: Boolean
+    ) {
+        if (!_uiState.value.hasCalendarScope) {
+            setTransientMessage(PLAN_NEEDS_CALENDAR_MESSAGE)
+            return
+        }
+        launchWallPlanner(
+            transcription = saveAndPlanRequestText(response, LocalDate.now(), eventsOnCalendar),
+            justSaved = summary.savedTasks.toList()
+        )
+    }
+
+    /**
+     * Opens the day planner with [transcription] as the request. Tasks due today, and any
+     * [justSaved] by "Save and plan my day", are shown to the planner first (see [dayPlanTaskRefs]).
+     */
+    private fun launchWallPlanner(transcription: String, justSaved: List<ExistingTaskRef> = emptyList()) {
         dayOrganizerCoordinator.generatePlan(
-            transcription = response.rawTranscript,
+            transcription = transcription,
             scope = viewModelScope,
             listProvider = ::existingListRefs,
-            taskProvider = {
-                _uiState.value.allTaskLists.flatMap { list ->
-                    list.tasks.filter { it.parentId == null && !it.isCompleted }.map { task ->
-                        ExistingTaskRef(
-                            id = task.id, title = task.title, listId = list.taskList.id,
-                            listTitle = list.taskList.title, dueDate = task.dueDate,
-                            priority = task.priority, preferredTime = task.preferredTime,
-                            recurrenceInfo = task.recurrenceRule?.toHumanReadable()
-                        )
-                    }
-                }.take(40)
-            },
+            taskProvider = { dayPlanTaskRefs(_uiState.value.allTaskLists, LocalDate.now(), justSaved) },
             eventsProvider = { todaysEventSummaries(mustRead = true) },
             selectedCalendarId = _uiState.value.selectedCalendarId,
             weatherProvider = { todaysWeatherName() },
@@ -1516,10 +1563,23 @@ class TaskWallViewModel(
             return
         }
 
-        // In the new unified pipeline, day planning is triggered via voice:
-        // the user speaks, Claude classifies the intent as DAY_PLAN, and
-        // confirmVoiceTasks() routes to dayOrganizerCoordinator.generatePlan().
-        startUnifiedVoiceCapture()
+        val voice = voiceCaptureManager.state.value
+        if (voice is VoiceInputState.Preview || voice is VoiceInputState.Listening ||
+            voice is VoiceInputState.Processing
+        ) return
+
+        if (!_uiState.value.hasCalendarScope) {
+            voiceCaptureManager.setError(PLAN_NEEDS_CALENDAR_MESSAGE)
+            return
+        }
+
+        // Listen once and hand the words straight to the planner, as the phone does. They skip
+        // the voice parser, so a spoken list is planned instead of being saved as tasks. The
+        // parser gets the recognizer back afterwards, also when nothing was heard or the listen
+        // was cancelled.
+        listenForDayPlannerReply(
+            onNothingHeard = { wasError -> if (wasError) voiceCaptureManager.setError(DIDNT_CATCH_MESSAGE) }
+        ) { rawText -> launchWallPlanner(rawText) }
     }
 
     fun acceptDayPlan() {
@@ -1648,7 +1708,12 @@ class TaskWallViewModel(
      * Listens once and hands the words to [onText] instead of the voice parser, then puts the
      * normal voice callback back. Used for a plan adjustment and for the answer to the question.
      */
-    private fun listenForDayPlannerReply(onText: (String) -> Unit) {
+    private fun listenForDayPlannerReply(
+        // Called when the listen ends with no words: wasError is true when nothing was heard and
+        // false when the listen was cancelled. By default the planner card says so.
+        onNothingHeard: (wasError: Boolean) -> Unit = { showPlannerNotice(DIDNT_CATCH_MESSAGE) },
+        onText: (String) -> Unit
+    ) {
         val vs = voiceCaptureManager.state.value
         if (vs is VoiceInputState.Listening || vs is VoiceInputState.Processing) return
         // An error left by an earlier capture is not this one's.
@@ -1682,8 +1747,8 @@ class TaskWallViewModel(
                 if (ended) {
                     voiceCaptureManager.rawResultCallback = originalCallback
                     voiceCaptureManager.resetToIdle()
-                    showPlannerNotice(DIDNT_CATCH_MESSAGE)
                     plannerReplyWatch?.cancel()
+                    onNothingHeard(s is VoiceInputState.Error)
                 }
             }
         }

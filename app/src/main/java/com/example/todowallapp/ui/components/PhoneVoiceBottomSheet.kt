@@ -17,6 +17,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -32,9 +33,11 @@ import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.subtaskFlags
 import com.example.todowallapp.capture.voiceRescheduleDateLabel
+import com.example.todowallapp.capture.offersSaveAndPlan
 import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
+import java.time.LocalDate
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,7 +55,9 @@ fun PhoneVoiceBottomSheet(
     calendarAvailable: Boolean = true,
     onRequestCalendarAccess: () -> Unit = {},
     amplitudeLevel: Float = 0f,
-    onToggleNewList: () -> Unit = {}
+    onToggleNewList: () -> Unit = {},
+    // "Save and plan my day": saves the draft, then opens the day planner for it.
+    onConfirmAndPlan: () -> Unit = {}
 ) {
     if (!visible) return
 
@@ -219,6 +224,12 @@ fun PhoneVoiceBottomSheet(
                                 NewListChip(offer, onToggleNewList)
                             }
                             SheetMainButton(confirmLabel(voiceState)) { onConfirm(null) }
+                            // Two or more things for today: offer to plan the day with them.
+                            if (offersSaveAndPlan(voiceState.response, LocalDate.now())) {
+                                OutlinedButton(onClick = onConfirmAndPlan, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Save and plan my day")
+                                }
+                            }
                             TextButton(onClick = onStartListening) { Text("Retry") }
                         }
                     }

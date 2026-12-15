@@ -164,6 +164,7 @@ internal fun TaskWallScreen(
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
     onToggleVoiceNewList: () -> Unit = {},
+    onSaveAndPlanVoice: () -> Unit = {},
     // Day organizer (routed from unified voice)
     dayOrganizerState: DayOrganizerState = DayOrganizerState.Idle,
     onAcceptDayPlan: () -> Unit = {},
@@ -1125,7 +1126,8 @@ internal fun TaskWallScreen(
                                     forward = forward,
                                     hasNewListRow = voiceState.response.visibleNewListOffer() != null,
                                     canScrollDown = voiceDraftScrollState.canScrollForward,
-                                    canScrollUp = voiceDraftScrollState.canScrollBackward
+                                    canScrollUp = voiceDraftScrollState.canScrollBackward,
+                                    hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope)
                                 )
                                 when (turn) {
                                     is VoicePreviewTurn.Focus -> if (turn.row != voicePreviewFocus) {
@@ -1145,6 +1147,7 @@ internal fun TaskWallScreen(
                             Key.Enter, Key.NumPadEnter -> {
                                 when (voicePreviewFocus) {
                                     VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
+                                    VOICE_FOCUS_SAVE_AND_PLAN -> onSaveAndPlanVoice()
                                     VOICE_FOCUS_CANCEL -> onCancelVoice()
                                     else -> onConfirmVoice(null)
                                 }
@@ -1799,6 +1802,7 @@ internal fun TaskWallScreen(
             onDismissVoiceError = onDismissVoiceError,
             onToggleNewList = onToggleVoiceNewList,
             calendarAvailable = hasCalendarScope,
+            onSaveAndPlan = onSaveAndPlanVoice,
             draftScrollState = voiceDraftScrollState
         )
 

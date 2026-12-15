@@ -87,8 +87,15 @@ class VoiceAddSummary {
     /** Calendar events created. */
     var events: Int = 0
 
-    internal fun taskSaved(listId: String) {
+    /**
+     * Every task this ADD created, with its real id, so "Save and plan my day" can hand them to
+     * the planner and each planned block can link to its task.
+     */
+    val savedTasks: MutableList<ExistingTaskRef> = mutableListOf()
+
+    internal fun taskSaved(listId: String, task: ExistingTaskRef? = null) {
         tasksPerList[listId] = (tasksPerList[listId] ?: 0) + 1
+        if (task != null) savedTasks += task
     }
 }
 
@@ -280,7 +287,18 @@ class VoiceCommandExecutor(
             createTask(listId, task, parentId)
                 .onSuccess { created ->
                     savedCount++
-                    summary?.taskSaved(listId)
+                    summary?.taskSaved(
+                        listId,
+                        ExistingTaskRef(
+                            id = created.id,
+                            title = created.title.ifBlank { task.title },
+                            listId = listId,
+                            dueDate = task.dueDate,
+                            priority = task.priority,
+                            preferredTime = task.preferredTime?.name,
+                            parentId = parentId
+                        )
+                    )
                     if (parentId == null) {
                         // Later children that name this task as their parent reuse it.
                         createdParents.putIfAbsent(
