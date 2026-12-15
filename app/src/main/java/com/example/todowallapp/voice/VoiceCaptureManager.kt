@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
+import com.example.todowallapp.capture.withEditedTitles
 import com.example.todowallapp.capture.withNewListOfferToggled
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
@@ -508,6 +509,16 @@ class VoiceCaptureManager(private val context: Context) {
         val preview = _state.value as? VoiceInputState.Preview ?: return
         val toggled = preview.response.withNewListOfferToggled()
         if (toggled != preview.response) _state.value = VoiceInputState.Preview(response = toggled)
+    }
+
+    /**
+     * Puts the titles typed on the phone's draft sheet into the draft, keyed by task index.
+     * Does nothing unless a draft is showing.
+     */
+    fun editTaskTitles(edits: Map<Int, String>) {
+        val preview = _state.value as? VoiceInputState.Preview ?: return
+        val edited = preview.response.withEditedTitles(edits)
+        if (edited != preview.response) _state.value = VoiceInputState.Preview(response = edited)
     }
 
     fun showPreviewFallback(rawText: String, clarification: String? = null) {

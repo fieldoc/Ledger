@@ -3,6 +3,7 @@ package com.example.todowallapp.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -18,11 +19,26 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
@@ -31,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.NewListOffer
+import com.example.todowallapp.capture.allowsTitleEdits
 import com.example.todowallapp.capture.subtaskFlags
 import com.example.todowallapp.capture.voiceRescheduleDateLabel
 import com.example.todowallapp.capture.offersSaveAndPlan
@@ -57,13 +74,40 @@ fun PhoneVoiceBottomSheet(
     amplitudeLevel: Float = 0f,
     onToggleNewList: () -> Unit = {},
     // "Save and plan my day": saves the draft, then opens the day planner for it.
-    onConfirmAndPlan: () -> Unit = {}
+    onConfirmAndPlan: () -> Unit = {},
+    // Titles typed over on the draft, keyed by task index; applied before any save.
+    onEditTitles: (Map<Int, String>) -> Unit = {}
 ) {
     if (!visible) return
 
     val cs = MaterialTheme.colorScheme
     val isDayPlan = voiceState is VoiceInputState.Preview &&
         voiceState.response.intent == VoiceIntent.DAY_PLAN
+    val canEdit = voiceState is VoiceInputState.Preview && voiceState.response.allowsTitleEdits()
+
+    // Typing over a misheard or misparsed title. The edits stay here until a save or "Done",
+    // so the draft is not rebuilt on every keystroke.
+    var editing by remember { mutableStateOf(false) }
+    val edits = remember { mutableStateMapOf<Int, TextFieldValue>() }
+    LaunchedEffect(voiceState is VoiceInputState.Preview) {
+        if (voiceState !is VoiceInputState.Preview) {
+            editing = false
+            edits.clear()
+        }
+    }
+    val hasBlankEdit = editing && edits.values.any { it.text.isBlank() }
+    fun startEditing(preview: VoiceInputState.Preview) {
+        edits.clear()
+        editableTitles(preview).forEach { (index, title) ->
+            edits[index] = TextFieldValue(title, TextRange(title.length))
+        }
+        editing = true
+    }
+    fun commitEdits() {
+        if (editing) onEditTitles(edits.mapValues { it.value.text })
+        edits.clear()
+        editing = false
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -127,9 +171,17 @@ fun PhoneVoiceBottomSheet(
                                 color = cs.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
+                        } else if (editing) {
+                            DraftTitleFields(
+                                preview = voiceState,
+                                edits = edits,
+                                onDone = { if (!hasBlankEdit) commitEdits() }
+                            )
                         } else {
                             val clarificationText = voiceState.clarification
                             Surface(
+                                onClick = { if (canEdit) startEditing(voiceState) },
+                                enabled = canEdit,
                                 color = if (clarificationText != null) cs.tertiaryContainer else cs.surfaceContainerHigh,
                                 contentColor = if (clarificationText != null) cs.onTertiaryContainer else cs.onSurface,
                                 shape = MaterialTheme.shapes.large,
@@ -199,7 +251,7 @@ fun PhoneVoiceBottomSheet(
 
                     is VoiceInputState.Preview -> {
                         if (isDayPlan) {
-                            SheetMainButton("Plan my day") { onConfirm(null) }
+                            SheetMainButton("Plan my day", onClick = { onConfirm(null) })
                         } else {
                             // Items with a clock time go on the calendar. Say so, and say
                             // what happens instead when the app may not write to it.
@@ -223,14 +275,35 @@ fun PhoneVoiceBottomSheet(
                             voiceState.response.visibleNewListOffer()?.let { offer ->
                                 NewListChip(offer, onToggleNewList)
                             }
-                            SheetMainButton(confirmLabel(voiceState)) { onConfirm(null) }
+                            SheetMainButton(
+                                label = confirmLabel(voiceState),
+                                enabled = !hasBlankEdit,
+                                onClick = {
+                                    commitEdits()
+                                    onConfirm(null)
+                                }
+                            )
                             // Two or more things for today: offer to plan the day with them.
                             if (offersSaveAndPlan(voiceState.response, LocalDate.now())) {
-                                OutlinedButton(onClick = onConfirmAndPlan, modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        commitEdits()
+                                        onConfirmAndPlan()
+                                    },
+                                    enabled = !hasBlankEdit,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Text("Save and plan my day")
                                 }
                             }
-                            TextButton(onClick = onStartListening) { Text("Retry") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                                if (editing) {
+                                    TextButton(onClick = ::commitEdits, enabled = !hasBlankEdit) { Text("Done") }
+                                } else if (canEdit) {
+                                    TextButton(onClick = { startEditing(voiceState) }) { Text("Edit") }
+                                }
+                                TextButton(onClick = onStartListening) { Text("Retry") }
+                            }
                         }
                     }
 
@@ -305,6 +378,54 @@ private fun DraftTaskLines(
     }
 }
 
+/** The draft's titles that can be typed over, with their task indexes. */
+private fun editableTitles(preview: VoiceInputState.Preview): List<Pair<Int, String>> =
+    preview.response.tasks.withIndex()
+        .filter { it.value.title.isNotBlank() }
+        .map { it.index to it.value.title }
+
+/**
+ * One text box per item of the draft, in place of the read-only lines. A subtask sits indented
+ * under its parent, and a spoken time stays as a fixed prefix so only the words are edited.
+ * The first box takes focus so the keyboard comes up at once.
+ */
+@Composable
+private fun DraftTitleFields(
+    preview: VoiceInputState.Preview,
+    edits: MutableMap<Int, TextFieldValue>,
+    onDone: () -> Unit,
+) {
+    val flags = preview.response.subtaskFlags()
+    val firstField = remember { FocusRequester() }
+    LaunchedEffect(Unit) { firstField.requestFocus() }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Spacing.s)
+    ) {
+        edits.keys.sorted().forEachIndexed { position, index ->
+            val task = preview.response.tasks[index]
+            val value = edits[index] ?: return@forEachIndexed
+            OutlinedTextField(
+                value = value,
+                onValueChange = { edits[index] = it },
+                prefix = task.timeLabel()?.let { time -> { Text("$time \u00B7 ") } },
+                isError = value.text.isBlank(),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.titleMedium,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { onDone() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (flags.getOrElse(index) { false }) Spacing.l else 0.dp)
+                    .let { if (position == 0) it.focusRequester(firstField) else it }
+            )
+        }
+    }
+}
+
 /** True when an add command holds at least one item that was given a clock time. */
 private fun hasTimedItems(preview: VoiceInputState.Preview): Boolean =
     preview.response.intent == VoiceIntent.ADD &&
@@ -347,8 +468,8 @@ private fun NewListChip(offer: NewListOffer, onToggle: () -> Unit) {
 
 /** The one filled button of a sheet state. */
 @Composable
-private fun SheetMainButton(label: String, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+private fun SheetMainButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Text(label)
     }
 }

@@ -1190,7 +1190,8 @@ private fun PhoneModeContent(
         onRequestCalendarAccess = onRequestCalendarAccess,
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f,
         onToggleNewList = phoneViewModel::toggleVoiceNewListOffer,
-        onConfirmAndPlan = phoneViewModel::confirmVoiceTasksAndPlan
+        onConfirmAndPlan = phoneViewModel::confirmVoiceTasksAndPlan,
+        onEditTitles = phoneViewModel::editVoiceTaskTitles
     )
 
     val dayPlanState by phoneViewModel.dayOrganizerState.collectAsStateWithLifecycle()

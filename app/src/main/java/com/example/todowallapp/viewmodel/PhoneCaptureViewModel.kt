@@ -615,6 +615,11 @@ class PhoneCaptureViewModel(
         voiceCaptureManager.toggleNewListOffer()
     }
 
+    /** Titles typed over on the voice sheet, keyed by task index, put into the draft. */
+    fun editVoiceTaskTitles(edits: Map<Int, String>) {
+        voiceCaptureManager.editTaskTitles(edits)
+    }
+
     /**
      * "Save and plan my day" on the voice sheet: saves the draft exactly as the plain save does,
      * then, only if everything saved, refreshes the lists and opens the planner sheet for the new
