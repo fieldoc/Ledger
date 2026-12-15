@@ -22,6 +22,25 @@ interface AuthManager {
     /** Whether [account] holds the Calendar Events scope. A null account never does. */
     fun hasCalendarScope(account: SignedInAccount? = getCurrentAccount()): Boolean
 
+    /** Whether [account] holds the Google Photos Picker scope. A null account never does. */
+    fun hasPhotosScope(account: SignedInAccount? = getCurrentAccount()): Boolean
+
+    /**
+     * Intent that asks the signed-in user to grant the Google Photos Picker scope. It also asks for
+     * Tasks, and for Calendar when the account already holds it, so nothing already granted is lost.
+     */
+    fun getPhotosConsentIntent(): Intent
+
+    /**
+     * An OAuth access token for the Photos Picker API, fetched off the main thread. It fails with
+     * [PhotosAccessException] when nobody is signed in or the user has not granted the scope, and
+     * with an [java.io.IOException] when the network is down. Never log the token.
+     */
+    suspend fun getPhotosAccessToken(): Result<String>
+
+    /** Tells Google to drop a token the Photos API rejected, so the next fetch gets a fresh one. */
+    suspend fun invalidatePhotosToken(token: String)
+
     fun handleSignInResult(data: Intent?): Result<SignedInAccount>
 
     /** Tries to sign a returning user in without showing any UI. */
@@ -39,3 +58,9 @@ sealed class AuthState {
     data class Authenticated(val account: SignedInAccount) : AuthState()
     data class Error(val message: String) : AuthState()
 }
+
+/**
+ * The Photos access token could not be had without the user: nobody is signed in, the scope was
+ * never granted, or Google needs the user to approve it again.
+ */
+class PhotosAccessException(message: String, cause: Throwable? = null) : Exception(message, cause)

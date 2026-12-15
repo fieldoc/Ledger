@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -72,6 +73,8 @@ import com.example.todowallapp.ui.components.PageIndicator
 import com.example.todowallapp.ui.components.PhoneVoiceBottomSheet
 import com.example.todowallapp.ui.components.PromotionSheet
 import com.example.todowallapp.ui.components.PromotionSheetState
+import com.example.todowallapp.ui.components.LocalWallPhotos
+import com.example.todowallapp.ui.components.WallPhotosPanelModel
 import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.ui.screens.CalendarScreen
 import com.example.todowallapp.ui.screens.ModeSelectorScreen
@@ -87,6 +90,8 @@ import com.example.todowallapp.ui.screens.shouldRollCalendarToToday
 import com.example.todowallapp.ui.screens.taskUndoStopId
 import com.example.todowallapp.ui.screens.WALL_IDLE_LOG_TAG
 import com.example.todowallapp.ui.screens.WALL_WAKE_GUARD_MS
+import com.example.todowallapp.ui.screens.WallPhotoLayer
+import com.example.todowallapp.ui.screens.WallPhotoRules
 import com.example.todowallapp.ui.screens.WallIdleReset
 import com.example.todowallapp.ui.screens.WallIdleRules
 import com.example.todowallapp.ui.screens.WallKeyDecision
@@ -272,6 +277,42 @@ fun TaskWallApp(
         handleSignInResult(result.resultCode, result.data, calendarGrant = true, fallbackError = "Calendar access wasn't granted.")
     }
 
+    // Google's screen that asks for access to the photos the owner picks. When it comes back
+    // granted, the picking run that was waiting for it starts again.
+    val photosScopeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val backedOut = result.resultCode == Activity.RESULT_CANCELED && result.data == null
+        val granted = !backedOut &&
+            authManager.handleSignInResult(result.data).isSuccess &&
+            authManager.hasPhotosScope()
+        if (granted) {
+            wallViewModel.startPhotoPicking()
+        } else {
+            wallViewModel.showMessage("Google Photos access wasn't granted.")
+        }
+    }
+
+    // What the wall settings' Photos row and page need. Both pages show the same settings panel,
+    // so it travels in a composition local rather than through every screen's parameters.
+    val wallPhotos by wallViewModel.wallPhotos.collectAsStateWithLifecycle()
+    val wallPhotosEnabled by wallViewModel.wallPhotosEnabled.collectAsStateWithLifecycle()
+    val photoPickState by wallViewModel.photoPickState.collectAsStateWithLifecycle()
+    val photosPanelModel = remember(wallPhotos.size, wallPhotosEnabled, photoPickState) {
+        WallPhotosPanelModel(
+            photoCount = wallPhotos.size,
+            enabled = wallPhotosEnabled,
+            pickState = photoPickState,
+            onStartPicking = wallViewModel::startPhotoPicking,
+            onCancelPicking = wallViewModel::cancelPhotoPicking,
+            onSetEnabled = wallViewModel::setWallPhotosEnabled,
+            onRemovePhotos = wallViewModel::removeWallPhotos,
+            onRequestPermission = {
+                photosScopeLauncher.launch(authManager.getPhotosConsentIntent())
+            }
+        )
+    }
+
     LaunchedEffect(themeMode, lightStartHour, lightEndHour) {
         while (true) {
             isDarkTheme = when (themeMode) {
@@ -335,25 +376,27 @@ fun TaskWallApp(
                         onSignOut = { wallViewModel.signOut() }
                     )
 
-                    AppMode.WALL -> WallModeContent(
-                        viewModel = wallViewModel,
-                        voiceState = wallVoiceState,
-                        weatherKeyStore = weatherKeyStore,
-                        weatherRepository = weatherRepository,
-                        onSwitchMode = { scope.launch { modeRepository.setModePreference(null) } },
-                        onRequestCalendarAccess = {
-                            isSigningIn = true
-                            signInError = null
-                            calendarScopeLauncher.launch(authManager.getCalendarReconsentIntent())
-                        },
-                        onSetBrightness = { brightness ->
-                            activity?.let {
-                                val lp = it.window.attributes
-                                lp.screenBrightness = brightness
-                                it.window.attributes = lp
+                    AppMode.WALL -> CompositionLocalProvider(LocalWallPhotos provides photosPanelModel) {
+                        WallModeContent(
+                            viewModel = wallViewModel,
+                            voiceState = wallVoiceState,
+                            weatherKeyStore = weatherKeyStore,
+                            weatherRepository = weatherRepository,
+                            onSwitchMode = { scope.launch { modeRepository.setModePreference(null) } },
+                            onRequestCalendarAccess = {
+                                isSigningIn = true
+                                signInError = null
+                                calendarScopeLauncher.launch(authManager.getCalendarReconsentIntent())
+                            },
+                            onSetBrightness = { brightness ->
+                                activity?.let {
+                                    val lp = it.window.attributes
+                                    lp.screenBrightness = brightness
+                                    it.window.attributes = lp
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
 
                     AppMode.PHONE -> PhoneModeContent(
                         phoneUiState = phoneUiState,
@@ -415,6 +458,8 @@ private fun WallModeContent(
     val plannerNotice by viewModel.dayPlannerNotice.collectAsStateWithLifecycle()
     val recentlyCreatedEventIds by viewModel.recentlyCreatedEventIds.collectAsStateWithLifecycle()
     val energyProfile by viewModel.energyProfile.collectAsStateWithLifecycle()
+    val wallPhotos by viewModel.wallPhotos.collectAsStateWithLifecycle()
+    val wallPhotosEnabled by viewModel.wallPhotosEnabled.collectAsStateWithLifecycle()
     var weatherApiKeyPresent by remember { mutableStateOf(weatherKeyStore.hasApiKey()) }
     val onSaveWeatherLocation: (String) -> Unit = { location ->
         weatherKeyStore.setLocation(location)
@@ -927,6 +972,22 @@ private fun WallModeContent(
                     }
             )
         }
+
+        // The owner's photos, over whichever page is in front, only on the quiet daytime screen.
+        // The layer draws and nothing else: it takes no key and no touch, and the wake rules above
+        // still decide from the tier (QUIET the whole time a photo is up) that the first input
+        // only wakes the wall.
+        WallPhotoLayer(
+            photos = wallPhotos,
+            eligible = WallPhotoRules.isEligible(
+                tier = wallIdle.tier,
+                inSleepSchedule = inSleepSchedule,
+                roomIsDark = WallPhotoRules.roomIsDark(wallIdle.lowLightStartMs, wallIdle.lastReadingDark),
+                photosEnabled = wallPhotosEnabled,
+                photoCount = wallPhotos.size
+            ),
+            tier = wallIdle.tier
+        )
 
         uiState.promotionDraft?.let { draft ->
             val calendarTitle = uiState.calendars.firstOrNull { it.id == draft.calendarId }?.title ?: "Primary"

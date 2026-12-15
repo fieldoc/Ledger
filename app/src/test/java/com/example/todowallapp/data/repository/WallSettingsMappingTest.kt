@@ -29,6 +29,13 @@ class WallSettingsMappingTest {
     }
 
     @Test
+    fun `wall photos are on until the owner turns them off`() {
+        assertEquals(true, emptyPreferences().toWallSettings().wallPhotosEnabled)
+        val off: Preferences = mutablePreferencesOf(WallSettingsKeys.wallPhotosEnabled to false)
+        assertEquals(false, off.toWallSettings().wallPhotosEnabled)
+    }
+
+    @Test
     fun `plan day hint counts as unseen when nothing is stored`() {
         // The ViewModel's own flow starts at true until this value loads; the stored default is false.
         assertEquals(false, emptyPreferences().toWallSettings().hasSeenPlanDayHint)

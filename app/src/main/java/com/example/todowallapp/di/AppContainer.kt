@@ -8,14 +8,22 @@ import com.example.todowallapp.capture.repository.PendingCaptureStore
 import com.example.todowallapp.capture.repository.ScannerRepository
 import com.example.todowallapp.data.repository.GoogleCalendarRepository
 import com.example.todowallapp.data.repository.GoogleTasksRepository
+import com.example.todowallapp.data.repository.HttpPhotosPickerRepository
 import com.example.todowallapp.data.repository.ModePreferenceRepository
+import com.example.todowallapp.data.repository.PhotoPickingCoordinator
+import com.example.todowallapp.data.repository.PhotosPickerRepository
 import com.example.todowallapp.data.repository.TasksRepository
+import com.example.todowallapp.data.repository.WallPhotoStore
 import com.example.todowallapp.data.repository.WallSettingsRepository
 import com.example.todowallapp.data.repository.WeatherRepository
 import com.example.todowallapp.security.ClaudeKeyStore
 import com.example.todowallapp.security.WeatherKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
 import com.example.todowallapp.voice.VoiceCaptureManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Hand-written dependency container: one lazy instance of each app-wide object.
@@ -55,6 +63,32 @@ class AppContainer(context: Context) {
     val modePreferenceRepository: ModePreferenceRepository by lazy { ModePreferenceRepository(appContext) }
 
     val wallSettingsRepository: WallSettingsRepository by lazy { WallSettingsRepository(appContext) }
+
+    val photosPickerRepository: PhotosPickerRepository by lazy { HttpPhotosPickerRepository(authManager) }
+
+    /** For work that has to outlive any one screen, such as a picking run. */
+    private val appScope: CoroutineScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
+
+    /**
+     * The wall's own copies of the picked photos, in the app's private files folder. The saved
+     * list is read from disk in the background, so the first screen is never held up by it.
+     */
+    val wallPhotoStore: WallPhotoStore by lazy {
+        WallPhotoStore(appContext.filesDir).also { store -> appScope.launch { store.load() } }
+    }
+
+    /**
+     * The one picking run shared by every screen. It lives on the app's own scope so a run
+     * survives the screen that started it.
+     */
+    val photoPickingCoordinator: PhotoPickingCoordinator by lazy {
+        PhotoPickingCoordinator(
+            scope = appScope,
+            repository = photosPickerRepository,
+            importer = wallPhotoStore,
+            hasPermission = { authManager.hasPhotosScope() }
+        )
+    }
 
     fun createVoiceCaptureManager(): VoiceCaptureManager = VoiceCaptureManager(appContext)
 

@@ -58,7 +58,10 @@ import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.WeatherCondition
 import com.example.todowallapp.data.repository.GoogleCalendarRepository
 import com.example.todowallapp.data.repository.GoogleTasksRepository
+import com.example.todowallapp.data.repository.PhotoPickState
+import com.example.todowallapp.data.repository.PhotoPickingCoordinator
 import com.example.todowallapp.data.repository.TasksRepository
+import com.example.todowallapp.data.repository.WallPhotoStore
 import com.example.todowallapp.data.repository.WeatherRepository
 import com.example.todowallapp.data.repository.WallSettingsRepository
 import com.example.todowallapp.security.ClaudeKeyStore
@@ -84,6 +87,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -164,6 +168,8 @@ class TaskWallViewModel(
     private val settingsRepository: WallSettingsRepository,
     private val voiceCaptureManager: VoiceCaptureManager,
     private val connectivityMonitor: ConnectivityMonitor,
+    private val wallPhotoStore: WallPhotoStore,
+    private val photoPickingCoordinator: PhotoPickingCoordinator,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TaskWallUiState())
@@ -264,6 +270,13 @@ class TaskWallViewModel(
     private val _claudeKeyError = MutableStateFlow<String?>(null)
     val claudeKeyError: StateFlow<String?> = _claudeKeyError.asStateFlow()
 
+    // Daytime photos on the quiet screen. The store deletes old files when a new set is saved, so
+    // always read the current list and never hold a File for long.
+    val wallPhotos: StateFlow<List<File>> = wallPhotoStore.photos
+    val wallPhotosEnabled: StateFlow<Boolean> = settingsRepository.wallPhotosEnabledFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val photoPickState: StateFlow<PhotoPickState> = photoPickingCoordinator.state
+
     // Weather forecast
     private val _weatherForecast = MutableStateFlow<Map<LocalDate, WeatherCondition>>(emptyMap())
     val weatherForecast: StateFlow<Map<LocalDate, WeatherCondition>> = _weatherForecast.asStateFlow()
@@ -296,7 +309,9 @@ class TaskWallViewModel(
                     weatherRepository = container.weatherRepository,
                     settingsRepository = container.wallSettingsRepository,
                     voiceCaptureManager = container.createVoiceCaptureManager(),
-                    connectivityMonitor = container.createConnectivityMonitor()
+                    connectivityMonitor = container.createConnectivityMonitor(),
+                    wallPhotoStore = container.wallPhotoStore,
+                    photoPickingCoordinator = container.photoPickingCoordinator
                 )
             }
         }
@@ -1522,6 +1537,21 @@ class TaskWallViewModel(
 
     /** A short line on the wall for something that happened outside the view model, such as a cancelled grant. */
     fun showMessage(message: String) = setTransientMessage(message)
+
+    /** Starts picking photos from Google Photos (asks for permission first if needed). */
+    fun startPhotoPicking() = photoPickingCoordinator.start()
+
+    /** Stops a picking run, closes its session and clears a finished or failed one. */
+    fun cancelPhotoPicking() = photoPickingCoordinator.cancel()
+
+    fun setWallPhotosEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setWallPhotosEnabled(enabled) }
+    }
+
+    /** Deletes the wall's saved copies of the photos. Google Photos is untouched. */
+    fun removeWallPhotos() {
+        viewModelScope.launch { wallPhotoStore.clear() }
+    }
 
     fun clearTransientMessage() {
         transientMessageJob?.cancel()

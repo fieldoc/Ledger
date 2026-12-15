@@ -70,6 +70,7 @@ private enum class SettingsItemType {
     ENERGY_PROFILE,
     CLAUDE_KEY,
     WEATHER,
+    PHOTOS,
     SWITCH_MODE,
     SIGN_OUT,
     CLOSE
@@ -117,7 +118,10 @@ fun SettingsPanel(
     onEnergyProfileChange: (EnergyProfile) -> Unit = {}
 ) {
     val colors = LocalWallColors.current
-    val items = remember(themeMode, claudeKeyPresent, hasCalendarScope) {
+    // The daytime photos. Null (previews, tests) leaves the Photos row out.
+    val photosModel = LocalWallPhotos.current
+    val hasPhotosRow = photosModel != null
+    val items = remember(themeMode, claudeKeyPresent, hasCalendarScope, hasPhotosRow) {
         buildList {
             if (claudeKeyPresent && hasCalendarScope) add(SettingsItemType.PLAN_DAY)
             add(SettingsItemType.THEME_MODE)
@@ -127,6 +131,7 @@ fun SettingsPanel(
             add(SettingsItemType.ENERGY_PROFILE)
             add(SettingsItemType.CLAUDE_KEY)
             add(SettingsItemType.WEATHER)
+            if (hasPhotosRow) add(SettingsItemType.PHOTOS)
             add(SettingsItemType.SWITCH_MODE)
             add(SettingsItemType.SIGN_OUT)
             add(SettingsItemType.CLOSE)
@@ -146,6 +151,8 @@ fun SettingsPanel(
     var isEditingValue by remember { mutableStateOf(false) }
     var switchModeConfirmPending by remember { mutableStateOf(false) }
     var signOutConfirmPending by remember { mutableStateOf(false) }
+    // The Photos page sits over the whole panel while it is open, and takes the dial's keys.
+    var showPhotos by remember { mutableStateOf(false) }
     var panelHasKeyFocus by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -208,6 +215,7 @@ fun SettingsPanel(
         SettingsItemType.ENERGY_PROFILE -> "Energy profile selected"
         SettingsItemType.CLAUDE_KEY -> "Claude API key selected"
         SettingsItemType.WEATHER -> "Weather settings selected"
+        SettingsItemType.PHOTOS -> "Photos selected"
         SettingsItemType.SWITCH_MODE -> "Switch mode selected"
         SettingsItemType.SIGN_OUT -> "Sign out selected"
         SettingsItemType.CLOSE -> "Close settings selected"
@@ -215,6 +223,11 @@ fun SettingsPanel(
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
+    }
+
+    // The dial comes back here when the Photos page closes.
+    LaunchedEffect(showPhotos) {
+        if (!showPhotos) focusRequester.requestFocus()
     }
 
     fun nextThemeMode(): ThemeMode {
@@ -309,6 +322,11 @@ fun SettingsPanel(
             SettingsItemType.ENERGY_PROFILE -> onEnergyProfileChange(energyProfile.next())
             SettingsItemType.CLAUDE_KEY -> { /* typed by touch: field and buttons */ }
             SettingsItemType.WEATHER -> { /* typed by touch: fields and buttons */ }
+            SettingsItemType.PHOTOS -> {
+                // The same guard as Switch mode and Sign out: the second half of a double press
+                // must not also act on the Photos page that the first one opened.
+                if (confirmGuard.accept(System.currentTimeMillis())) showPhotos = true
+            }
             SettingsItemType.SWITCH_MODE -> triggerSwitchMode()
             SettingsItemType.SIGN_OUT -> triggerSignOut()
             SettingsItemType.CLOSE -> onDismiss()
@@ -577,6 +595,24 @@ fun SettingsPanel(
                 )
             }
 
+            if (photosModel != null) {
+                SettingsSectionHeader("Photos")
+                SettingsGroup {
+                    SettingsRow(
+                        modifier = rowModifier(SettingsItemType.PHOTOS),
+                        label = "Photos",
+                        description = "Your own pictures on the dimmed screen, by day",
+                        isFocused = focusedItem == SettingsItemType.PHOTOS,
+                        onClick = {
+                            select(SettingsItemType.PHOTOS)
+                            activate(SettingsItemType.PHOTOS)
+                        }
+                    ) {
+                        SettingsValueChip(text = photosRowValue(photosModel.photoCount, photosModel.enabled))
+                    }
+                }
+            }
+
             SettingsSectionHeader("Account")
             SettingsGroup {
                 SettingsRow(
@@ -642,6 +678,14 @@ fun SettingsPanel(
                     .padding(top = 16.dp)
             )
         }
+    }
+
+    if (showPhotos && photosModel != null) {
+        WallPhotosOverlay(
+            model = photosModel,
+            clickGuard = confirmGuard,
+            onClose = { showPhotos = false }
+        )
     }
 }
 

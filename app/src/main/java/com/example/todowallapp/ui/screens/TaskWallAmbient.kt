@@ -167,6 +167,21 @@ internal class AmbientTierState(nowMs: Long) {
         }
     var lastInteractionMs by mutableLongStateOf(nowMs)
     var lowLightStartMs by mutableStateOf<Long?>(null)
+
+    /**
+     * Whether the light sensor's latest reading was below [AMBIENT_LOW_LIGHT_LUX]. It is kept
+     * across a wake (which clears [lowLightStartMs]) so the daytime photos can tell a dark room
+     * even when the sensor has nothing new to report. Only the crossing is state, not the lux
+     * itself, so screens reading it are redrawn when the room goes dark or light, not on every
+     * reading. It plays no part in the idle timer.
+     */
+    var lastReadingDark by mutableStateOf(false)
+        private set
+
+    /** Called for every light sensor reading. */
+    fun onLuxReading(lux: Float) {
+        lastReadingDark = lux < AMBIENT_LOW_LIGHT_LUX
+    }
     private var shownPage: Int? = null
 
     /** Back to ACTIVE, with the idle clock and the dark spell both restarted. */
@@ -264,6 +279,7 @@ internal fun AmbientTierEffects(
                 override fun onSensorChanged(event: SensorEvent?) {
                     val lux = event?.values?.firstOrNull() ?: return
                     val now = System.currentTimeMillis()
+                    state.onLuxReading(lux)
                     state.lowLightStartMs = nextLowLightStart(lux, state.lowLightStartMs, now)
                     if (state.tier != AmbientTier.ACTIVE) return
                     val next = nextAmbientTier(

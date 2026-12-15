@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
@@ -34,7 +36,9 @@ data class WallSettings(
     val energyProfile: EnergyProfile = EnergyProfile.BALANCED,
     val selectedCalendarDate: LocalDate? = null,
     /** The calendar view the user last chose. Read once at start; written only when the user picks one. */
-    val calendarViewMode: CalendarViewMode = CalendarViewMode.MONTH
+    val calendarViewMode: CalendarViewMode = CalendarViewMode.MONTH,
+    /** Whether the quiet daytime screen mixes in the owner's picked photos. On until turned off. */
+    val wallPhotosEnabled: Boolean = true
 )
 
 /**
@@ -55,6 +59,7 @@ internal object WallSettingsKeys {
     val groundingEnabled = booleanPreferencesKey("gemini_grounding_enabled")
     val energyProfile = stringPreferencesKey("energy_profile")
     val calendarViewMode = stringPreferencesKey("calendar_view_mode")
+    val wallPhotosEnabled = booleanPreferencesKey("wall_photos_enabled")
 }
 
 /**
@@ -83,7 +88,8 @@ internal fun Preferences.toWallSettings(): WallSettings {
         selectedCalendarDate = this[WallSettingsKeys.selectedCalendarDate]?.let(::parseLocalDate),
         calendarViewMode = this[WallSettingsKeys.calendarViewMode]
             ?.let { saved -> CalendarViewMode.entries.firstOrNull { it.name == saved } }
-            ?: defaults.calendarViewMode
+            ?: defaults.calendarViewMode,
+        wallPhotosEnabled = this[WallSettingsKeys.wallPhotosEnabled] ?: defaults.wallPhotosEnabled
     )
 }
 
@@ -123,6 +129,15 @@ class WallSettingsRepository(private val context: Context) {
 
     suspend fun setCalendarViewMode(mode: CalendarViewMode) {
         context.dataStore.edit { prefs -> prefs[WallSettingsKeys.calendarViewMode] = mode.name }
+    }
+
+    /** Whether picked photos show on the quiet daytime screen. True until the owner turns it off. */
+    val wallPhotosEnabledFlow: Flow<Boolean> = context.dataStore.data
+        .map { preferences -> preferences.toWallSettings().wallPhotosEnabled }
+        .distinctUntilChanged()
+
+    suspend fun setWallPhotosEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[WallSettingsKeys.wallPhotosEnabled] = enabled }
     }
 
     suspend fun setSleepSchedule(startHour: Int, endHour: Int) {

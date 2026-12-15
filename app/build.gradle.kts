@@ -122,6 +122,8 @@ dependencies {
     implementation(libs.androidx.profileinstaller)
     implementation(libs.play.services.mlkit.document.scanner)
     implementation(libs.google.gson)
+    // QR code for the Google Photos picking link. Plain Java, no Android code, so minSdk 23 is fine.
+    implementation(libs.zxing.core)
 
     // Testing
     testImplementation(libs.junit)
