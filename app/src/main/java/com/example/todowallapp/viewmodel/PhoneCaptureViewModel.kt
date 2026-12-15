@@ -12,6 +12,7 @@ import com.example.todowallapp.capture.openVoiceCommandRefs
 import com.example.todowallapp.capture.voiceRescheduleMessage
 import com.example.todowallapp.capture.dayPlanTaskRefs
 import com.example.todowallapp.capture.offersSaveAndPlan
+import com.example.todowallapp.capture.plansAfterSave
 import com.example.todowallapp.capture.saveAndPlanRequestText
 import com.example.todowallapp.capture.VoiceAddSummary
 import com.example.todowallapp.capture.repository.ExistingTaskRef
@@ -696,7 +697,9 @@ class PhoneCaptureViewModel(
             VoiceIntent.ADD -> {
                 val summary = VoiceAddSummary()
                 when (val outcome = voiceCommandExecutor.add(response, addOptions, summary)) {
-                    VoiceOutcome.Done -> if (planAfter) {
+                    // "Save and plan my day" goes on only when everything saved and he is still
+                    // on the sheet. The sheet stays on its saving step until the planner opens.
+                    VoiceOutcome.Done -> if (planAfter && plansAfterSave(outcome, leftTheDraft = voiceSaveAbandoned)) {
                         planJustSavedTasks(response, summary, eventsOnCalendar = addOptions.calendarAvailable)
                     } else {
                         finishVoiceSave(response)

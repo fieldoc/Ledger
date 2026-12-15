@@ -100,8 +100,71 @@ class SaveAndPlanTest {
         )
         assertTrue(text, text.startsWith("Plan my day. I just saved these as tasks for today: Groceries, Gym."))
         assertTrue(text, text.contains("link each block to its task"))
-        assertTrue(text, text.contains("What I said: \"groceries and gym today\""))
         assertFalse(text, text.contains("calendar"))
+        assertFalse(text, text.contains("another day"))
+        // The spoken words are not repeated: they can name items for other days.
+        assertFalse(text, text.contains("groceries and gym today"))
+    }
+
+    private val mixedDraft = response(
+        VoiceIntent.ADD,
+        item("Groceries"),
+        item("Gym"),
+        item("Dentist", startTime = LocalTime.of(14, 0)),
+        item("Taxes", dueDate = tomorrow),
+        item("Haircut", dueDate = tomorrow, startTime = LocalTime.of(10, 0)),
+        item("Someday", dueDate = null),
+        said = "groceries, gym, dentist at 2, taxes tomorrow, haircut tomorrow at 10"
+    )
+
+    @Test
+    fun `a mixed draft asks to schedule only today's untimed items`() {
+        val text = saveAndPlanRequestText(mixedDraft, today, eventsOnCalendar = true)
+        assertTrue(text, text.contains("for today: Groceries, Gym. Schedule each of them"))
+    }
+
+    @Test
+    fun `a mixed draft lists only today's timed items as already on the calendar`() {
+        val text = saveAndPlanRequestText(mixedDraft, today, eventsOnCalendar = true)
+        assertTrue(text, text.contains("do not schedule them a second time: Dentist at 14:00."))
+        assertFalse(text, text.contains("Haircut at"))
+    }
+
+    @Test
+    fun `a mixed draft names other days' items as not to be scheduled today`() {
+        val text = saveAndPlanRequestText(mixedDraft, today, eventsOnCalendar = true)
+        assertTrue(text, text.endsWith("Do not schedule them today: Taxes, Haircut, Someday."))
+        assertFalse(text, text.contains("taxes tomorrow"))
+    }
+
+    @Test
+    fun `a timed item with no date lands on today`() {
+        val text = saveAndPlanRequestText(
+            response(VoiceIntent.ADD, item("Groceries"), item("Gym"), item("Drinks", dueDate = null, startTime = LocalTime.of(18, 0))),
+            today,
+            eventsOnCalendar = true
+        )
+        assertTrue(text, text.contains("a second time: Drinks at 18:00."))
+        assertFalse(text, text.contains("another day"))
+    }
+
+    @Test
+    fun `without the calendar a mixed draft places only today's timed items`() {
+        val text = saveAndPlanRequestText(mixedDraft, today, eventsOnCalendar = false)
+        assertTrue(text, text.contains("Schedule each one at that time: Dentist at 14:00."))
+        assertFalse(text, text.contains("Haircut at"))
+    }
+
+    // ── When the planner opens ────────────────────────────────────────
+
+    @Test
+    fun `the planner opens only after a full save while he is still on the draft`() {
+        assertTrue(plansAfterSave(VoiceOutcome.Done))
+        assertFalse(plansAfterSave(VoiceOutcome.Done, leftTheDraft = true))
+        assertFalse(plansAfterSave(VoiceOutcome.NothingToDo))
+        assertFalse(plansAfterSave(VoiceOutcome.Failed(RuntimeException("x"), unsaved = listOf(item("Gym")))))
+        // Every task saved but a new list could not be made: still not a full save.
+        assertFalse(plansAfterSave(VoiceOutcome.Failed(null, unsaved = emptyList())))
     }
 
     @Test
@@ -145,6 +208,16 @@ class SaveAndPlanTest {
         val saved = listOf(ref("new1", today), ref("new2", today), ref("child", today, parentId = "new1"))
         assertEquals(
             listOf("new1", "new2", "b", "a"),
+            orderTasksForPlan(open, today, saved).map { it.id }
+        )
+    }
+
+    @Test
+    fun `tasks just saved for another day or with no date are not put first`() {
+        val open = listOf(ref("a"), ref("b", today), ref("taxes", tomorrow), ref("someday"))
+        val saved = listOf(ref("groceries", today), ref("taxes", tomorrow), ref("someday"))
+        assertEquals(
+            listOf("groceries", "b", "a", "taxes", "someday"),
             orderTasksForPlan(open, today, saved).map { it.id }
         )
     }

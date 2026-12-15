@@ -22,6 +22,7 @@ import com.example.todowallapp.capture.RescheduleRetryContext
 import com.example.todowallapp.capture.buildVoiceAddOptions
 import com.example.todowallapp.capture.dayPlanTaskRefs
 import com.example.todowallapp.capture.offersSaveAndPlan
+import com.example.todowallapp.capture.plansAfterSave
 import com.example.todowallapp.capture.saveAndPlanRequestText
 import com.example.todowallapp.capture.openVoiceCommandRefs
 import com.example.todowallapp.capture.VoiceCommandExecutor
@@ -1280,11 +1281,19 @@ class TaskWallViewModel(
     ) {
         val summary = VoiceAddSummary()
         val options = voiceAddOptions(overrideListId)
-        when (val outcome = voiceCommandExecutor.add(response, options, summary)) {
-            VoiceOutcome.Done -> {
-                finishVoiceCommand()
-                // The planner reads the task lists, so it waits for this refresh to finish.
-                if (planAfter) performRefresh(showSyncIndicator = true) else refresh()
+        val outcome = voiceCommandExecutor.add(response, options, summary)
+        val goOnToPlan = planAfter && plansAfterSave(outcome)
+        when (outcome) {
+            VoiceOutcome.Done -> try {
+                if (goOnToPlan) {
+                    // "Save and plan my day": the overlay stays on Processing through the refresh
+                    // until the planner has opened, so no capture or Plan my day can start in
+                    // between. The planner reads the task lists, so it waits for the refresh.
+                    performRefresh(showSyncIndicator = true)
+                } else {
+                    finishVoiceCommand()
+                    refresh()
+                }
                 // One calm line saying where things went, since the folder may be closed and
                 // an event is on another page.
                 val lists = _uiState.value.allTaskLists
@@ -1295,7 +1304,12 @@ class TaskWallViewModel(
                 if (_uiState.value.hasCalendarScope && response.tasks.any { it.startTime != null }) {
                     loadCalendarRange(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
                 }
-                if (planAfter) planJustSavedTasks(response, summary, eventsOnCalendar = options.calendarAvailable)
+                if (goOnToPlan) planJustSavedTasks(response, summary, eventsOnCalendar = options.calendarAvailable)
+            } finally {
+                // Whether the planner opened or not, the overlay ends in Idle.
+                if (goOnToPlan && voiceCaptureManager.state.value is VoiceInputState.Processing) {
+                    finishVoiceCommand()
+                }
             }
             VoiceOutcome.NothingToDo ->
                 voiceCaptureManager.setError("Nothing was saved — your task lists haven't loaded yet")
