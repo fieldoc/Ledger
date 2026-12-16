@@ -73,7 +73,8 @@ fun ClockHeader(
 
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1000)
+            // Sleep to the next minute boundary instead of waking every second to find nothing new.
+            delay((60_000L - System.currentTimeMillis() % 60_000L).coerceAtLeast(1L))
             val now = LocalDateTime.now()
             val truncated = now.withSecond(0).withNano(0)
             if (truncated != currentTime) {

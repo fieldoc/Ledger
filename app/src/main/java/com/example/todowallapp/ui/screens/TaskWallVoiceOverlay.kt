@@ -37,6 +37,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,9 +78,14 @@ import java.time.LocalDate
  *   [VOICE_FOCUS_SAVE_AND_PLAN].
  * @param voiceErrorFocus 0 highlights Retry, 1 highlights Dismiss on the error card.
  */
+/** Stands in for the microphone level where there is no microphone (previews, tests). */
+internal val SilentVoiceAmplitude: StateFlow<Float> = MutableStateFlow(0f)
+
 @Composable
 internal fun TaskWallVoiceOverlay(
     voiceState: VoiceInputState,
+    // Collected only while listening, so the level never reaches the screen that holds this overlay.
+    voiceAmplitude: StateFlow<Float> = SilentVoiceAmplitude,
     voicePreviewFocus: Int,
     voiceErrorFocus: Int,
     onStopVoice: () -> Unit,
@@ -126,8 +134,9 @@ internal fun TaskWallVoiceOverlay(
                         exit = fadeOut(tween(WallAnimations.SHORT))
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val amplitude = voiceAmplitude.collectAsStateWithLifecycle()
                             WaveformVisualizer(
-                                amplitudeLevel = state.amplitudeLevel,
+                                amplitudeLevel = { amplitude.value },
                                 isActive = true,
                                 modifier = Modifier.size(200.dp),
                                 color = colors.onScrim

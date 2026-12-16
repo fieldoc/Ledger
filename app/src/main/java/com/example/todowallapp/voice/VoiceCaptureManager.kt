@@ -25,10 +25,9 @@ import java.util.Locale
 
 sealed class VoiceInputState {
     object Idle : VoiceInputState()
-    data class Listening(
-        val amplitudeLevel: Float = 0f,
-        val partialText: String? = null
-    ) : VoiceInputState()
+    // Carries no data, so the many level and partial-text callbacks while listening do not
+    // publish a new state; the microphone level is [VoiceCaptureManager.amplitude].
+    object Listening : VoiceInputState()
     object Processing : VoiceInputState()
     data class Preview(
         val response: ParsedVoiceResponse
@@ -45,6 +44,11 @@ sealed class VoiceInputState {
 class VoiceCaptureManager(private val context: Context) {
     private val _state = MutableStateFlow<VoiceInputState>(VoiceInputState.Idle)
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
+
+    // Microphone level, 0 to 1, many times a second while listening. Kept apart from [state] so
+    // only the waveform's draw reads it and the rest of the screen never re-runs for it.
+    private val _amplitude = MutableStateFlow(0f)
+    val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
     var rawResultCallback: ((String) -> Unit)? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
@@ -113,9 +117,6 @@ class VoiceCaptureManager(private val context: Context) {
             }
         }
     }
-
-    /** Everything heard so far, confirmed or not, for the Listening overlay. */
-    private fun heardSoFar(): String? = transcript.heardSoFar().ifEmpty { null }
 
     /** One line per recognizer callback, so a lost phrase can be traced in logcat. */
     private fun logHeard(event: String, text: String?, extra: String = "") {
@@ -269,7 +270,8 @@ class VoiceCaptureManager(private val context: Context) {
         // Show Listening straight away. Waiting for onReadyForSpeech left the screen
         // unchanged for up to a second, and a second click in that gap started over
         // instead of stopping.
-        _state.value = VoiceInputState.Listening(amplitudeLevel = 0f, partialText = null)
+        _amplitude.value = 0f
+        _state.value = VoiceInputState.Listening
         mainHandler.post {
             // Bail out if cancel() was called between startListening() and this post executing.
             if (sessionId != capturedSessionId) return@post
@@ -302,7 +304,8 @@ class VoiceCaptureManager(private val context: Context) {
                     failedStartsInARow = 0
                     currentAmplitude = 0f
                     if (userRequestedStop) return
-                    _state.value = VoiceInputState.Listening(amplitudeLevel = 0f, partialText = heardSoFar())
+                    _amplitude.value = 0f
+                    _state.value = VoiceInputState.Listening
                 }
 
                 override fun onBeginningOfSpeech() {
@@ -322,10 +325,7 @@ class VoiceCaptureManager(private val context: Context) {
                     if (normalized > IDLE_RMS_THRESHOLD) {
                         lastSpeechTimestamp = System.currentTimeMillis()
                     }
-                    _state.value = VoiceInputState.Listening(
-                        amplitudeLevel = currentAmplitude,
-                        partialText = heardSoFar()
-                    )
+                    _amplitude.value = currentAmplitude
                 }
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -398,10 +398,8 @@ class VoiceCaptureManager(private val context: Context) {
                         // If we got text OR already have accumulation, keep going.
                         // If both are empty, restart anyway (keep waiting for speech)
                         // rather than erroring — the idle timeout will handle true silence.
-                        _state.value = VoiceInputState.Listening(
-                            amplitudeLevel = 0f,
-                            partialText = heardSoFar()
-                        )
+                        _amplitude.value = 0f
+                        _state.value = VoiceInputState.Listening
                         restartRecognizer()
                     }
                 }
@@ -423,10 +421,7 @@ class VoiceCaptureManager(private val context: Context) {
                         lastSpeechTimestamp = System.currentTimeMillis()
                     }
                     if (userRequestedStop) return
-                    _state.value = VoiceInputState.Listening(
-                        amplitudeLevel = currentAmplitude,
-                        partialText = heardSoFar()
-                    )
+                    _state.value = VoiceInputState.Listening
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) {}

@@ -31,7 +31,7 @@ class PhoneSaveOutcomeTest {
     fun `after Cancel and a new listen, the unsaved items are named in a snackbar`() {
         assertEquals(
             UnsavedPlacement.SNACKBAR,
-            placeUnsavedVoiceItems(abandoned = true, voice = VoiceInputState.Listening())
+            placeUnsavedVoiceItems(abandoned = true, voice = VoiceInputState.Listening)
         )
     }
 
