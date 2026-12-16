@@ -4,22 +4,20 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -41,7 +39,9 @@ fun PageIndicator(
     dimmed: Boolean = false
 ) {
     if (pageCount <= 1) return
-    val dimAlpha by animateFloatAsState(
+    // States, not delegated values: they are read only when drawing, so a tween does not
+    // recompose the dots every frame.
+    val dimAlpha = animateFloatAsState(
         targetValue = if (dimmed) 0.25f else 1f,
         animationSpec = tween(durationMillis = 1000),
         label = "pageIndicatorDim"
@@ -55,17 +55,17 @@ fun PageIndicator(
     ) {
         repeat(pageCount) { index ->
             val isSelected = safeCurrentPage == index
-            val pillWidth by animateDpAsState(
+            val pillWidth = animateDpAsState(
                 targetValue = if (isSelected) 28.dp else 14.dp,
                 animationSpec = tween(WallAnimations.SHORT),
                 label = "pageIndicatorWidth"
             )
-            val pillAlpha by animateFloatAsState(
+            val pillAlpha = animateFloatAsState(
                 targetValue = if (isSelected) 1f else 0.85f,
                 animationSpec = tween(WallAnimations.SHORT),
                 label = "pageIndicatorAlpha"
             )
-            val pillColor by animateColorAsState(
+            val pillColor = animateColorAsState(
                 targetValue = when {
                     dimmed -> LocalWallColors.current.textMuted
                     // The current page reads by its longer pill and full strength, not by coral.
@@ -78,11 +78,18 @@ fun PageIndicator(
 
             Box(
                 modifier = Modifier
-                    .width(pillWidth)
-                    .height(14.dp)
-                    .alpha(pillAlpha * dimAlpha)
+                    .layout { measurable, _ ->
+                        val width = pillWidth.value.roundToPx()
+                        val height = 14.dp.roundToPx()
+                        val placeable = measurable.measure(Constraints.fixed(width, height))
+                        layout(width, height) { placeable.place(0, 0) }
+                    }
                     .clip(CircleShape)
-                    .background(pillColor)
+                    .drawBehind {
+                        // The fade is folded into the colour, so no offscreen layer is needed.
+                        val colour = pillColor.value
+                        drawRect(colour.copy(alpha = colour.alpha * pillAlpha.value * dimAlpha.value))
+                    }
                     .semantics {
                         contentDescription = "Page ${index + 1} of $pageCount"
                     }

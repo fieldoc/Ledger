@@ -663,6 +663,7 @@ private fun WallModeContent(
                         onSelectTaskList = viewModel::selectTaskList,
                         voiceState = voiceState,
                         voiceAmplitude = voiceAmplitude,
+                        hostPaintsPageColour = true,
                         onStartUnifiedVoice = viewModel::startUnifiedVoiceCapture,
                         onStopVoice = viewModel::stopVoiceInput,
                         onRetryVoice = viewModel::retryVoiceParse,
@@ -893,6 +894,7 @@ private fun WallModeContent(
                         // Unified voice (task voice from calendar)
                         voiceState = voiceState,
                         voiceAmplitude = voiceAmplitude,
+                        hostPaintsPageColour = true,
                         onStartUnifiedVoice = viewModel::startUnifiedVoiceCapture,
                         onStopVoice = viewModel::stopVoiceInput,
                         onRetryVoice = viewModel::retryVoiceParse,

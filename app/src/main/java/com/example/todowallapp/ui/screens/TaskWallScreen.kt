@@ -161,6 +161,9 @@ internal fun TaskWallScreen(
     onSelectTaskList: (String) -> Unit = {},
     voiceState: VoiceInputState = VoiceInputState.Idle,
     voiceAmplitude: StateFlow<Float> = SilentVoiceAmplitude,
+    // True when the host already paints the page colour behind this screen, so the screen skips
+    // its own full-screen fill (it still paints black for the sleep tier).
+    hostPaintsPageColour: Boolean = false,
     onStartUnifiedVoice: () -> Unit = {},
     onStopVoice: () -> Unit = {},
     onRetryVoice: () -> Unit = {},
@@ -1016,7 +1019,13 @@ internal fun TaskWallScreen(
             .fillMaxSize()
             // Warm page background while active. True black only for the sleep tier (design
             // decision 9). The background sits outside the alpha layer below, so it never fades.
-            .background(if (ambient.tier == AmbientTier.SLEEP) Color.Black else colors.surfaceBackground)
+            .then(
+                when {
+                    ambient.tier == AmbientTier.SLEEP -> Modifier.background(Color.Black)
+                    hostPaintsPageColour -> Modifier
+                    else -> Modifier.background(colors.surfaceBackground)
+                }
+            )
             .focusRequester(focusRequester)
             .focusable()
             .onKeyEvent { keyEvent ->

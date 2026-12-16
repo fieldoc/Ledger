@@ -181,6 +181,8 @@ fun CalendarScreen(
     // Unified voice
     voiceState: VoiceInputState = VoiceInputState.Idle,
     voiceAmplitude: StateFlow<Float> = SilentVoiceAmplitude,
+    // True when the host already paints the same page colour behind this screen.
+    hostPaintsPageColour: Boolean = false,
     onStartUnifiedVoice: () -> Unit = {},
     onStopVoice: () -> Unit = {},
     onRetryVoice: () -> Unit = {},
@@ -426,7 +428,10 @@ fun CalendarScreen(
         modifier = Modifier
             .fillMaxSize()
             // Warm page colour, the same as the tasks page, so the tone holds across pages.
-            .background(LocalWallColors.current.surfaceBackground)
+            .then(
+                if (hostPaintsPageColour) Modifier
+                else Modifier.background(LocalWallColors.current.surfaceBackground)
+            )
             .onFocusChanged { hasKeyFocus = it.hasFocus }
             .focusRequester(focusRequester)
             .focusable()
