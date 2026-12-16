@@ -37,6 +37,9 @@ import java.io.File
 
 private const val PHOTO_LOG_TAG = "WallPhotos"
 
+/** One photo ready to show: the photo itself, and the blurred copy that fills the bands around it. */
+internal class WallPhotoFrame(val photo: ImageBitmap, val backdrop: ImageBitmap?)
+
 /**
  * The owner's photos on the quiet daytime screen, drawn over the whole wall (both pages).
  *
@@ -62,7 +65,7 @@ internal fun WallPhotoLayer(
     val currentScreen by rememberUpdatedState(screen)
     val currentTier by rememberUpdatedState(tier)
     val opacity = remember { Animatable(0f) }
-    var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var frame by remember { mutableStateOf<WallPhotoFrame?>(null) }
     val colourFilter = remember(colors.isDark) {
         ColorFilter.colorMatrix(ColorMatrix(WallPhotoRules.photoColourMatrix(colors.isDark)))
     }
@@ -79,8 +82,8 @@ internal fun WallPhotoLayer(
         frame = null
         if (!eligible || photos.isEmpty()) return@LaunchedEffect
 
-        val stage = object : PhotoStage<ImageBitmap> {
-            override fun setFrame(picture: ImageBitmap?) {
+        val stage = object : PhotoStage<WallPhotoFrame> {
+            override fun setFrame(picture: WallPhotoFrame?) {
                 frame = picture
             }
 
@@ -96,8 +99,11 @@ internal fun WallPhotoLayer(
             deck = PhotoDeck(),
             load = { index ->
                 withContext(Dispatchers.IO) {
-                    decodeWallPhoto(photos[index], currentScreen.width, currentScreen.height)
-                        ?.asImageBitmap()
+                    val w = currentScreen.width
+                    val h = currentScreen.height
+                    decodeWallPhoto(photos[index], w, h)?.let { photo ->
+                        WallPhotoFrame(photo.asImageBitmap(), makeBackdrop(photo, w, h)?.asImageBitmap())
+                    }
                 }
             },
             stage = stage
@@ -113,8 +119,21 @@ internal fun WallPhotoLayer(
                 // The page colour behind the photo, so the bars beside it match the dimmed wall.
                 .background(colors.surfaceBackground)
         ) {
+            // The bands above and below (or beside) the photo: a blurred, muted copy of the photo
+            // itself, zoomed to fill, as most photo frames do. Drawn at a fraction of the photo's
+            // strength so the page colour still shows through.
+            shown.backdrop?.let { backdrop ->
+                Image(
+                    bitmap = backdrop,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    alpha = WALL_PHOTO_BACKDROP_OPACITY,
+                    colorFilter = colourFilter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Image(
-                bitmap = shown,
+                bitmap = shown.photo,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.Center,
@@ -172,6 +191,30 @@ internal fun decodeWallPhoto(file: File, maxW: Int, maxH: Int): Bitmap? {
         Log.d(PHOTO_LOG_TAG, "Skipping a photo: out of memory")
         null
     }
+}
+
+/**
+ * A tiny, blurred copy of [photo] in the screen's shape, from its centre (what a zoom-to-fill
+ * would show). Drawn stretched over the whole screen, the bilinear scaling smooths it further.
+ * Returns null if it cannot be made; the photo then shows over the plain page colour. Call this
+ * off the main thread.
+ */
+internal fun makeBackdrop(photo: Bitmap, screenW: Int, screenH: Int): Bitmap? = try {
+    val (crop0, crop1, cropW, cropH) = PhotoSizing.coverCrop(photo.width, photo.height, screenW, screenH).toList()
+    val (bw, bh) = PhotoSizing.backdropSize(screenW, screenH)
+    val cropped = Bitmap.createBitmap(photo, crop0, crop1, cropW, cropH)
+    val small = cropped.scale(bw, bh, filter = true)
+    if (cropped !== photo && cropped !== small) cropped.recycle()
+    val pixels = IntArray(bw * bh)
+    small.getPixels(pixels, 0, bw, 0, 0, bw, bh)
+    if (small !== photo) small.recycle()
+    val blurred = blurArgb(pixels, bw, bh, WALL_PHOTO_BACKDROP_RADIUS, WALL_PHOTO_BACKDROP_PASSES)
+    Bitmap.createBitmap(blurred, bw, bh, Bitmap.Config.ARGB_8888)
+} catch (e: Exception) {
+    Log.d(PHOTO_LOG_TAG, "No backdrop for this photo: ${e.javaClass.simpleName}")
+    null
+} catch (e: OutOfMemoryError) {
+    null
 }
 
 /** The EXIF orientations that turn the photo on its side, so its width and height swap. */
