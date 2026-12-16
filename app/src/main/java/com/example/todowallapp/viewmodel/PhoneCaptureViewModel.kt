@@ -50,7 +50,17 @@ import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.isPurchasesList
 import com.example.todowallapp.data.model.notesWithPurchaseOrdered
 import com.example.todowallapp.data.model.sortTasksForDisplay
+import com.example.todowallapp.data.repository.FlushStop
+import com.example.todowallapp.data.repository.PurchaseTickFlusher
+import com.example.todowallapp.data.repository.PurchaseTickQueue
+import com.example.todowallapp.data.repository.PurchasesCache
 import com.example.todowallapp.data.repository.TasksRepository
+import com.example.todowallapp.data.repository.cachedPurchasesOf
+import com.example.todowallapp.data.repository.droppedTickMessage
+import com.example.todowallapp.data.repository.needsRefresh
+import com.example.todowallapp.data.repository.toTaskList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.todowallapp.security.ClaudeKeyStore
 import com.example.todowallapp.util.ConnectivityMonitor
 import com.example.todowallapp.util.suspendRunCatching
@@ -116,7 +126,13 @@ data class PhoneCaptureUiState(
     /** How many events an accepted day plan wrote, while its 8-second undo is open. */
     val planUndoCount: Int? = null,
     /** Set when an undo could not remove every event: what happened, offered with Try again for 8 seconds. */
-    val planUndoRetryMessage: String? = null
+    val planUndoRetryMessage: String? = null,
+    /** Purchase ticks made on this phone that have not reached Google yet. */
+    val queuedTickCount: Int = 0,
+    /**
+     * Set while the Purchases list on screen is the saved copy (the load failed): when it was saved, epoch ms.
+     */
+    val purchasesCachedAtMillis: Long? = null
 )
 
 /**
@@ -129,6 +145,7 @@ internal fun phoneStateAfterSignOut(
 ): PhoneCaptureUiState = PhoneCaptureUiState(
     sessionReady = false,
     pendingCaptures = current.pendingCaptures,
+    queuedTickCount = current.queuedTickCount,
     claudeKeyPresent = claudeKeyPresent,
     wakeHour = current.wakeHour,
     sleepHour = current.sleepHour,
@@ -145,6 +162,8 @@ class PhoneCaptureViewModel(
     private val calendarRepository: CalendarRepository,
     private val authManager: AuthManager,
     private val wallSettingsRepository: WallSettingsRepository,
+    private val purchaseTickQueue: PurchaseTickQueue,
+    private val purchasesCache: PurchasesCache,
     /** The wall's forecast source, so the planner and voice parse know today's weather. */
     private val weatherRepository: WeatherRepository? = null,
 ) : ViewModel() {
@@ -263,6 +282,13 @@ class PhoneCaptureViewModel(
     // refresh, and only the newest refresh writes its answer.
     private val inFlightChanges = InFlightChanges()
     private val loadGate = LatestRequestGate()
+    // Sends purchase ticks to Google, one pass at a time. Just before a sent tick leaves the queue the
+    // task is marked changed, so a refresh that began earlier cannot draw its old state back.
+    private val purchaseTickFlusher = PurchaseTickFlusher(
+        queue = purchaseTickQueue,
+        tasks = tasksRepository,
+        onSent = { tick -> inFlightChanges.touch(tick.taskId) }
+    )
     private var undoTimeoutJob: Job? = null
 
     private val commitOrchestrator = CaptureCommitOrchestrator(
@@ -289,6 +315,18 @@ class PhoneCaptureViewModel(
 
     init {
         loadPendingCaptures()
+        _uiState.update { it.copy(queuedTickCount = purchaseTickQueue.snapshot().size) }
+        viewModelScope.launch {
+            purchaseTickQueue.entries.collect { waiting ->
+                _uiState.update { it.copy(queuedTickCount = waiting.size) }
+            }
+        }
+        // Back online: send whatever was ticked with no signal.
+        viewModelScope.launch {
+            connectivityMonitor.isOnline.collect { online ->
+                if (online) runTickFlush()
+            }
+        }
         configureVoiceParsing()
         // The voice parse gets the same context as the wall's. It reads the schedule already
         // loaded for the Today tab rather than fetching the calendar again.
@@ -479,7 +517,8 @@ class PhoneCaptureViewModel(
                         isSyncing = false,
                         claudeKeyPresent = claudeKeyStore.hasApiKey(),
                         lastSyncedAtMillis = if (load.allLoaded) System.currentTimeMillis() else it.lastSyncedAtMillis,
-                        lastSyncFailed = !load.allLoaded
+                        lastSyncFailed = !load.allLoaded,
+                        purchasesCachedAtMillis = load.purchasesCachedAtMillis
                     )
                 }
             },
@@ -505,6 +544,14 @@ class PhoneCaptureViewModel(
      * race the first.
      */
     fun toggleTaskCompletion(task: Task) {
+        // A purchase never takes this path: its tick goes through the offline queue.
+        _uiState.value.taskLists.firstOrNull { list -> list.tasks.any { it.id == task.id } }
+            ?.takeIf { it.taskList.isPurchasesList() }
+            ?.let { list ->
+                val shown = list.tasks.first { it.id == task.id }
+                setPurchasesBought(listOf(shown), bought = !shown.isCompleted)
+                return
+            }
         val taskListId = _uiState.value.taskLists
             .firstOrNull { list -> list.tasks.any { it.id == task.id } }
             ?.taskList
@@ -555,6 +602,59 @@ class PhoneCaptureViewModel(
                 )
             }
         }
+    }
+
+    /** Ticks or unticks one purchase through the offline queue. See [setPurchasesBought]. */
+    fun setPurchaseBought(task: Task, bought: Boolean) = setPurchasesBought(listOf(task), bought)
+
+    /**
+     * Sets purchases bought ([bought] true) or open again. Each row flips at once and stays that way; the
+     * tick is saved on the phone and sent to Google as soon as there is a connection, so it works with no
+     * signal. A second tick on the same item replaces the first. There is no Undo snackbar: ticking again
+     * puts it back. A refresh keeps showing the tick until it has been sent. Items not in the Purchases
+     * list, or already as wanted, are skipped.
+     */
+    fun setPurchasesBought(tasks: List<Task>, bought: Boolean) {
+        var queued = false
+        for (task in tasks) {
+            val list = _uiState.value.taskLists.firstOrNull { l -> l.tasks.any { it.id == task.id } } ?: continue
+            if (!list.taskList.isPurchasesList()) continue
+            // What is on screen now, not the copy the tap was made on: it may be a step behind.
+            val shown = list.tasks.first { it.id == task.id }
+            if (shown.isCompleted == bought) continue
+            inFlightChanges.touch(task.id)
+            showTask(task.id) {
+                if (bought) it.copy(isCompleted = true, completedAt = LocalDateTime.now())
+                else it.copy(isCompleted = false, completedAt = null)
+            }
+            purchaseTickQueue.enqueue(task.id, list.taskList.id, shown.title, bought)
+            queued = true
+        }
+        if (queued) viewModelScope.launch { runTickFlush() }
+    }
+
+    /** Sends any waiting purchase ticks now. Called when the app comes to the front. */
+    fun flushPurchaseTicks() {
+        viewModelScope.launch { runTickFlush() }
+    }
+
+    /**
+     * One sending pass over the waiting ticks (see [PurchaseTickFlusher]). Does nothing before sign-in or
+     * with nothing waiting. A tick that was given up on is said once, in one plain snackbar message, and the
+     * lists are refreshed so the screen shows what Google really has (a refresh already under way may have
+     * read before the drop). A pass that drops nothing never starts a refresh, so a refresh that starts a
+     * flush cannot loop: each pass that refreshes has removed at least one entry from a finite queue.
+     */
+    private suspend fun runTickFlush() {
+        if (!_uiState.value.sessionReady) return
+        if (purchaseTickQueue.snapshot().isEmpty()) return
+        val report = purchaseTickFlusher.flush()
+        // An expired sign-in keeps the ticks waiting; renew it the same way a refused write does,
+        // so they are sent once it is back instead of waiting quietly for the next sign-in.
+        if (report.stop == FlushStop.AUTH) _signInExpired.tryEmit(Unit)
+        if (!report.needsRefresh()) return
+        droppedTickMessage(report.dropped)?.let { message -> _uiState.update { it.copy(infoMessage = message) } }
+        refreshTaskListsWithIndicator()
     }
 
     /**
@@ -787,6 +887,8 @@ class PhoneCaptureViewModel(
                 .firstOrNull { tl -> tl.tasks.any { it.id == task.id } }
                 ?.taskList?.id ?: return@launch
             tasksRepository.deleteTask(taskListId, task.id).onSuccess {
+                // A tick still waiting on a task deleted here must not be reported later as "deleted elsewhere".
+                purchaseTickQueue.removeTask(task.id)
                 offerUndo(PhoneUndoState(task, taskListId, kind = PhoneUndoKind.DELETE))
                 refreshTaskListsWithIndicator()
             }.onFailure { error ->
@@ -1720,15 +1822,44 @@ class PhoneCaptureViewModel(
         )
     }
 
-    /** What one pass over every list brought back. [allLoaded] is false if any list could not be read. */
-    private class PhoneTaskLoad(val lists: List<TaskListWithTasks>, val allLoaded: Boolean)
+    /**
+     * What one pass over every list brought back. [allLoaded] is false if any list could not be read.
+     * [purchasesCachedAtMillis] is set while the Purchases list in [lists] is the saved copy, not a fresh read.
+     */
+    private class PhoneTaskLoad(
+        val lists: List<TaskListWithTasks>,
+        val allLoaded: Boolean,
+        val purchasesCachedAtMillis: Long? = null
+    )
 
     /** Success with null: a newer load was started meanwhile, so this answer is dropped. */
     private suspend fun loadTaskLists(): Result<PhoneTaskLoad?> {
+        // Waiting purchase ticks are sent on their own, so a slow send never holds the fetch up. The fetch
+        // lays the waiting ticks over what Google returns, and a send that finishes first is covered by
+        // the in-flight protection (see purchaseTickFlusher).
+        viewModelScope.launch { runTickFlush() }
         val ticket = loadGate.begin()
         val changeMark = inFlightChanges.mark()
         val result = suspendRunCatching {
-            val lists = tasksRepository.getTaskLists().getOrThrow()
+            val hadPurchases = _uiState.value.taskLists.any { it.taskList.isPurchasesList() }
+            // The saved Purchases list is only needed when there is none on screen yet.
+            val cached = if (hadPurchases) null else withContext(Dispatchers.IO) { purchasesCache.read() }
+            val lists = tasksRepository.getTaskLists().getOrElse { error ->
+                // Nothing could be read at all. Show the saved Purchases list if there is one.
+                if (cached == null) throw error
+                if (!loadGate.isLatest(ticket)) return@suspendRunCatching null
+                val shown = localWithCachedPurchases(_uiState.value.taskLists, cached.toTaskList())
+                return@suspendRunCatching PhoneTaskLoad(
+                    lists = buildPhoneLists(
+                        fetched = shown.map { FetchedList(it.taskList, null) },
+                        local = shown,
+                        inFlightIds = inFlightChanges.protectedSince(changeMark),
+                        queuedTicks = purchaseTickQueue.wanted()
+                    ),
+                    allLoaded = false,
+                    purchasesCachedAtMillis = cached.savedAtMillis
+                )
+            }
             val fetched = coroutineScope {
                 lists.map { list ->
                     // A list that fails to load has null tasks: it is not the same as an empty list.
@@ -1736,16 +1867,40 @@ class PhoneCaptureViewModel(
                 }
             }.awaitAll()
 
+            // Every good read of the Purchases list is saved, for the next time the phone opens with no signal.
+            fetched.firstOrNull { it.taskList.isPurchasesList() && it.tasks != null }?.let { purchases ->
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        purchasesCache.write(
+                            cachedPurchasesOf(
+                                TaskListWithTasks(purchases.taskList, purchases.tasks.orEmpty()),
+                                System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+            }
+
             if (!loadGate.isLatest(ticket)) return@suspendRunCatching null
             // No suspension from here to the caller's write, so the screen cannot change between
             // reading it and drawing the merge.
+            val before = _uiState.value
+            val local = localWithCachedPurchases(before.taskLists, cached?.toTaskList())
+            val built = buildPhoneLists(
+                fetched,
+                local = local,
+                inFlightIds = inFlightChanges.protectedSince(changeMark),
+                queuedTicks = purchaseTickQueue.wanted()
+            )
+            val purchasesRead = fetched.any { it.taskList.isPurchasesList() && it.tasks != null }
             PhoneTaskLoad(
-                lists = buildPhoneLists(
-                    fetched,
-                    local = _uiState.value.taskLists,
-                    inFlightIds = inFlightChanges.protectedSince(changeMark)
-                ),
-                allLoaded = fetched.all { it.tasks != null }
+                lists = built,
+                allLoaded = fetched.all { it.tasks != null },
+                purchasesCachedAtMillis = when {
+                    purchasesRead || built.none { it.taskList.isPurchasesList() } -> null
+                    !hadPurchases -> cached?.savedAtMillis
+                    else -> before.purchasesCachedAtMillis
+                }
             )
         }
         return if (result.isFailure && !loadGate.isLatest(ticket)) Result.success(null) else result
@@ -1779,6 +1934,8 @@ class PhoneCaptureViewModel(
                     calendarRepository = container.calendarRepository,
                     authManager = container.authManager,
                     wallSettingsRepository = container.wallSettingsRepository,
+                    purchaseTickQueue = container.purchaseTickQueue,
+                    purchasesCache = container.purchasesCache,
                     weatherRepository = container.weatherRepository
                 )
             }

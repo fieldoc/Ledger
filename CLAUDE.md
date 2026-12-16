@@ -59,6 +59,7 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - Daytime photos (the Photos row in wall settings) use Google's Photos Picker API: it must be turned on for the project in Google Cloud Console, and the scope is `photospicker.mediaitems.readonly`. The wall asks for the scope the first time, and Google's consent screen needs a finger on the touchscreen. Picked photos are copied into `filesDir/wall_photos` (`WallPhotoStore`), so the wall never depends on Google's expiring links; never hold a `File` from it for long, because a new pick deletes the old files. The slideshow is in `ui/screens/WallPhotoCycle.kt` and `WallPhotoLayer.kt`, drawn over the pager in `MainActivity`.
 - The Claude API key is saved by `ClaudeKeyStore` (pref file `claude_api_prefs`). A Gemini key from before the move is in a different file and is never read.
 - `ThemeMode` lives in `data/model/ThemeMode.kt`.
+- A tick on a purchase (an item in the Purchases list) goes through `PurchaseTickQueue` (`setPurchasesBought` in `PhoneCaptureViewModel`), never the plain completion toggle with its Undo snackbar: the queue is what makes it work with no signal, and `buildPhoneLists` applies waiting ticks so a refresh cannot undo them. Anything that changes a purchase's completed state on the phone must use it.
 - Put Claude hooks in `.claude/settings.local.json` (not tracked), never in `.claude/settings.json`.
 
 ## Git

@@ -113,14 +113,20 @@ fun PhoneRoot(
     settingsContent: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
     onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
+    onSetPurchasesBought: (List<Task>, Boolean) -> Unit = { _, _ -> },
 ) {
     var tab by rememberSaveable { mutableStateOf(PhoneTab.TODAY) }
     var openListId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The store trip lives inside the Purchases page: no tab of its own, and leaving it forgets what was ticked.
+    var trip by rememberSaveable(stateSaver = TripSession.Saver) { mutableStateOf(TripSession()) }
     val tabStates = rememberSaveableStateHolder()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val selectTab: (PhoneTab) -> Unit = { t ->
         // Tapping Lists again goes back to the overview; switching tabs keeps the open list.
-        if (t == tab && t == PhoneTab.LISTS) openListId = null
+        if (t == tab && t == PhoneTab.LISTS) {
+            openListId = null
+            trip = TripSession()
+        }
         tab = t
     }
     val snackbar = remember { SnackbarHostState() }
@@ -282,6 +288,8 @@ fun PhoneRoot(
                         BackHandler(enabled = tab != PhoneTab.TODAY && !(tab == PhoneTab.LISTS && openList != null)) {
                             tab = PhoneTab.TODAY
                         }
+                        // Declared last, so it goes first: Back from a trip returns to the Purchases page.
+                        BackHandler(enabled = tab == PhoneTab.LISTS && trip.open) { trip = TripSession() }
                         // One saved-state slot per tab, so scroll positions and open sections survive a tab switch.
                         tabStates.SaveableStateProvider(tab.name) {
                             when (tab) {
@@ -304,12 +312,24 @@ fun PhoneRoot(
                                 PhoneTab.LISTS -> PhoneListsScreen(
                                     taskLists = uiState.taskLists,
                                     openList = openList,
-                                    onOpenList = { id -> openListId = id },
-                                    onCloseList = { openListId = null },
+                                    onOpenList = { id ->
+                                        openListId = id
+                                        trip = TripSession()
+                                    },
+                                    onCloseList = {
+                                        openListId = null
+                                        trip = TripSession()
+                                    },
                                     onTaskToggle = onTaskToggle,
                                     onDeleteTask = onDeleteTask,
                                     taskEdits = taskEdits,
                                     onSetPurchaseOrdered = onSetPurchaseOrdered,
+                                    trip = trip,
+                                    onTripChange = { trip = it },
+                                    queuedTickCount = uiState.queuedTickCount,
+                                    purchasesCachedAtMillis = uiState.purchasesCachedAtMillis,
+                                    isOnline = isOnline,
+                                    onSetPurchasesBought = onSetPurchasesBought,
                                 )
 
                                 PhoneTab.SETTINGS -> settingsContent(Modifier.fillMaxSize())

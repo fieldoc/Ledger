@@ -1137,6 +1137,8 @@ private fun PhoneModeContent(
     // interval from Settings for as long as it stays there.
     LaunchedEffect(lifecycleOwner, syncIntervalMinutes) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // Ticks made with no signal go out as soon as the app is back in front.
+            phoneViewModel.flushPurchaseTicks()
             phoneViewModel.refreshInBackground(minGapMillis = PHONE_RESUME_REFRESH_GAP_MS)
             val intervalMs = syncIntervalMinutes * 60_000L
             while (true) {
@@ -1198,6 +1200,7 @@ private fun PhoneModeContent(
                 )
             },
             onSetPurchaseOrdered = phoneViewModel::setPurchaseOrdered,
+            onSetPurchasesBought = phoneViewModel::setPurchasesBought,
             onUndoCompletion = phoneViewModel::undoCompletion,
             onUndoDayPlan = phoneViewModel::undoDayPlan,
             onRetryPendingCapture = phoneViewModel::retryPendingCapture,
