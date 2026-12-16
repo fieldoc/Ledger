@@ -744,6 +744,7 @@ private fun WallModeContent(
                         searchQuery = uiState.searchQuery,
                         activeFilters = uiState.activeFilters,
                         filteredTasks = remember(
+                            today,
                             uiState.allTaskLists,
                             uiState.isSearchActive,
                             uiState.searchQuery,
@@ -934,21 +935,25 @@ private fun WallModeContent(
         val calendarScopeGranted = uiState.hasCalendarScope
         LaunchedEffect(pagerState, calendarScopeGranted) {
             if (!calendarScopeGranted) return@LaunchedEffect
-            // Runs as the slide to the calendar starts, before the calendar page is first drawn,
-            // so it arrives already on today and nothing changes mid-animation. The reload itself
-            // is a network call that lands after the slide.
-            snapshotFlow { pagerState.targetPage }.collect { page ->
-                if (page == 1) {
-                    // Snap back to today (and reload) every time the calendar tab is entered,
-                    // unless a task's scheduled slot opened it. The view is not touched here: it
-                    // only changes when the user changes it. (This used to force Month whenever
-                    // this composable started over, which undid a chosen Week.)
-                    if (!keepCalendarDateOnArrival.getAndSet(false)) {
-                        viewModel.selectCalendarDate(LocalDate.now())
+            // Snap back to today every time the calendar tab is entered, unless a task's scheduled
+            // slot opened it. The date is picked as the slide starts, before the calendar page is
+            // first drawn, so it arrives already on today; the events are fetched once the slide
+            // has finished, so the loading state doesn't redraw the page mid-animation. The view
+            // is not touched here: it only changes when the user changes it. (This used to force
+            // Month whenever this composable started over, which undid a chosen Week.)
+            launch {
+                snapshotFlow { pagerState.targetPage }.collect { page ->
+                    if (page == 1) {
+                        if (!keepCalendarDateOnArrival.getAndSet(false)) {
+                            viewModel.selectCalendarDate(LocalDate.now(), reload = false)
+                        }
+                    } else {
+                        keepCalendarDateOnArrival.set(false)
                     }
-                } else {
-                    keepCalendarDateOnArrival.set(false)
                 }
+            }
+            snapshotFlow { pagerState.settledPage }.collect { page ->
+                if (page == 1) viewModel.reloadCalendarRange()
             }
         }
 

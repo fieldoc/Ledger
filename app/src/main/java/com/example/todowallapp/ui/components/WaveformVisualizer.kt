@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,9 +100,10 @@ fun WaveformVisualizer(
     )
 
     // Smooth the raw amplitude so the visual feels organic rather than jumpy.
+    val currentAmplitudeLevel by rememberUpdatedState(amplitudeLevel)
     val smoothedAmplitude = remember { Animatable(amplitudeLevel().coerceIn(0f, 1f)) }
     LaunchedEffect(smoothedAmplitude) {
-        snapshotFlow { amplitudeLevel().coerceIn(0f, 1f) }.collectLatest { target ->
+        snapshotFlow { currentAmplitudeLevel().coerceIn(0f, 1f) }.collectLatest { target ->
             smoothedAmplitude.animateTo(target, tween(180, easing = EaseOut))
         }
     }

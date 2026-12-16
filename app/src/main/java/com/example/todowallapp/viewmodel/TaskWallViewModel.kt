@@ -1957,12 +1957,22 @@ class TaskWallViewModel(
         openPromotionDraft(task, event.startDateTime)
     }
 
-    fun selectCalendarDate(date: LocalDate) {
+    /**
+     * Shows [date] on the calendar and saves it. [reload] false leaves fetching the events to a
+     * later [reloadCalendarRange], so the wall can pick the date as the page slide starts and
+     * fetch once the slide has finished.
+     */
+    fun selectCalendarDate(date: LocalDate, reload: Boolean = true) {
         viewModelScope.launch {
             _uiState.update { it.copy(selectedCalendarDate = date) }
             settingsRepository.setSelectedCalendarDate(date)
-            loadCalendarRangeInternal(_uiState.value.calendarViewMode, date)
+            if (reload) loadCalendarRangeInternal(_uiState.value.calendarViewMode, date)
         }
+    }
+
+    /** Fetches the events for the calendar's current view and date again. */
+    fun reloadCalendarRange() {
+        loadCalendarRange(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
     }
 
     fun selectCalendar(calendarId: String) {
