@@ -587,6 +587,59 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
+    fun `a voice move writes the manual flag on the moved task and keeps its notes`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+        tasks.notesAfterMove = "||CAT:Hardware||Ask about the quote"
+
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist", targetListId = "default")),
+            options(),
+            lastSaved = saved()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        val write = tasks.notesUpdates.last()
+        assertEquals("default", write.first)
+        assertEquals("t1-moved", write.second)
+        val decoded = TaskMetadata.decode(write.third)
+        assertTrue(decoded.purchase.manuallySet)
+        assertEquals("Hardware", decoded.purchase.category)
+        assertEquals("Ask about the quote", decoded.cleanNotes)
+    }
+
+    @Test
+    fun `a voice move of an already flagged task writes no second time`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+        tasks.notesAfterMove = "||MANUAL:1||"
+
+        executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist", targetListId = "default")),
+            options(),
+            lastSaved = saved()
+        )
+
+        assertTrue(tasks.notesUpdates.none { it.second == "t1-moved" })
+    }
+
+    @Test
+    fun `a voice move stays done when the flag write fails`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+        var kept: ExistingTaskRef? = null
+        tasks.failUpdateNotes = IOException("offline")
+
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist", targetListId = "default")),
+            options(),
+            lastSaved = saved(),
+            onSaved = { kept = it }
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(1, tasks.moves.size)
+        assertEquals("t1-moved", kept?.id)
+    }
+
+    @Test
     fun `amend does not move to the same list, an unknown list or a subtask`() = runTest {
         tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
 
@@ -1168,6 +1221,8 @@ class VoiceCommandExecutorTest {
         val titleUpdates = mutableListOf<Triple<String, String, String>>()
         val moves = mutableListOf<Triple<String, String, String>>()
         var failMove: Throwable? = null
+        /** The raw notes Google hands back with a moved task. */
+        var notesAfterMove: String? = null
 
         override suspend fun updateTaskTitle(
             taskListId: String,
@@ -1185,7 +1240,19 @@ class VoiceCommandExecutorTest {
         ): Result<Task> {
             failMove?.let { return Result.failure(it) }
             moves += Triple(fromListId, taskId, toListId)
-            return Result.success(Task(id = "$taskId-moved", title = ""))
+            val decoded = TaskMetadata.decode(notesAfterMove)
+            return Result.success(
+                Task(
+                    id = "$taskId-moved",
+                    title = "",
+                    notes = notesAfterMove,
+                    recurrenceRule = decoded.recurrenceRule,
+                    priority = decoded.priority,
+                    cleanNotes = decoded.cleanNotes,
+                    preferredTime = decoded.preferredTime,
+                    purchase = decoded.purchase
+                )
+            )
         }
     }
 }

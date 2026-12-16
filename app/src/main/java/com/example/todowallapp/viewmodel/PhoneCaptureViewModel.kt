@@ -59,6 +59,7 @@ import com.example.todowallapp.data.repository.PurchasesCache
 import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.data.repository.cachedPurchasesOf
 import com.example.todowallapp.data.repository.droppedTickMessage
+import com.example.todowallapp.data.repository.moveTaskToListByUser
 import com.example.todowallapp.data.repository.needsRefresh
 import com.example.todowallapp.data.repository.toTaskList
 import kotlinx.coroutines.Dispatchers
@@ -895,10 +896,14 @@ class PhoneCaptureViewModel(
         }
         viewModelScope.launch {
             taskSaves.withLock(task.id) {
-                val moved = tasksRepository.moveTaskToList(fromListId, task.id, toListId)
+                val moved = tasksRepository.moveTaskToListByUser(fromListId, task.id, toListId)
                 inFlightChanges.end(task.id)
                 moved.fold(
-                    onSuccess = { refreshTaskListsWithIndicator() },
+                    onSuccess = { movedTask ->
+                        // Keep the copy on screen carrying the flag, so a later notes rewrite does not drop it.
+                        showTask(task.id) { it.copy(notes = movedTask.notes, purchase = movedTask.purchase) }
+                        refreshTaskListsWithIndicator()
+                    },
                     onFailure = { error ->
                         // Back where it was, at the top of its old list.
                         _uiState.update { state ->
