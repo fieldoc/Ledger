@@ -3,6 +3,7 @@ package com.example.todowallapp.ui.screens
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 // The daytime photo slideshow on the wall's quiet screen (design spec #9). Everything here is free
@@ -13,6 +14,12 @@ import kotlin.random.Random
 
 /** How long the dim task list stays up between photos. */
 internal const val WALL_PHOTO_TASKS_MS = 180_000L
+
+/**
+ * How long the first photo of a quiet spell waits before it starts decoding, so the decode does
+ * not land while the page is dimming. The next photo is not needed for [WALL_PHOTO_TASKS_MS] anyway.
+ */
+internal const val WALL_PHOTO_FIRST_LOAD_DELAY_MS = 2_000L
 
 /** How long the cross-fade from the task list to a photo takes. */
 internal const val WALL_PHOTO_FADE_IN_MS = 5_000
@@ -247,6 +254,19 @@ internal object PhotoSizing {
         var sample = 1
         while (sample * 2 <= ratio) sample *= 2
         return sample
+    }
+
+    /**
+     * Where a [srcW] by [srcH] picture lands when drawn to fit, centred, inside [boxW] by [boxH]
+     * (scaling up as well as down), as left, top, width, height. This is the placement Compose's
+     * ContentScale.Fit with Alignment.Center gives, so a baked copy matches the live draw.
+     */
+    fun fitPlacement(srcW: Int, srcH: Int, boxW: Int, boxH: Int): IntArray {
+        if (srcW <= 0 || srcH <= 0 || boxW <= 0 || boxH <= 0) return intArrayOf(0, 0, maxOf(boxW, 0), maxOf(boxH, 0))
+        val scale = minOf(boxW.toFloat() / srcW, boxH.toFloat() / srcH)
+        val w = (srcW * scale).roundToInt()
+        val h = (srcH * scale).roundToInt()
+        return intArrayOf(((boxW - w) / 2f).roundToInt(), ((boxH - h) / 2f).roundToInt(), w, h)
     }
 
     /** [w] by [h] scaled down to fit inside [maxW] by [maxH], keeping its shape. Never scales up. */

@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,11 +46,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
@@ -67,7 +70,6 @@ import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.data.model.TaskUrgency
 import com.example.todowallapp.data.model.WeatherCondition
-import com.example.todowallapp.data.model.occursOn
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.theme.WallColors
@@ -80,6 +82,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -96,7 +99,8 @@ private val ThreeDayTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPatte
 @Composable
 fun Calendar3DayView(
     startDate: LocalDate,
-    allEvents: List<CalendarEvent>,
+    /** The three day columns' half-hour slots, built once by the caller (see buildThreeDaySlots). */
+    daySlots: List<List<CalendarTimeSlot>>,
     selectedDayOffset: Int,
     selectedSlotIndex: Int,
     selectedEventId: String?,
@@ -118,9 +122,10 @@ fun Calendar3DayView(
     val dims = rememberLayoutDimensions()
     val density = LocalDensity.current
 
-    val now by produceState(initialValue = LocalDateTime.now()) {
+    // Whole minutes: everything below changes at a minute or a half-hour boundary at most.
+    val nowState = produceState(initialValue = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)) {
         while (true) {
-            value = LocalDateTime.now()
+            value = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)
             delay(30_000)
         }
     }
@@ -133,22 +138,69 @@ fun Calendar3DayView(
         )
     }
 
-    // Build slots for each day
-    val daySlots = remember(days, allEvents, now) {
-        days.map { date ->
-            val dayEvents = allEvents.filter { it.occursOn(date) }
-            buildHalfHourSlots(date, dayEvents)
-        }
-    }
     // For each row, the row whose event chip is drawn over it (see threeDayChipCover). A cursor on
     // a row covered by a chip is shown on the chip itself, so every stop shows focus.
     val chipCover = remember(daySlots) { daySlots.map(::threeDayChipCover) }
+    // The chip drawn in each row and how many rows it spans, worked out once per set of slots.
+    val chipEvents = remember(daySlots) { daySlots.map { column -> column.map(::threeDayChipEvent) } }
+    val chipSpans = remember(daySlots) {
+        daySlots.map { column ->
+            IntArray(column.size) { row -> threeDayChipSpan(column[row], row, column.size) }
+        }
+    }
 
     val slotCount = daySlots.firstOrNull()?.size ?: 0
 
+    // Where "now" sits in the grid. Derived, so a row only recomposes when one of these really
+    // changes (a half-hour passes), not on every tick of the clock.
+    val rowStartMinutes = remember(daySlots) {
+        IntArray(slotCount) { row ->
+            val start = daySlots[0][row].start
+            start.hour * 60 + start.minute
+        }
+    }
+    val nowInfo by remember(days, rowStartMinutes) {
+        derivedStateOf {
+            val now = nowState.value
+            val todayCol = days.indexOf(now.toLocalDate())
+            val nowMinutes = now.hour * 60 + now.minute
+            var pastRows = 0
+            var nowRow = -1
+            var hiddenHourRow = -1
+            for (row in 0 until slotCount) {
+                val start = rowStartMinutes[row]
+                if (nowMinutes >= start + 30) pastRows++
+                else if (nowMinutes >= start) nowRow = row
+                // An hour label within 15 minutes of now is left out so the two never overlap.
+                if (start % 60 == 0 && abs(start - nowMinutes) < 15) hiddenHourRow = row
+            }
+            ThreeDayNow(
+                todayCol = todayCol,
+                pastRows = pastRows,
+                nowRow = if (todayCol >= 0) nowRow else -1,
+                hiddenHourRow = if (todayCol >= 0) hiddenHourRow else -1
+            )
+        }
+    }
+    // The cursor and focus are read per row through these, so a detent recomposes the rows that
+    // gain or lose the highlight and not every visible row.
+    val selectedSlotState = rememberUpdatedState(selectedSlotIndex)
+    val selectedDayState = rememberUpdatedState(selectedDayOffset)
+    val showFocusState = rememberUpdatedState(showFocus)
+    val selectedEventIdState = rememberUpdatedState(selectedEventId)
+    val latestOnSlotActivated = rememberUpdatedState(onSlotActivated)
+    val latestOnEventActivated = rememberUpdatedState(onEventActivated)
+    val latestOnSlotRangeSelected = rememberUpdatedState(onSlotRangeSelected)
+    val stableOnSlotActivated = remember { { date: LocalDate, time: LocalDateTime ->
+        latestOnSlotActivated.value(date, time)
+    } }
+    val stableOnEventActivated = remember { { event: CalendarEvent ->
+        latestOnEventActivated.value(event)
+    } }
+
     // Ghost block lookup: maps the slot index where a ghost block STARTS to the block,
     // per day column. Only ghost (non-existing-event) blocks are surfaced as previews.
-    val ghostBlocksByDayAndSlot: Map<Pair<Int, Int>, PlanBlock> = remember(days, planBlocks, slotCount) {
+    val ghostBlocksByDayAndSlot: Map<Pair<Int, Int>, PlanBlock> = remember(days, planBlocks, slotCount, daySlots) {
         if (planBlocks.isEmpty() || slotCount == 0) {
             emptyMap()
         } else {
@@ -256,6 +308,14 @@ fun Calendar3DayView(
     val haloBorderAlpha = if (colors.isDark) 0.15f else 0.20f
     val focusedHeaderBorderAlpha = if (colors.isDark) 0.40f else 0.45f
 
+    val haloBrush = remember(colors.accentPrimary, haloAlphaEdge, haloAlphaMid) {
+        Brush.verticalGradient(
+            0f to colors.accentPrimary.copy(alpha = haloAlphaEdge),
+            0.5f to colors.accentPrimary.copy(alpha = haloAlphaMid),
+            1f to colors.accentPrimary.copy(alpha = haloAlphaEdge)
+        )
+    }
+
     Column(modifier = modifier.fillMaxSize().onSizeChanged { totalWidthPx = it.width }) {
         // Frozen day headers — single baseline-aligned row, no underline.
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -263,7 +323,7 @@ fun Calendar3DayView(
             Spacer(modifier = Modifier.width(dims.dayTimeColumnWidth))
 
             days.forEachIndexed { dayIdx, date ->
-                val isToday = date == LocalDate.now()
+                val isToday = dayIdx == nowInfo.todayCol
                 val isSelectedDay = dayIdx == selectedDayOffset
                 val weatherCondition = weatherForecast[date]
                 // Weather tints are opaque, quiet shifts of the page colour; use them as they are.
@@ -346,11 +406,7 @@ fun Calendar3DayView(
                         .width(columnWidthDp)
                         .fillMaxHeight()
                         .background(
-                            brush = Brush.verticalGradient(
-                                0f to colors.accentPrimary.copy(alpha = haloAlphaEdge),
-                                0.5f to colors.accentPrimary.copy(alpha = haloAlphaMid),
-                                1f to colors.accentPrimary.copy(alpha = haloAlphaEdge)
-                            ),
+                            brush = haloBrush,
                             shape = MaterialTheme.shapes.extraSmall
                         )
                         .border(
@@ -419,7 +475,7 @@ fun Calendar3DayView(
                                             endTime = daySlotList[maxIdx].start.plusMinutes(30)
                                         )
                                         if (range.durationMinutes >= 30) {
-                                            onSlotRangeSelected(range)
+                                            latestOnSlotRangeSelected.value(range)
                                         }
                                     }
                                 }
@@ -442,14 +498,26 @@ fun Calendar3DayView(
             ) {
                 items(
                     count = slotCount,
-                    key = { idx -> "slot_$idx" }
+                    key = { idx -> "slot_$idx" },
+                    contentType = { "slot" }
                 ) { slotIdx ->
                     val timeSlot = daySlots[0][slotIdx]
                     val slotTime = timeSlot.start
                     val isOnTheHour = slotTime.minute == 0
-                    val isNowRow = days.any { date ->
-                        val slot = daySlots[days.indexOf(date)][slotIdx]
-                        date == now.toLocalDate() && now >= slot.start && now < slot.start.plusMinutes(30)
+                    val info = nowInfo
+                    val isNowRow = info.nowRow == slotIdx
+                    // Which column's cursor is on this row (-1 for none). Derived per row, so only
+                    // the two rows that gain or lose the highlight recompose on a detent.
+                    val selectedColumn by remember(slotIdx, chipCover) {
+                        derivedStateOf {
+                            if (!showFocusState.value) {
+                                -1
+                            } else {
+                                val column = selectedDayState.value
+                                val focusRow = threeDayFocusRow(chipCover.getOrNull(column), selectedSlotState.value)
+                                if (slotIdx == focusRow) column else -1
+                            }
+                        }
                     }
 
                     Row(
@@ -461,11 +529,7 @@ fun Calendar3DayView(
                         // Time gutter. Hour labels sit centred on the hour line (the top edge of
                         // an on-the-hour row); the live time sits on the now line. An hour label
                         // within 15 minutes of now is left out so the two never overlap.
-                        val todayVisible = days.any { it == now.toLocalDate() }
-                        val minutesFromNow = abs(
-                            java.time.Duration.between(slotTime.toLocalTime(), now.toLocalTime()).toMinutes()
-                        )
-                        val showHourLabel = isOnTheHour && !(todayVisible && minutesFromNow < 15)
+                        val showHourLabel = isOnTheHour && info.hiddenHourRow != slotIdx
                         Box(
                             modifier = Modifier
                                 .width(dims.dayTimeColumnWidth)
@@ -482,15 +546,7 @@ fun Calendar3DayView(
                                 )
                             }
                             if (isNowRow) {
-                                Text(
-                                    text = now.format(ThreeDayTimeFormatter),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    // Neutral, not coral: coral is kept for encoder focus.
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    modifier = Modifier.centredOnY(rowHeight * ((now.minute % 30) / 30f))
-                                )
+                                NowTimeLabel(nowState = nowState, rowHeight = rowHeight)
                             }
                         }
 
@@ -499,14 +555,12 @@ fun Calendar3DayView(
                             val slot = daySlots[dayIdx][slotIdx]
                             // The cursor is highlighted only while encoder focus is in the grid.
                             // On a row under an event chip, the chip that covers it shows focus.
-                            val isSelected = showFocus && dayIdx == selectedDayOffset &&
-                                slotIdx == threeDayFocusRow(chipCover.getOrNull(dayIdx), selectedSlotIndex)
-                            val slotStart = slot.start
-                            val slotEnd = slotStart.plusMinutes(30)
-                            val hasNow = date == now.toLocalDate() && now >= slotStart && now < slotEnd
+                            val isSelected = selectedColumn == dayIdx
+                            val isTodayColumn = dayIdx == info.todayCol
+                            val hasNow = isTodayColumn && isNowRow
 
                             val slotInDragRange = dragDayColumn == dayIdx && dragRange?.let { range ->
-                                slot.start < range.endTime && slotEnd > range.startTime
+                                slot.start < range.endTime && slot.start.plusMinutes(30) > range.startTime
                             } == true
 
                             // Multi-slot event handling: render the chip ONLY at the start slot,
@@ -517,12 +571,9 @@ fun Calendar3DayView(
                             // slot.events.first(), which could be a continuation. This makes a
                             // concurrent new event B at slot N visible even when an earlier
                             // event A is continuing through slot N.
-                            val renderedEvent = threeDayChipEvent(slot)
+                            val renderedEvent = chipEvents[dayIdx][slotIdx]
                             val eventStartsHere = renderedEvent != null
-                            val renderedStart = renderedEvent?.startDateTime ?: slot.start
-                            val renderedEnd = renderedEvent?.endDateTime
-                                ?: renderedStart.plusMinutes(30)
-                            val eventSpanSlots = threeDayChipSpan(slot, slotIdx, slotCount)
+                            val eventSpanSlots = chipSpans[dayIdx][slotIdx]
 
                             // Past-of-now recede (today's column only).
                             // For chips: fade based on the event's END, not the start cell — a
@@ -531,18 +582,15 @@ fun Calendar3DayView(
                             // For continuation slots (events but eventStartsHere=false): alpha
                             // doesn't matter since the cell renders nothing.
                             // For empty cells: fade based on the slot's end vs now.
-                            val isToday = date == LocalDate.now()
-                            val targetAlpha = when {
-                                renderedEvent != null ->
-                                    if (isToday && renderedEnd <= now) 0.5f else 1f
+                            val dimTarget = when {
+                                renderedEvent != null -> {
+                                    val renderedEnd = renderedEvent.endDateTime
+                                        ?: (renderedEvent.startDateTime ?: slot.start).plusMinutes(30)
+                                    if (isTodayColumn && renderedEnd <= nowState.value) 0.5f else 1f
+                                }
                                 slot.events.isNotEmpty() -> 1f
-                                else -> if (isToday && slotEnd <= now) 0.5f else 1f
+                                else -> if (isTodayColumn && slotIdx < info.pastRows) 0.5f else 1f
                             }
-                            val cellAlpha by animateFloatAsState(
-                                targetValue = targetAlpha,
-                                animationSpec = tween(WallAnimations.SHORT),
-                                label = "threeDayPastAlpha"
-                            )
 
                             ThreeDaySlotCell(
                                 slot = slot,
@@ -554,18 +602,18 @@ fun Calendar3DayView(
                                 rowHeight = rowHeight,
                                 spanSlots = eventSpanSlots,
                                 eventStartsHere = eventStartsHere,
-                                now = now,
-                                selectedEventId = if (dayIdx == selectedDayOffset) selectedEventId else null,
+                                nowFraction = if (hasNow) (nowState.value.minute % 30) / 30f else 0f,
+                                dimTarget = dimTarget,
+                                selectedEventId = if (dayIdx == selectedDayState.value) selectedEventIdState.value else null,
                                 taskUrgencyByTaskId = taskUrgencyByTaskId,
                                 ghostBlock = ghostBlocksByDayAndSlot[dayIdx to slotIdx],
                                 recentlyCreatedEventIds = recentlyCreatedEventIds,
-                                onSlotActivated = { onSlotActivated(date, slot.start) },
-                                onEventActivated = onEventActivated,
+                                onSlotActivated = { stableOnSlotActivated(date, slot.start) },
+                                onEventActivated = stableOnEventActivated,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .padding(horizontal = 1.dp)
-                                    .alpha(cellAlpha)
                             )
                         }
                     }
@@ -614,7 +662,9 @@ private fun ThreeDaySlotCell(
     rowHeight: Dp,
     spanSlots: Int,
     eventStartsHere: Boolean,
-    now: LocalDateTime,
+    nowFraction: Float,
+    /** 0.5 for a cell in today's past, 1 otherwise. The fade to it is drawn, not recomposed. */
+    dimTarget: Float,
     selectedEventId: String?,
     taskUrgencyByTaskId: Map<String, TaskUrgency>,
     onSlotActivated: () -> Unit,
@@ -628,9 +678,23 @@ private fun ThreeDaySlotCell(
     val hasEvents = slot.events.isNotEmpty()
     val isHighlighted = isSelected || isInDragRange
     val cellShape = MaterialTheme.shapes.extraSmall
+    val cellAlpha = animateFloatAsState(
+        targetValue = dimTarget,
+        animationSpec = tween(WallAnimations.SHORT),
+        label = "threeDayPastAlpha"
+    )
+    // A cell that draws one shape (nothing, or just the hour hairline) fades by scaling that
+    // shape's alpha, which looks the same as fading a layer and needs no offscreen buffer. A cell
+    // whose parts overlap (chip, highlight, now line, ghost) keeps the layer so it fades as one.
+    val partsOverlap = hasEvents || ghostBlock != null || isHighlighted || hasNow
 
     Box(
         modifier = modifier
+            .graphicsLayer {
+                alpha = cellAlpha.value
+                compositingStrategy =
+                    if (partsOverlap) CompositingStrategy.Auto else CompositingStrategy.ModulateAlpha
+            }
             .pointerInput(Unit) { detectTapGestures { onSlotActivated() } }
     ) {
         // Hour-boundary hairline — visible only on empty on-the-hour cells to create rhythm
@@ -649,7 +713,6 @@ private fun ThreeDaySlotCell(
         if (hasNow && !hasEvents) {
             // A quiet neutral line, clearly visible but not coral, which is kept for focus.
             val nowLineColor = colors.calendarTextSecondary
-            val nowFraction = (now.minute % 30) / 30f
             val lineY = rowHeight * nowFraction
             // Soft outer glow around the line
             Box(
@@ -863,4 +926,32 @@ private fun ThreeDaySlotCell(
             }
         }
     }
+}
+
+/** What the grid needs to know about "now", so rows compare cheap numbers, not date-times. */
+private data class ThreeDayNow(
+    /** Which of the three columns is today, or -1 when today is not shown. */
+    val todayCol: Int,
+    /** Rows that have ended, counted from the first row (today's column dims these). */
+    val pastRows: Int,
+    /** The row holding now, or -1. */
+    val nowRow: Int,
+    /** The on-the-hour row whose label sits too close to the time label, or -1. */
+    val hiddenHourRow: Int
+)
+
+/** The live time in the gutter. Reads the clock here, so a tick recomposes only this label. */
+@Composable
+private fun NowTimeLabel(nowState: State<LocalDateTime>, rowHeight: Dp) {
+    val colors = LocalWallColors.current
+    val now = nowState.value
+    Text(
+        text = now.format(ThreeDayTimeFormatter),
+        style = MaterialTheme.typography.labelSmall,
+        // Neutral, not coral: coral is kept for encoder focus.
+        color = colors.textPrimary,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        modifier = Modifier.centredOnY(rowHeight * ((now.minute % 30) / 30f))
+    )
 }

@@ -102,7 +102,7 @@ internal fun idleAmbientTier(
 internal fun nextLowLightStart(lux: Float, lowLightStartMs: Long?, nowMs: Long): Long? =
     if (lux < AMBIENT_LOW_LIGHT_LUX) lowLightStartMs ?: nowMs else null
 
-/** Logcat tag for the wall's idle timer: one line per tier change and per timer restart. */
+/** Logcat tag for the wall's idle timer: one line per tier change and per restart that is not routine input. */
 internal const val WALL_IDLE_LOG_TAG = "WallIdle"
 
 /** Pager index of the calendar page in WALL mode. */
@@ -193,7 +193,10 @@ internal class AmbientTierState(nowMs: Long) {
 
     /** Real input, or a page change: logs the reason and restarts the idle clock. */
     fun reset(reason: WallIdleReset, nowMs: Long) {
-        Log.d(WALL_IDLE_LOG_TAG, "reset ${reason.name} (tier was ${tier.name})")
+        // Routine input while awake restarts the timer on every detent; only log what is news.
+        if (tier != AmbientTier.ACTIVE || reason == WallIdleReset.PAGE_CHANGE) {
+            Log.d(WALL_IDLE_LOG_TAG, "reset ${reason.name} (tier was ${tier.name})")
+        }
         wakeUp(nowMs)
     }
 

@@ -2,16 +2,19 @@ package com.example.todowallapp.ui.screens
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
 import android.annotation.SuppressLint
 import android.media.ExifInterface
+import android.os.Process
 import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,25 +23,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.core.graphics.scale
 import com.example.todowallapp.ui.theme.LocalWallColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 private const val PHOTO_LOG_TAG = "WallPhotos"
 
-/** One photo ready to show: the photo itself, and the blurred copy that fills the bands around it. */
-internal class WallPhotoFrame(val photo: ImageBitmap, val backdrop: ImageBitmap?)
+/**
+ * One photo ready to show: the page colour, the blurred backdrop and the muted photo already drawn
+ * together into a single opaque, screen-sized picture (see [bakeWallPhoto]), so the fade only has
+ * to blend one texture.
+ */
+internal class WallPhotoFrame(val image: ImageBitmap)
 
 /**
  * The owner's photos on the quiet daytime screen, drawn over the whole wall (both pages).
@@ -62,13 +70,11 @@ internal fun WallPhotoLayer(
 ) {
     val colors = LocalWallColors.current
     val screen = LocalWindowInfo.current.containerSize
+    val currentColors by rememberUpdatedState(colors)
     val currentScreen by rememberUpdatedState(screen)
     val currentTier by rememberUpdatedState(tier)
     val opacity = remember { Animatable(0f) }
     var frame by remember { mutableStateOf<WallPhotoFrame?>(null) }
-    val colourFilter = remember(colors.isDark) {
-        ColorFilter.colorMatrix(ColorMatrix(WallPhotoRules.photoColourMatrix(colors.isDark)))
-    }
 
     LaunchedEffect(eligible, photos) {
         // Anything still up from before (a photo when the wall woke, or when the set changed)
@@ -94,15 +100,33 @@ internal fun WallPhotoLayer(
                 )
             }
         }
+        var firstLoad = true
         runPhotoCycle(
             photoCount = photos.size,
             deck = PhotoDeck(),
             load = { index ->
+                // The first photo waits out the page dim before it starts decoding. The wait
+                // before the photo is shown runs alongside, so the photo's timing is unchanged.
+                if (firstLoad) {
+                    firstLoad = false
+                    delay(WALL_PHOTO_FIRST_LOAD_DELAY_MS)
+                }
+                val w = currentScreen.width
+                val h = currentScreen.height
+                val pageColour = currentColors.surfaceBackground.toArgb()
+                val isDark = currentColors.isDark
                 withContext(Dispatchers.IO) {
-                    val w = currentScreen.width
-                    val h = currentScreen.height
-                    decodeWallPhoto(photos[index], w, h)?.let { photo ->
-                        WallPhotoFrame(photo.asImageBitmap(), makeBackdrop(photo, w, h)?.asImageBitmap())
+                    atBackgroundPriority {
+                        val photo = decodeWallPhoto(photos[index], w, h)
+                        if (photo == null) {
+                            null
+                        } else {
+                            val backdrop = makeBackdrop(photo, w, h)
+                            val baked = bakeWallPhoto(photo, backdrop, w, h, pageColour, isDark)
+                            photo.recycle()
+                            backdrop?.recycle()
+                            baked?.let { WallPhotoFrame(it.asImageBitmap()) }
+                        }
                     }
                 }
             },
@@ -112,38 +136,72 @@ internal fun WallPhotoLayer(
 
     val shown = frame
     if (shown != null) {
-        Box(
+        Image(
+            bitmap = shown.image,
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
             modifier = modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = opacity.value }
-                // The page colour behind the photo, so the bars beside it match the dimmed wall.
-                .background(colors.surfaceBackground)
-        ) {
-            // The bands above and below (or beside) the photo: a blurred, muted copy of the photo
-            // itself, zoomed to fill, as most photo frames do. Drawn at a fraction of the photo's
-            // strength so the page colour still shows through.
-            shown.backdrop?.let { backdrop ->
-                Image(
-                    bitmap = backdrop,
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    alpha = WALL_PHOTO_BACKDROP_OPACITY,
-                    colorFilter = colourFilter,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Image(
-                bitmap = shown.photo,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.Center,
-                alpha = WallPhotoRules.photoOpacity(colors.isDark),
-                // Muted, slightly warm colour, so the photo is no louder than the dim task list.
-                colorFilter = colourFilter,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+                .graphicsLayer {
+                    alpha = opacity.value
+                    // One opaque picture, so no offscreen buffer is needed for the fade.
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+        )
     }
+}
+
+/** Runs [block] at background thread priority and puts the pooled thread's priority back after. */
+private inline fun <T> atBackgroundPriority(block: () -> T): T {
+    val previous = Process.getThreadPriority(Process.myTid())
+    Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+    try {
+        return block()
+    } finally {
+        Process.setThreadPriority(previous)
+    }
+}
+
+/**
+ * Draws what the layer used to compose on screen every frame into one opaque [screenW] by
+ * [screenH] bitmap: the page colour, then [backdrop] stretched over all of it at
+ * [WALL_PHOTO_BACKDROP_OPACITY], then [photo] fitted and centred at the theme's photo opacity, both
+ * through the muting colour matrix. Same matrix, alphas, bilinear filtering and placement as the
+ * Image calls it replaces.
+ *
+ * ARGB_8888, not RGB_565: the muted colours are 8-bit after the matrix and the dark theme has
+ * smooth near-black gradients that would band in 565 (the source photo is already 565). It costs a
+ * 4 MB bitmap instead of 2 MB while a photo is held. Returns null if it cannot be made; the
+ * caller skips that photo. Call this off the main thread. It does not recycle its inputs.
+ */
+internal fun bakeWallPhoto(
+    photo: Bitmap,
+    backdrop: Bitmap?,
+    screenW: Int,
+    screenH: Int,
+    pageColour: Int,
+    isDark: Boolean
+): Bitmap? = try {
+    val out = Bitmap.createBitmap(screenW, screenH, Bitmap.Config.ARGB_8888)
+    out.setHasAlpha(false)
+    val canvas = Canvas(out)
+    canvas.drawColor(pageColour)
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    paint.colorFilter = ColorMatrixColorFilter(WallPhotoRules.photoColourMatrix(isDark))
+    if (backdrop != null) {
+        paint.alpha = (WALL_PHOTO_BACKDROP_OPACITY * 255f).roundToInt()
+        canvas.drawBitmap(backdrop, null, Rect(0, 0, screenW, screenH), paint)
+    }
+    val (left, top, w, h) = PhotoSizing.fitPlacement(photo.width, photo.height, screenW, screenH).toList()
+    paint.alpha = (WallPhotoRules.photoOpacity(isDark) * 255f).roundToInt()
+    canvas.drawBitmap(photo, null, Rect(left, top, left + w, top + h), paint)
+    out
+} catch (e: Exception) {
+    Log.d(PHOTO_LOG_TAG, "Skipping a photo that would not bake: ${e.javaClass.simpleName}")
+    null
+} catch (e: OutOfMemoryError) {
+    Log.d(PHOTO_LOG_TAG, "Skipping a photo: out of memory")
+    null
 }
 
 /**

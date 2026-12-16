@@ -76,6 +76,7 @@ import com.example.todowallapp.data.model.WeatherCondition
 import com.example.todowallapp.ui.components.Calendar3DayView
 import com.example.todowallapp.ui.components.CalendarMonthView
 import com.example.todowallapp.ui.components.CalendarWeekView
+import com.example.todowallapp.ui.components.CalendarTimeSlot
 import com.example.todowallapp.ui.components.ClockHeader
 import com.example.todowallapp.ui.components.EVENT_ACTION_COUNT
 import com.example.todowallapp.ui.components.SettingsPanel
@@ -110,9 +111,13 @@ fun CalendarScreen(
     isOnline: Boolean,
     lastSyncTime: LocalDateTime?,
     lastSyncSuccess: Boolean?,
-    currentPage: Int,
+    /**
+     * The pager's current page, read through a function so a page flip halfway through the slide
+     * recomposes only the parts that show it, not this whole screen.
+     */
+    currentPage: () -> Int,
     /** The pager's settled page. Key focus is taken again once a page change has finished. */
-    settledPage: Int = currentPage,
+    settledPage: () -> Int = currentPage,
     onSwitchPage: (Int) -> Unit,
     onSelectDate: (LocalDate) -> Unit,
     onSelectCalendar: (String) -> Unit,
@@ -269,9 +274,15 @@ fun CalendarScreen(
     var threeDayFirstVisibleSlot by remember { mutableIntStateOf(0) }
     val threeDaySelectedColumn = threeDayCursor.column
     val threeDaySlotIndex = threeDayCursor.slot
-    val threeDayAllEvents = remember(eventsForRange) { eventsForRange.values.flatten() }
-    val threeDaySlots = remember(selectedDate, threeDayAllEvents) {
-        buildThreeDaySlots(selectedDate, threeDayAllEvents)
+    // The slots are built only while the 3-day view is the one shown. The last set is kept, so
+    // the 3-day view that is fading out when the user leaves it still has its rows to draw.
+    val lastThreeDaySlots = remember { arrayOfNulls<List<List<CalendarTimeSlot>>>(1) }
+    val threeDaySlots = if (calendarViewMode == CalendarViewMode.THREE_DAY) {
+        remember(selectedDate, eventsForRange) {
+            buildThreeDaySlots(selectedDate, eventsForRange.values.flatten())
+        }.also { lastThreeDaySlots[0] = it }
+    } else {
+        lastThreeDaySlots[0] ?: emptyList()
     }
     val threeDaySlotCount = threeDaySlots.firstOrNull()?.size ?: 0
 
@@ -331,7 +342,6 @@ fun CalendarScreen(
     // tasks tab. Now, while this is the current page and nothing else owns the encoder, focus is
     // requested after every page change, rotation, resume, window focus gain and overlay close,
     // and again whenever it is lost.
-    val isCalendarPageShowing = currentPage == 1
     val configuration = LocalConfiguration.current
     val isWindowFocused = LocalWindowInfo.current.isWindowFocused
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -344,34 +354,27 @@ fun CalendarScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var hasKeyFocus by remember { mutableStateOf(false) }
-    // Entering the page puts the selection back on today (MainActivity), so nothing is chosen yet.
-    LaunchedEffect(isCalendarPageShowing) {
-        if (isCalendarPageShowing) {
-            selectionMemory.onPageEntered()
-            headerFocus = CalendarHeaderStop.PAGE_SWITCHER
-        }
+    val onCalendarPageEntered = {
+        selectionMemory.onPageEntered()
+        headerFocus = CalendarHeaderStop.PAGE_SWITCHER
     }
-    LaunchedEffect(
-        configuration.orientation,
-        configuration.screenWidthDp,
-        resumeCount,
-        isWindowFocused,
-        isCalendarPageShowing,
-        settledPage,
-        showSettings,
-        isPromotionDraftOpen,
-        hasKeyFocus
-    ) {
-        // Settings and the promotion sheet hold their own focus while open.
-        if (!isCalendarPageShowing || showSettings || isPromotionDraftOpen) return@LaunchedEffect
-        // A few tries, because a request made while the pager is still moving can land before
-        // this page is placed.
-        repeat(6) { attempt ->
-            delay(50L + 50L * attempt)
-            if (hasKeyFocus) return@LaunchedEffect
-            runCatching { focusRequester.requestFocus() }
-        }
-    }
+    // Settings, the task picker and the event actions hold the wall awake while this page is in
+    // front. (Voice, the day planner and the promotion sheet are held awake by MainActivity.)
+    CalendarPageEffects(
+        currentPage = currentPage,
+        settledPage = settledPage,
+        overlayOpen = showSettings || showTaskPicker || showEventAction,
+        orientation = configuration.orientation,
+        screenWidthDp = configuration.screenWidthDp,
+        resumeCount = resumeCount,
+        isWindowFocused = isWindowFocused,
+        showSettings = showSettings,
+        isPromotionDraftOpen = isPromotionDraftOpen,
+        hasKeyFocus = hasKeyFocus,
+        focusRequester = focusRequester,
+        onPageEntered = onCalendarPageEntered,
+        onHoldAwakeChange = onHoldAwakeChange
+    )
 
     // Scheduling onto a day that has already gone is blocked with a quiet line, not the picker.
     var showPastDayNotice by remember { mutableStateOf(false) }
@@ -394,10 +397,6 @@ fun CalendarScreen(
         taskPickerExpandedList = 0
     }
 
-    // Settings, the task picker and the event actions hold the wall awake while this page is in
-    // front. (Voice, the day planner and the promotion sheet are held awake by MainActivity.)
-    val holdsAwake = isCalendarPageShowing && (showSettings || showTaskPicker || showEventAction)
-    LaunchedEffect(holdsAwake) { onHoldAwakeChange(holdsAwake) }
     val currentOnHoldAwakeChange by rememberUpdatedState(onHoldAwakeChange)
     DisposableEffect(Unit) {
         onDispose { currentOnHoldAwakeChange(false) }
@@ -843,17 +842,13 @@ fun CalendarScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                ViewSwitcherPill(
-                    options = listOf(
-                        ViewSwitcherOption(key = "tasks", label = "Tasks"),
-                        ViewSwitcherOption(key = "calendar", label = "Calendar")
-                    ),
-                    selectedKey = if (currentPage == 0) "tasks" else "calendar",
+                PageSwitcherPill(
+                    currentPage = currentPage,
+                    focused = shownHeaderFocus == CalendarHeaderStop.PAGE_SWITCHER,
                     onSelect = { key ->
                         headerFocus = CalendarHeaderStop.PAGE_SWITCHER
                         onSwitchPage(if (key == "tasks") 0 else 1)
-                    },
-                    modifier = Modifier.wallPillFocus(focused = shownHeaderFocus == CalendarHeaderStop.PAGE_SWITCHER)
+                    }
                 )
                 if (voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
                     VoiceButton(
@@ -986,7 +981,7 @@ fun CalendarScreen(
                         )
                         CalendarViewMode.THREE_DAY -> Calendar3DayView(
                             startDate = selectedDate,
-                            allEvents = threeDayAllEvents,
+                            daySlots = threeDaySlots,
                             selectedDayOffset = threeDaySelectedColumn,
                             // The cursor row is always passed so the view keeps it on screen; it is
                             // only highlighted while encoder focus is in the grid (showFocus).
@@ -1160,4 +1155,80 @@ fun CalendarScreen(
     } // end outer Box
 
     BackHandler(enabled = showSettings) { showSettings = false }
+}
+
+/** The Tasks/Calendar pill. It reads the page here, so only this pill redraws on a page flip. */
+@Composable
+private fun PageSwitcherPill(
+    currentPage: () -> Int,
+    focused: Boolean,
+    onSelect: (String) -> Unit
+) {
+    ViewSwitcherPill(
+        options = PageSwitcherOptions,
+        selectedKey = if (currentPage() == 0) "tasks" else "calendar",
+        onSelect = onSelect,
+        modifier = Modifier.wallPillFocus(focused = focused)
+    )
+}
+
+private val PageSwitcherOptions = listOf(
+    ViewSwitcherOption(key = "tasks", label = "Tasks"),
+    ViewSwitcherOption(key = "calendar", label = "Calendar")
+)
+
+/**
+ * The effects that depend on which page is in front. They live here so that reading the pager's
+ * page recomposes only this (it draws nothing), not the whole calendar screen.
+ *
+ * Key focus: the encoder's keys only reach this page while the Column holds Compose focus. While
+ * this is the current page and nothing else owns the encoder, focus is requested after every page
+ * change, rotation, resume, window focus gain and overlay close, and again whenever it is lost.
+ */
+@Composable
+private fun CalendarPageEffects(
+    currentPage: () -> Int,
+    settledPage: () -> Int,
+    overlayOpen: Boolean,
+    orientation: Int,
+    screenWidthDp: Int,
+    resumeCount: Int,
+    isWindowFocused: Boolean,
+    showSettings: Boolean,
+    isPromotionDraftOpen: Boolean,
+    hasKeyFocus: Boolean,
+    focusRequester: FocusRequester,
+    onPageEntered: () -> Unit,
+    onHoldAwakeChange: (Boolean) -> Unit
+) {
+    val isCalendarPageShowing = currentPage() == 1
+    val settled = settledPage()
+    val currentOnPageEntered by rememberUpdatedState(onPageEntered)
+    // Entering the page puts the selection back on today (MainActivity), so nothing is chosen yet.
+    LaunchedEffect(isCalendarPageShowing) {
+        if (isCalendarPageShowing) currentOnPageEntered()
+    }
+    LaunchedEffect(
+        orientation,
+        screenWidthDp,
+        resumeCount,
+        isWindowFocused,
+        isCalendarPageShowing,
+        settled,
+        showSettings,
+        isPromotionDraftOpen,
+        hasKeyFocus
+    ) {
+        // Settings and the promotion sheet hold their own focus while open.
+        if (!isCalendarPageShowing || showSettings || isPromotionDraftOpen) return@LaunchedEffect
+        // A few tries, because a request made while the pager is still moving can land before
+        // this page is placed.
+        repeat(6) { attempt ->
+            delay(50L + 50L * attempt)
+            if (hasKeyFocus) return@LaunchedEffect
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+    val holdsAwake = isCalendarPageShowing && overlayOpen
+    LaunchedEffect(holdsAwake) { onHoldAwakeChange(holdsAwake) }
 }

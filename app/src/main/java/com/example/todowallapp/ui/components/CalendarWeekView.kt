@@ -24,7 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.nativePaint
@@ -155,21 +155,25 @@ private fun WeekDayCard(
             .then(if (isColumn) Modifier.fillMaxHeight() else Modifier.fillMaxWidth())
             .then(
                 if (isSelected && showFocus) {
-                    Modifier.drawBehind {
-                        drawIntoCanvas { canvas ->
-                            val paint = Paint().nativePaint.apply {
-                                isAntiAlias = true
-                                color = glowColor.copy(alpha = 0.25f).toArgb()
-                                setShadowLayer(
-                                    16.dp.toPx(), 0f, 0f,
-                                    glowColor.copy(alpha = 0.35f).toArgb()
+                    // The paint is built once per size, not on every draw.
+                    Modifier.drawWithCache {
+                        val paint = Paint().nativePaint.apply {
+                            isAntiAlias = true
+                            color = glowColor.copy(alpha = 0.25f).toArgb()
+                            setShadowLayer(
+                                16.dp.toPx(), 0f, 0f,
+                                glowColor.copy(alpha = 0.35f).toArgb()
+                            )
+                        }
+                        val cornerPx = 12.dp.toPx()
+                        onDrawBehind {
+                            drawIntoCanvas { canvas ->
+                                canvas.nativeCanvas.drawRoundRect(
+                                    0f, 0f, size.width, size.height,
+                                    cornerPx, cornerPx,
+                                    paint
                                 )
                             }
-                            canvas.nativeCanvas.drawRoundRect(
-                                0f, 0f, size.width, size.height,
-                                12.dp.toPx(), 12.dp.toPx(),
-                                paint
-                            )
                         }
                     }
                 } else Modifier
