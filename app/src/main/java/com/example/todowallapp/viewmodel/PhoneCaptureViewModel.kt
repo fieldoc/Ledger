@@ -45,6 +45,7 @@ import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
 import com.example.todowallapp.capture.repository.PendingCaptureStore
 import com.example.todowallapp.capture.repository.TaskCommitGateway
+import com.example.todowallapp.data.model.PurchaseInfo
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
@@ -606,6 +607,44 @@ class PhoneCaptureViewModel(
                     showTask(task.id) { it.copy(purchase = it.purchase.copy(ordered = shown.purchase.ordered)) }
                     _uiState.value = _uiState.value.copy(
                         infoMessage = "Couldn't change the order status of \"${shown.title}\". Check the connection and try again."
+                    )
+                }
+                inFlightChanges.end(task.id)
+            }
+        }
+    }
+
+    /**
+     * Saves the details the user edited by hand on one purchase, open or bought: need or wish, quantity,
+     * category and link ([edited]; see [purchaseAfterEdit] for what is kept and when the "manually set"
+     * flag goes on, which is what keeps the nightly job away from the item afterwards). The screen changes
+     * at once and goes back, with a message, if Google does not accept it. Until the save returns, a refresh
+     * cannot draw the old state back. Ordered and processed stay as they were. Does nothing for a task that
+     * is not in the Purchases list.
+     */
+    fun updatePurchaseDetails(task: Task, edited: PurchaseInfo) {
+        val list = _uiState.value.taskLists.firstOrNull { l -> l.tasks.any { it.id == task.id } } ?: return
+        if (!list.taskList.isPurchasesList()) return
+        // What is on screen now, not the copy the sheet was opened on: it may be a step behind.
+        val shown = list.tasks.first { it.id == task.id }
+        val saving = purchaseAfterEdit(shown.purchase, edited)
+        if (saving == shown.purchase) return
+        val taskListId = list.taskList.id
+
+        inFlightChanges.begin(task.id)
+        showTask(task.id) { it.copy(purchase = saving) }
+
+        viewModelScope.launch {
+            taskSaves.withLock(task.id) {
+                val saved = tasksRepository.updateTaskNotes(
+                    taskListId,
+                    task.id,
+                    notesWithPurchaseDetails(shown, edited)
+                )
+                saved.onFailure {
+                    showTask(task.id) { it.copy(purchase = shown.purchase) }
+                    _uiState.value = _uiState.value.copy(
+                        infoMessage = "Couldn't save the changes to \"${shown.title}\". Check the connection and try again."
                     )
                 }
                 inFlightChanges.end(task.id)

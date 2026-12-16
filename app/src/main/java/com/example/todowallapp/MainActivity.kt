@@ -1176,6 +1176,7 @@ private fun PhoneModeContent(
             onTaskToggle = phoneViewModel::toggleTaskCompletion,
             onDeleteTask = phoneViewModel::deleteTask,
             onSetPurchaseOrdered = phoneViewModel::setPurchaseOrdered,
+            onUpdatePurchaseDetails = phoneViewModel::updatePurchaseDetails,
             onSetPurchasesBought = phoneViewModel::setPurchasesBought,
             onUndoCompletion = phoneViewModel::undoCompletion,
             onUndoDayPlan = phoneViewModel::undoDayPlan,

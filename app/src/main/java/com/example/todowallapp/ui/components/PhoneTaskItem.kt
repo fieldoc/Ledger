@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Repeat
@@ -91,7 +92,8 @@ internal fun taskDividerInset(depth: Int = 0): Dp = Spacing.xs + TaskTouchTarget
  *
  * A task in the Purchases list is drawn with [isPurchase]: its title carries the quantity (" × 2"), and
  * the supporting line gives its category, "Ordered" while it is ordered, then its spec. An open one also
- * gets "Mark ordered" or "Not ordered yet" in the ⋮ menu, which calls [onSetPurchaseOrdered].
+ * gets "Mark ordered" or "Not ordered yet" in the ⋮ menu, which calls [onSetPurchaseOrdered]. Any purchase,
+ * open or bought, gets "Edit" there when [onEditPurchase] is given.
  * [linkedPurchaseLabel] (such as "2 things to buy") is a second quiet line for a task that purchases
  * are waiting on.
  */
@@ -108,6 +110,7 @@ fun PhoneTaskItem(
     showNotes: Boolean = false,
     isPurchase: Boolean = false,
     onSetPurchaseOrdered: ((Task, Boolean) -> Unit)? = null,
+    onEditPurchase: ((Task) -> Unit)? = null,
     linkedPurchaseLabel: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -212,6 +215,7 @@ fun PhoneTaskItem(
                     null
                 },
                 onToggleOrdered = { onSetPurchaseOrdered?.invoke(task, !task.purchase.ordered) },
+                onEdit = if (isPurchase && onEditPurchase != null) ({ onEditPurchase(task) }) else null,
             )
         }
     }
@@ -233,10 +237,16 @@ fun PhoneTaskItem(
 
 /**
  * The ⋮ menu: one destructive Delete, on a menu surface that stands clear of the page in both themes.
- * An open purchase has one more row above it, [orderedLabel], which calls [onToggleOrdered].
+ * A purchase has more rows above it: "Edit" ([onEdit], any purchase) and, for an open one, [orderedLabel],
+ * which calls [onToggleOrdered].
  */
 @Composable
-private fun TaskMenu(onDelete: () -> Unit, orderedLabel: String? = null, onToggleOrdered: () -> Unit = {}) {
+private fun TaskMenu(
+    onDelete: () -> Unit,
+    orderedLabel: String? = null,
+    onToggleOrdered: () -> Unit = {},
+    onEdit: (() -> Unit)? = null,
+) {
     val scheme = MaterialTheme.colorScheme
     var open by remember { mutableStateOf(false) }
     Box {
@@ -248,6 +258,16 @@ private fun TaskMenu(onDelete: () -> Unit, orderedLabel: String? = null, onToggl
             onDismissRequest = { open = false },
             containerColor = scheme.surfaceContainerHigh,
         ) {
+            if (onEdit != null) {
+                DropdownMenuItem(
+                    text = { Text("Edit") },
+                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onEdit()
+                    },
+                )
+            }
             if (orderedLabel != null) {
                 DropdownMenuItem(
                     text = { Text(orderedLabel) },
