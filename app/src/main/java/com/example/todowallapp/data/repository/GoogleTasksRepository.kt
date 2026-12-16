@@ -220,12 +220,16 @@ class GoogleTasksRepository(
     override suspend fun moveTask(
         taskListId: String,
         taskId: String,
-        previousTaskId: String?
+        previousTaskId: String?,
+        parentTaskId: String?
     ): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             val request = service.tasks().move(taskListId, taskId)
             if (previousTaskId != null) {
                 request.previous = previousTaskId
+            }
+            if (parentTaskId != null) {
+                request.parent = parentTaskId
             }
             val movedTask = request.execute()
             movedTask.toAppTask()

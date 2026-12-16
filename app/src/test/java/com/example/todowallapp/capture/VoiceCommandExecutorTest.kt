@@ -968,7 +968,8 @@ class VoiceCommandExecutorTest {
         override suspend fun moveTask(
             taskListId: String,
             taskId: String,
-            previousTaskId: String?
+            previousTaskId: String?,
+            parentTaskId: String?
         ): Result<Task> = Result.success(Task(id = taskId, title = ""))
 
         override suspend fun updateTaskNotes(

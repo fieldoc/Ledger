@@ -2579,8 +2579,8 @@ class TaskWallViewModel(
     }
 
     /**
-     * Swap the reordering task one position in the given direction within its list.
-     * Returns the new focus key if the swap happened.
+     * Move the reordering task one step up (-1) or down (1) among the tasks shown beside it.
+     * Returns false when it cannot move that way (see moveTaskOneStep).
      */
     fun moveReorder(direction: Int): Boolean {
         val state = _uiState.value
@@ -2590,24 +2590,14 @@ class TaskWallViewModel(
             lwt.tasks.any { it.id == taskId }
         } ?: return false
 
-        val pendingTasks = listWithTasks.tasks.filter { !it.isCompleted }
-        val currentIndex = pendingTasks.indexOfFirst { it.id == taskId }
-        if (currentIndex < 0) return false
-
-        val targetIndex = currentIndex + direction
-        if (targetIndex < 0 || targetIndex >= pendingTasks.size) return false
-
-        // Swap locally
-        val mutableTasks = listWithTasks.tasks.toMutableList()
-        val fullCurrentIndex = mutableTasks.indexOfFirst { it.id == taskId }
-        val fullTargetIndex = mutableTasks.indexOfFirst { it.id == pendingTasks[targetIndex].id }
-        val temp = mutableTasks[fullCurrentIndex]
-        mutableTasks[fullCurrentIndex] = mutableTasks[fullTargetIndex]
-        mutableTasks[fullTargetIndex] = temp
+        // The wall sorts by Google position, so the move trades positions with the neighbour.
+        // Swapping list slots alone never changed what was shown.
+        val movedTasks = moveTaskOneStep(listWithTasks.tasks, taskId, direction, LocalDate.now())
+            ?: return false
 
         val updatedLists = state.allTaskLists.map { lwt ->
             if (lwt.taskList.id == listWithTasks.taskList.id) {
-                lwt.copy(tasks = mutableTasks)
+                lwt.copy(tasks = movedTasks)
             } else lwt
         }
         // A sync that began before this move must not put the tasks back.
@@ -2637,11 +2627,10 @@ class TaskWallViewModel(
                 val listWithTasks = state.allTaskLists.firstOrNull { lwt ->
                     lwt.tasks.any { it.id == taskId }
                 } ?: return@launch
-                val pendingTasks = listWithTasks.tasks.filter { !it.isCompleted }
-                val index = pendingTasks.indexOfFirst { it.id == taskId }
-                val previousTaskId = if (index > 0) pendingTasks[index - 1].id else null
+                val parentTaskId = listWithTasks.tasks.firstOrNull { it.id == taskId }?.parentId
+                val previousTaskId = previousOpenSibling(listWithTasks.tasks, taskId)
 
-                val result = tasksRepository.moveTask(taskListId, taskId, previousTaskId)
+                val result = tasksRepository.moveTask(taskListId, taskId, previousTaskId, parentTaskId)
                 result.onFailure {
                     reportActionFailure("Couldn't save the new order. Check the connection and try again.")
                     // Google still has the old order, so stop protecting ours and show that one.
@@ -2657,7 +2646,8 @@ class TaskWallViewModel(
     fun pinTaskToTop(task: Task) {
         viewModelScope.launch {
             val taskListId = findTaskListIdForTask(task.id) ?: return@launch
-            val result = tasksRepository.moveTask(taskListId, task.id, null)
+            // A subtask goes to the top of its parent's subtasks, not out to the top level.
+            val result = tasksRepository.moveTask(taskListId, task.id, null, task.parentId)
             result.onSuccess { performRefresh(showSyncIndicator = false) }
             result.onFailure {
                 reportActionFailure("Couldn't move that to the top. Check the connection and try again.")

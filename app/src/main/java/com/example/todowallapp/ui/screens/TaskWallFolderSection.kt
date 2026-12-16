@@ -346,8 +346,13 @@ private fun folderRows(model: FolderSectionModel, isExpanded: Boolean): List<Fol
 }
 
 /**
- * One TaskItem call for open and completed tasks alike, so a task that completes keeps its row
- * state (ripple, fades) while it drifts down.
+ * One TaskItem call for open and completed tasks alike. The row around it keeps its key, so a
+ * task that completes or is restored still glides to its new place (driftPlacement).
+ *
+ * The card itself starts fresh when the task completes or is restored, as it did before the
+ * drift: on the wall tablet (Android 6) a restored card that was not focused kept drawing with
+ * no border until the next full redraw when the same card faded from its completed look. A fresh
+ * card starts in its finished look, and its completion ripple still plays.
  */
 @Composable
 private fun FolderTaskRow(
@@ -368,26 +373,28 @@ private fun FolderTaskRow(
     val focusKey = taskFocusKey(folderId, task.id)
     val isSelected = selectedFocusKey == focusKey
     val isOpen = row.kind != FolderRow.TaskRow.Kind.COMPLETED
-    TaskItem(
-        task = task,
-        isSelected = isSelected,
-        isChild = row.isChild,
-        isAmbientMode = isAmbientMode,
-        // Completed rows never showed the schedule chip or the hold ring; they still don't.
-        scheduledTaskIds = if (isOpen) scheduledTaskIds else emptySet(),
-        scheduledStartTime = if (isOpen) scheduledTaskTimes[task.id] else null,
-        isExpanded = row.showsChildren,
-        holdProgressFraction = if (isOpen && isSelected) holdProgressFraction else 0f,
-        today = today,
-        modifier = if (row.isChild) Modifier.padding(start = 32.dp) else Modifier,
-        onClick = {
-            if (row.kind == FolderRow.TaskRow.Kind.PENDING_PARENT) onParentClick(task) else onTaskToggle(task)
-        },
-        onLongClick = { onTaskLongClick(task) },
-        onOpenScheduledSlot = if (isOpen) {
-            { onOpenScheduledTask(task, scheduledTaskTimes[task.id]) }
-        } else null
-    )
+    key(task.isCompleted) {
+        TaskItem(
+            task = task,
+            isSelected = isSelected,
+            isChild = row.isChild,
+            isAmbientMode = isAmbientMode,
+            // Completed rows never showed the schedule chip or the hold ring; they still don't.
+            scheduledTaskIds = if (isOpen) scheduledTaskIds else emptySet(),
+            scheduledStartTime = if (isOpen) scheduledTaskTimes[task.id] else null,
+            isExpanded = row.showsChildren,
+            holdProgressFraction = if (isOpen && isSelected) holdProgressFraction else 0f,
+            today = today,
+            modifier = if (row.isChild) Modifier.padding(start = 32.dp) else Modifier,
+            onClick = {
+                if (row.kind == FolderRow.TaskRow.Kind.PENDING_PARENT) onParentClick(task) else onTaskToggle(task)
+            },
+            onLongClick = { onTaskLongClick(task) },
+            onOpenScheduledSlot = if (isOpen) {
+                { onOpenScheduledTask(task, scheduledTaskTimes[task.id]) }
+            } else null
+        )
+    }
 }
 
 @Composable
