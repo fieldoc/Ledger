@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.ui.components.PhoneTaskEdits
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -119,6 +121,7 @@ fun PhoneListsScreen(
     onCloseList: () -> Unit,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     modifier: Modifier = Modifier,
     onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
     onUpdatePurchaseDetails: (Task, PurchaseInfo) -> Unit = { _, _ -> },
@@ -158,6 +161,7 @@ fun PhoneListsScreen(
                 onBack = onCloseList,
                 onTaskToggle = onTaskToggle,
                 onDeleteTask = onDeleteTask,
+                taskEdits = taskEdits,
                 onSetPurchaseOrdered = onSetPurchaseOrdered,
                 onUpdatePurchaseDetails = onUpdatePurchaseDetails,
                 onOpenTrip = { onTripChange(TripSession(open = true)) },
@@ -288,6 +292,7 @@ private fun ListPage(
     onBack: () -> Unit,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     onSetPurchaseOrdered: (Task, Boolean) -> Unit,
     onUpdatePurchaseDetails: (Task, PurchaseInfo) -> Unit,
     onOpenTrip: () -> Unit,
@@ -321,6 +326,7 @@ private fun ListPage(
             task = row.task,
             onToggle = onTaskToggle,
             onDelete = onDeleteTask,
+            edits = taskEdits,
             depth = row.depth,
             showNotes = showNotes,
             isPurchase = isPurchases,

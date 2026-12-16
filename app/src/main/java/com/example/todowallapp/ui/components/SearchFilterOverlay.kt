@@ -81,7 +81,6 @@ fun SearchFilterOverlay(
     visible: Boolean,
     activeFilters: Set<TaskFilter>,
     selectedIndex: Int,
-    hasActiveSearch: Boolean,
     onVoiceSearch: () -> Unit,
     onToggleFilter: (TaskFilter) -> Unit,
     onClearAll: () -> Unit,
@@ -94,7 +93,7 @@ fun SearchFilterOverlay(
     val shape = MaterialTheme.shapes.large
 
     // Items: Voice Search, the filters, Clear All (only when something is active), Done.
-    val showClearAll = activeFilters.isNotEmpty() || hasActiveSearch
+    val showClearAll = activeFilters.isNotEmpty()
     val clearAllIndex = SearchFilterRows.CLEAR_ALL
     val doneIndex = SearchFilterRows.DONE
 
@@ -140,7 +139,7 @@ fun SearchFilterOverlay(
             SearchFilterItem(
                 label = "Voice search",
                 isSelected = selectedIndex == SearchFilterRows.VOICE,
-                isActive = hasActiveSearch,
+                isActive = false,
                 requester = rowRequesters[SearchFilterRows.VOICE],
                 onClick = onVoiceSearch
             )

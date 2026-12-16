@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: never built. Historical; see docs/claude/ for how it works now.
+
 # UX Evolution Loop — Design Spec
 
 **Date:** 2026-04-02

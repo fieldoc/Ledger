@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: built differently. Historical; see docs/claude/ for how it works now.
+
 # Design: Task Management Gaps — Search, Notes, Reorder, Priority, Recurrence
 **Date:** 2026-04-02
 **Status:** Partially Implemented

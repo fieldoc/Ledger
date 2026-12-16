@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: built differently, now uses Claude. Historical; see docs/claude/ for how it works now.
+
 # Design: Recurring Tasks & Voice Priority
 **Date:** 2026-03-29
 **Status:** Implemented

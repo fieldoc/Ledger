@@ -51,7 +51,6 @@ class ClaudeCaptureRepository(
 
     companion object {
         private const val TAG = "ClaudeCapture"
-        private const val TAG_GROUNDING = "ClaudeGrounding"
         const val DAY_PLAN_MODEL = CLAUDE_MODEL_PRIMARY
 
         /** Intents whose `parentTaskId` is the parent of a new task, not the task acted on. */
@@ -73,19 +72,6 @@ class ClaudeCaptureRepository(
             model = CLAUDE_MODEL_PRIMARY,
             connectTimeoutMs = 20_000,
             readTimeoutMs = 60_000
-        )
-
-        /** Two web searches can take a while; the answer is short, so only the wait is long. */
-        private val GROUNDING_CONFIG = ClaudeRequestConfig(
-            model = CLAUDE_MODEL_PRIMARY,
-            connectTimeoutMs = 15_000,
-            readTimeoutMs = 60_000
-        )
-
-        /** Plain text out, so no schema. */
-        private val GROUNDING_SETTINGS = ClaudeCallSettings(
-            thinking = ClaudeThinking.DISABLED,
-            maxTokens = 4000
         )
 
         // ── Response schemas (JSON Schema, as Claude's structured output wants it) ──
@@ -412,7 +398,6 @@ class ClaudeCaptureRepository(
         wakeHour: Int = 7,
         sleepHour: Int = 23,
         focusedListTitle: String? = null,
-        groundingContext: String? = null,
         energyProfile: EnergyProfile = EnergyProfile.BALANCED,
         purchaseContext: String? = null
     ): ClaudePrompt = createDayPlanClaudePrompt(
@@ -425,7 +410,6 @@ class ClaudeCaptureRepository(
         wakeHour = wakeHour,
         sleepHour = sleepHour,
         focusedListTitle = focusedListTitle,
-        groundingContext = groundingContext,
         energyProfile = energyProfile,
         purchaseContext = purchaseContext
     )
@@ -548,77 +532,6 @@ class ClaudeCaptureRepository(
         Log.d(TAG, "callClaudeForDayPlanMultiTurn latency: ${elapsed}ms")
         latencyCallback?.invoke("dayplan_multiturn", elapsed)
         text
-    }
-
-    /**
-     * Fetches real-time context (weather, local events, holidays) with Claude's web search tool.
-     * Returns plain text on success, null on any failure (grounding failures are silent).
-     *
-     * Anthropic runs the search on its side: this is one request, with at most two searches.
-     * It is a plain-text call on purpose, so it carries no output schema.
-     */
-    suspend fun fetchGroundingContext(
-        apiKey: String,
-        location: String?,
-        date: LocalDate
-    ): String? = withContext(Dispatchers.IO) {
-        try {
-            val dayOfWeek = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
-            val dateStr = date.format(DateTimeFormatter.ofPattern("MMMM d, yyyy"))
-
-            val locationLine = if (!location.isNullOrBlank()) {
-                "My location is: $location."
-            } else {
-                "Location not configured."
-            }
-
-            val userContent = buildString {
-                appendLine("Today is $dayOfWeek, $dateStr. $locationLine")
-                appendLine()
-                appendLine("Please search the web and provide a concise plain-text summary (under 150 words) of:")
-                if (!location.isNullOrBlank()) {
-                    appendLine("1. Today's weather conditions and forecast for $location")
-                    appendLine("2. Any noteworthy local events or activities happening today near $location")
-                }
-                appendLine("${if (!location.isNullOrBlank()) "3" else "1"}. Any national holidays, observances, or culturally significant events today")
-                appendLine()
-                appendLine("Plain text only. No markdown, no bullet points, no headers.")
-            }
-
-            val systemInstruction =
-                "You are a helpful assistant. Use your web search tool to look up real-time information. " +
-                "Summarize your findings concisely in plain prose."
-
-            val tools = JsonArray().apply {
-                add(JsonObject().apply {
-                    addProperty("type", CLAUDE_WEB_SEARCH_TOOL_TYPE)
-                    addProperty("name", "web_search")
-                    addProperty("max_uses", 2)
-                })
-            }
-            val requestBody = buildClaudeRequestBody(
-                model = GROUNDING_CONFIG.model,
-                system = systemInstruction,
-                turns = listOf("user" to userContent),
-                settings = GROUNDING_SETTINGS,
-                tools = tools
-            )
-
-            val start = System.currentTimeMillis()
-            val responseJson = apiClient.sendMessage(apiKey, requestBody, GROUNDING_CONFIG)
-            val elapsed = System.currentTimeMillis() - start
-
-            Log.d(TAG_GROUNDING, "Grounding context fetched in ${elapsed}ms")
-            this@ClaudeCaptureRepository.latencyCallback?.invoke("grounding", elapsed)
-
-            val text = extractClaudeText(responseJson)
-            if (text.isBlank()) null else text
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG_GROUNDING, "Grounding context fetch failed: ${e.message}")
-            null
-        }
     }
 
     // ── Response parsers ──────────────────────────────────────────────

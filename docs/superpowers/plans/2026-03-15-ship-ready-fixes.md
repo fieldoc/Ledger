@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: built differently, now uses Claude. Historical; see docs/claude/ for how it works now.
+
 # Ship-Ready Fixes Implementation Plan
 
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.

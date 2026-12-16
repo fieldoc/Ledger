@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.EnergyProfile
+import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.ui.screens.OneShotClickGuard
 import com.example.todowallapp.ui.theme.LedgerTheme
@@ -67,6 +68,7 @@ private enum class SettingsItemType {
     LIGHT_HOURS,
     SLEEP_SCHEDULE,
     SYNC_INTERVAL,
+    CALENDAR,
     ENERGY_PROFILE,
     CLAUDE_KEY,
     WEATHER,
@@ -115,19 +117,29 @@ fun SettingsPanel(
     onPlanDay: () -> Unit = {},
     hasCalendarScope: Boolean = false,
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
-    onEnergyProfileChange: (EnergyProfile) -> Unit = {}
+    onEnergyProfileChange: (EnergyProfile) -> Unit = {},
+    /** Every calendar on the account. The Calendar row shows only with two or more writable ones. */
+    calendars: List<GoogleCalendar> = emptyList(),
+    selectedCalendarId: String? = null,
+    onSelectCalendar: (String) -> Unit = {}
 ) {
     val colors = LocalWallColors.current
     // The daytime photos. Null (previews, tests) leaves the Photos row out.
     val photosModel = LocalWallPhotos.current
     val hasPhotosRow = photosModel != null
-    val items = remember(themeMode, claudeKeyPresent, hasCalendarScope, hasPhotosRow) {
+    // New events and day plans go to this calendar. Click moves on to the next writable one.
+    val writableCalendars = calendars.filter { it.isWritable }
+    val hasCalendarRow = hasCalendarScope && writableCalendars.size > 1
+    val selectedCalendarTitle = (writableCalendars.firstOrNull { it.id == selectedCalendarId }
+        ?: writableCalendars.firstOrNull { it.isPrimary })?.title ?: "Primary"
+    val items = remember(themeMode, claudeKeyPresent, hasCalendarScope, hasPhotosRow, hasCalendarRow) {
         buildList {
             if (claudeKeyPresent && hasCalendarScope) add(SettingsItemType.PLAN_DAY)
             add(SettingsItemType.THEME_MODE)
             if (themeMode == ThemeMode.AUTO) add(SettingsItemType.LIGHT_HOURS)
             add(SettingsItemType.SLEEP_SCHEDULE)
             add(SettingsItemType.SYNC_INTERVAL)
+            if (hasCalendarRow) add(SettingsItemType.CALENDAR)
             add(SettingsItemType.ENERGY_PROFILE)
             add(SettingsItemType.CLAUDE_KEY)
             add(SettingsItemType.WEATHER)
@@ -139,7 +151,7 @@ fun SettingsPanel(
     }
 
     // Focus is held by row, not by index, so a row appearing or disappearing above it
-    // (Plan my day, Light hours, Web lookup) does not shift the highlight to a neighbour.
+    // (Plan my day, Light hours, Calendar) does not shift the highlight to a neighbour.
     // Settings opens on the first harmless row, never on Plan my day: one stray click there
     // starts a Claude call. Plan my day stays one turn back, at the top.
     var focusedItem by remember {
@@ -211,6 +223,7 @@ fun SettingsPanel(
             val activeField = if (sleepFieldFocus == 0) "start time" else "end time"
             if (isEditingValue) "Sleep hours selected, editing $activeField" else "Sleep hours selected"
         }
+        SettingsItemType.CALENDAR -> "Calendar selected"
         SettingsItemType.SYNC_INTERVAL -> "Sync interval selected"
         SettingsItemType.ENERGY_PROFILE -> "Energy profile selected"
         SettingsItemType.CLAUDE_KEY -> "Claude API key selected"
@@ -319,6 +332,12 @@ fun SettingsPanel(
                 else -> { sleepFieldFocus = 0; isEditingValue = false }
             }
             SettingsItemType.SYNC_INTERVAL -> nextSyncInterval()
+            SettingsItemType.CALENDAR -> if (writableCalendars.isNotEmpty()) {
+                val current = writableCalendars.indexOfFirst { it.id == selectedCalendarId }
+                    .takeIf { it >= 0 }
+                    ?: writableCalendars.indexOfFirst { it.isPrimary }.coerceAtLeast(0)
+                onSelectCalendar(writableCalendars[(current + 1) % writableCalendars.size].id)
+            }
             SettingsItemType.ENERGY_PROFILE -> onEnergyProfileChange(energyProfile.next())
             SettingsItemType.CLAUDE_KEY -> { /* typed by touch: field and buttons */ }
             SettingsItemType.WEATHER -> { /* typed by touch: fields and buttons */ }
@@ -553,6 +572,21 @@ fun SettingsPanel(
                     SettingsValueChip(text = "$syncIntervalMinutes min")
                 }
                 SettingsGroupDivider()
+                if (hasCalendarRow) {
+                    SettingsRow(
+                        modifier = rowModifier(SettingsItemType.CALENDAR),
+                        label = "Calendar",
+                        description = "Where new events and day plans go",
+                        isFocused = focusedItem == SettingsItemType.CALENDAR,
+                        onClick = {
+                            select(SettingsItemType.CALENDAR)
+                            activate(SettingsItemType.CALENDAR)
+                        }
+                    ) {
+                        SettingsValueChip(text = selectedCalendarTitle)
+                    }
+                    SettingsGroupDivider()
+                }
                 SettingsRow(
                     modifier = rowModifier(SettingsItemType.ENERGY_PROFILE),
                     label = "Energy profile",

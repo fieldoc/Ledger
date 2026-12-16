@@ -220,12 +220,16 @@ class GoogleTasksRepository(
     override suspend fun moveTask(
         taskListId: String,
         taskId: String,
-        previousTaskId: String?
+        previousTaskId: String?,
+        parentTaskId: String?
     ): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             val request = service.tasks().move(taskListId, taskId)
             if (previousTaskId != null) {
                 request.previous = previousTaskId
+            }
+            if (parentTaskId != null) {
+                request.parent = parentTaskId
             }
             val movedTask = request.execute()
             movedTask.toAppTask()
@@ -242,6 +246,33 @@ class GoogleTasksRepository(
             currentTask.notes = notes.ifEmpty { null }
             val updatedTask = service.tasks().update(taskListId, taskId, currentTask).execute()
             updatedTask.toAppTask()
+        }
+    }
+
+    override suspend fun updateTaskTitle(
+        taskListId: String,
+        taskId: String,
+        title: String
+    ): Result<Task> = withContext(Dispatchers.IO) {
+        withTasksService { service ->
+            val currentTask = service.tasks().get(taskListId, taskId).execute()
+            currentTask.title = title
+            val updatedTask = service.tasks().update(taskListId, taskId, currentTask).execute()
+            updatedTask.toAppTask()
+        }
+    }
+
+    override suspend fun moveTaskToList(
+        fromListId: String,
+        taskId: String,
+        toListId: String
+    ): Result<Task> = withContext(Dispatchers.IO) {
+        withTasksService { service ->
+            // tasks.move with destinationTasklist (present in v1-rev20261201) moves the task
+            // and its subtasks to the top of the other list in one call.
+            val request = service.tasks().move(fromListId, taskId)
+            request.destinationTasklist = toListId
+            request.execute().toAppTask()
         }
     }
 

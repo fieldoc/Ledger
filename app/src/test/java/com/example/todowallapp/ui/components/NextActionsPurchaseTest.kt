@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-class NextActionSpotlightTest {
+class NextActionsPurchaseTest {
 
     private val none = emptyMap<String, Pair<Int, Int>>()
 

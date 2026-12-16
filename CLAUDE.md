@@ -35,7 +35,7 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - Voice commands (add, complete, delete, amend) run through `VoiceCommandExecutor`, shared by both ViewModels. Pure list logic is in `viewmodel/TaskListOps.kt`, wall settings in `WallSettingsRepository`.
 
 - `TaskWallUiState` is the single source of truth, with separate flows for voice input, the day organizer, undo, settings and online status.
-- Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion and 8 s for an accepted day plan. On the phone, undo is a snackbar.
+- Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion (on the phone also a delete or a spoken move) and 8 s for an accepted day plan. On the phone, undo is a snackbar.
 - Both modes get the same voice prompt and the same day planner (`DayOrganizerCoordinator`); the phone builds its own through `AppContainer` repositories.
 - Phone mode's screens are `PhoneTodayScreen`, `PhoneListsScreen` and `PhoneSettingsScreen` under `PhoneRoot`. They are built from the shared components in `ui/components/Shared.kt` (`AppCard`, `GroupedRow`, `SectionHeader` and so on).
 - Sync runs every 5 min. `getTasks` pages through every result, so there is no 100-task cap.
@@ -65,8 +65,13 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 ## Git
 
 - Remote: `github.com/fieldoc/Ledger` (private). Conventional Commits with a scope, e.g. `fix(calendar): ...`.
-- **Everything lands on `main`.** Git here is for history and rollback, not for branches or PRs. A worktree or short branch is fine while working, but merge it into `main` in the same session once it works, then delete the branch and remove the worktree. Never leave finished work stranded on a side branch. Undo a bad change with a revert commit.
-- Before committing code, run `gradlew lint` and `gradlew test` and report the results.
+- **`main` is the one timeline.** Graham works alone and uses Git only as a history he can roll back. He does not follow branches or worktrees, so never make him think about them: say what changed and that it is on `main`.
+- **A worktree is only a private desk for one session**, so parallel sessions don't overwrite each other's files. It never holds a version of the app that Graham is expected to know about.
+- **Land on `main` as soon as a change builds and passes `gradlew lint` and `gradlew test`**, in small steps, not at the end of the session and not after device testing. To land: commit, merge the current `main` into the worktree branch, settle any conflicts there, re-run the checks, then fast-forward `main` and push to GitHub. Half-finished work that doesn't build stays off `main`.
+- **Start from the current `main`.** Merge `main` in before starting work and again before building anything for a device, so every session sees what the others have landed.
+- **Devices only ever get a build of `main`.** Never install an APK built from a worktree branch that isn't yet on `main`: land first, then build from that exact commit and install. After each install, tag the commit (`wall-YYYY-MM-DD-HHmm` or `phone-...`) and tell Graham the commit and date, so "what is on the wall" always has one answer.
+- **Roll back with a revert commit** on `main`, never by rewriting history. To put a device back, build and install the last tagged commit that worked.
+- When the session's work is all on `main`, delete its branch and remove its worktree. Never end a session with work that exists only off `main` without saying so plainly.
 - Never stage `*.hprof`, `nul`, `bash.exe.stackdump`, `local.properties` or other machine-specific files.
 - A fresh worktree needs `local.properties` copied from the main checkout. Deep worktree paths can hit the Windows path-length limit in KSP or AAPT; if a build fails that way, build in the main checkout.
 

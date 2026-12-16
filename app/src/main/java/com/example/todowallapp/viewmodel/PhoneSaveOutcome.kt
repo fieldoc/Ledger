@@ -37,6 +37,8 @@ internal fun voiceFinishedAfterCancelMessage(intent: VoiceIntent, dueDate: Local
     VoiceIntent.COMPLETE -> "Marked done. Cancel came too late to stop it."
     VoiceIntent.DELETE -> "Deleted. Cancel came too late to stop it."
     VoiceIntent.RESCHEDULE -> "${voiceRescheduleMessage(dueDate)}. Cancel came too late to stop it."
+    // A question answers into the snackbar and a plan goes to the planner sheet, so neither
+    // finishes a save that was cancelled; the line only keeps this exhaustive.
     VoiceIntent.QUERY, VoiceIntent.DAY_PLAN -> "Done."
 }
 

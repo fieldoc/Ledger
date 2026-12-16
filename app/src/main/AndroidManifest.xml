@@ -13,7 +13,6 @@
         android:required="false" />
 
     <!-- Keep screen on permission (optional, handled in code) -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:name=".TodoWallApplication"

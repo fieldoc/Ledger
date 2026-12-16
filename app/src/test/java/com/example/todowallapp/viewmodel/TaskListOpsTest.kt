@@ -10,6 +10,8 @@ import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.model.orderPurchasesForDisplay
+import com.example.todowallapp.data.model.sortTasksForDisplay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -491,6 +493,115 @@ class TaskListOpsTest {
         assertEquals(listOf("1", "9"), preserveLocalOrder(fresh, local).map { it.id })
     }
 
+    @Test
+    fun `preserveLocalOrder keeps the local position of a task still being reordered`() {
+        val fresh = listOf(task("1").copy(position = "01"), task("2").copy(position = "02"))
+        val local = listOf(task("2").copy(position = "01"), task("1").copy(position = "02"))
+        val result = preserveLocalOrder(fresh, local)
+        assertEquals(listOf("2" to "01", "1" to "02"), result.map { it.id to it.position })
+    }
+
+    // ── Reorder mode ─────────────────────────────────────────────────────────
+
+    private fun at(id: String, position: String, parentId: String? = null, isCompleted: Boolean = false) =
+        task(id, isCompleted = isCompleted).copy(position = position, parentId = parentId)
+
+    /** The open top-level order the wall shows, as buildPendingTaskGroups sorts it. */
+    private fun shownTopLevel(tasks: List<Task>): List<String> =
+        sortTasksForDisplay(tasks.filter { !it.isCompleted && it.parentId == null }, today).map { it.id }
+
+    @Test
+    fun `a reorder step moves the task on screen by trading positions with its neighbour`() {
+        // Was the tablet bug: the list slots were swapped, but the wall sorts by position, so
+        // nothing moved on screen.
+        val tasks = listOf(at("a", "01"), at("b", "02"), at("c", "03"))
+        val down = moveTaskOneStep(tasks, "a", 1, today)
+        assertNotNull(down)
+        assertEquals(listOf("b", "a", "c"), shownTopLevel(down!!))
+        val downAgain = moveTaskOneStep(down, "a", 1, today)
+        assertEquals(listOf("b", "c", "a"), shownTopLevel(downAgain!!))
+        val up = moveTaskOneStep(downAgain, "a", -1, today)
+        assertEquals(listOf("b", "a", "c"), shownTopLevel(up!!))
+    }
+
+    @Test
+    fun `a reorder step stops at either end`() {
+        val tasks = listOf(at("a", "01"), at("b", "02"))
+        assertNull(moveTaskOneStep(tasks, "a", -1, today))
+        assertNull(moveTaskOneStep(tasks, "b", 1, today))
+    }
+
+    @Test
+    fun `a reorder step never passes a task the wall puts ahead for urgency or priority`() {
+        val urgent = task("u", dueDate = today).copy(position = "02")
+        val high = task("h", priority = TaskPriority.HIGH).copy(position = "03")
+        val plain = at("p", "01")
+        val tasks = listOf(urgent, high, plain)
+        assertEquals(listOf("u", "h", "p"), shownTopLevel(tasks))
+        assertNull(moveTaskOneStep(tasks, "p", -1, today))
+        assertNull(moveTaskOneStep(tasks, "h", -1, today))
+    }
+
+    @Test
+    fun `a reorder step skips completed tasks and moves a subtask only among its siblings`() {
+        val tasks = listOf(
+            at("p", "01"),
+            at("p1", "01", parentId = "p"),
+            at("p2", "02", parentId = "p"),
+            at("done", "02", isCompleted = true),
+            at("q", "03")
+        )
+        // The parent moves past "done" (hidden in Completed) straight below "q".
+        val parentDown = moveTaskOneStep(tasks, "p", 1, today)
+        assertEquals(listOf("q", "p"), shownTopLevel(parentDown!!))
+        // A subtask trades places with its sibling, and its parent stays put.
+        val childDown = moveTaskOneStep(tasks, "p1", 1, today)!!
+        assertEquals(
+            listOf("p2", "p1"),
+            childDown.filter { it.parentId == "p" }.sortedBy { it.position }.map { it.id }
+        )
+        assertEquals(listOf("p", "q"), shownTopLevel(childDown))
+        // The last subtask cannot leave its parent.
+        assertNull(moveTaskOneStep(tasks, "p2", 1, today))
+    }
+
+    @Test
+    fun `in the Purchases list a reorder step keeps needs above wishes`() {
+        // Purchases sort needs first, then wishes, then by position. By position alone "w" would
+        // sit between the two needs, so a plain step would swap "n1" with the wish.
+        val wish = PurchaseInfo(kind = PurchaseKind.WISH)
+        val tasks = listOf(at("n1", "01"), at("w", "02").copy(purchase = wish), at("n2", "03"))
+        val shown = { list: List<Task> ->
+            orderPurchasesForDisplay(list.filter { !it.isCompleted && it.parentId == null }, today).map { it.id }
+        }
+        assertEquals(listOf("n1", "n2", "w"), shown(tasks))
+
+        val down = moveTaskOneStep(tasks, "n1", 1, today, isPurchasesList = true)
+        assertEquals(listOf("n2", "n1", "w"), shown(down!!))
+        // The last need cannot pass the wish.
+        assertNull(moveTaskOneStep(down, "n1", 1, today, isPurchasesList = true))
+    }
+
+    @Test
+    fun `a reorder step does nothing when the two tasks have no positions to trade`() {
+        assertNull(moveTaskOneStep(listOf(at("a", ""), at("b", "")), "a", 1, today))
+    }
+
+    @Test
+    fun `the saved move goes after the open sibling now above the task`() {
+        val moved = listOf(
+            at("b", "01"),
+            at("done", "015", isCompleted = true),
+            at("a", "02"),
+            at("c", "03"),
+            at("b1", "01", parentId = "b")
+        )
+        assertEquals("b", previousOpenSibling(moved, "a"))
+        assertNull(previousOpenSibling(moved, "b"))
+        assertNull(previousOpenSibling(moved, "b1"))
+        assertEquals("a", previousOpenSibling(moved, "c"))
+    }
+
     // ── "Scheduled" marks follow the calendar ────────────────────────────────
 
     private fun marks(vararg entries: Triple<String, String, LocalDateTime>) = ScheduledMarks(
@@ -722,5 +833,19 @@ class TaskListOpsTest {
         )
         val built = buildSyncedLists(fetched, local, emptySet(), null, today)
         assertTrue(built[0] === local[0])
+    }
+
+    @Test
+    fun `a reorder step holds through a sync that still has the old positions`() {
+        val server = listOf(at("a", "01"), at("b", "02"), at("c", "03"))
+        val moved = moveTaskOneStep(server, "a", 1, today)!!
+        val local = listOf(list("L", *moved.toTypedArray()))
+        val fetched = listOf(FetchedList(local[0].taskList.copy(), server.map { it.copy() }))
+
+        // Reorder mode still open, and then the move still saving.
+        val whileReordering = buildSyncedLists(fetched, local, emptySet(), "a", today)
+        assertEquals(listOf("b", "a", "c"), shownTopLevel(whileReordering.single().tasks))
+        val whileSaving = buildSyncedLists(fetched, local, setOf(orderKey("L")), null, today)
+        assertEquals(listOf("b", "a", "c"), shownTopLevel(whileSaving.single().tasks))
     }
 }

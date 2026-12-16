@@ -106,9 +106,84 @@ internal fun dropRemovedTasks(
  */
 internal fun preserveLocalOrder(fresh: List<Task>, local: List<Task>): List<Task> {
     val freshById = fresh.associateBy { it.id }
-    val inLocalOrder = local.mapNotNull { freshById[it.id] }
+    // The wall sorts by Google position, and a reorder step changes the local positions
+    // (see moveTaskOneStep), so the local position is kept as well as the local slot.
+    val inLocalOrder = local.mapNotNull { localTask -> freshById[localTask.id]?.copy(position = localTask.position) }
     val localIds = local.asSequence().map { it.id }.toSet()
     return inLocalOrder + fresh.filter { it.id !in localIds }
+}
+
+/**
+ * The open tasks shown beside [task] in its folder, in the order the wall shows them: an open
+ * subtask of an open parent among that parent's open subtasks (by position), anything else among
+ * the top-level rows (open parents, sorted for display, then subtasks whose parent is not open).
+ * The Purchases list ([isPurchasesList]) sorts in its own order. Mirrors buildPendingTaskGroups
+ * in TaskWallFocusModel.
+ */
+private fun shownSiblings(open: List<Task>, task: Task, today: LocalDate, isPurchasesList: Boolean): List<Task> {
+    fun order(list: List<Task>): List<Task> =
+        if (isPurchasesList) orderPurchasesForDisplay(list, today) else sortTasksForDisplay(list, today)
+    val openIds = open.asSequence().map { it.id }.toSet()
+    val parentId = task.parentId
+    return if (parentId != null && parentId in openIds) {
+        open.filter { it.parentId == parentId }.sortedBy { it.position }
+    } else {
+        order(open.filter { it.parentId == null }) +
+            order(open.filter { it.parentId != null && it.parentId !in openIds })
+    }
+}
+
+/**
+ * One step of reorder mode: the open task [taskId] trades places with the open task shown next to
+ * it ([direction] 1 is down, -1 is up). The wall orders tasks by urgency, priority and due date
+ * before Google position, so the two swap their positions, which is what makes the move show.
+ *
+ * Returns [tasks] with the swap made, or null when the task cannot move that way: it is at the
+ * end, or the neighbour is ahead of it for a reason a manual order cannot override (more urgent,
+ * higher priority, an earlier due date), or the two have no positions to swap. In the Purchases
+ * list ([isPurchasesList]) a need never passes a wish, nor a not-ordered item an ordered one.
+ */
+internal fun moveTaskOneStep(
+    tasks: List<Task>,
+    taskId: String,
+    direction: Int,
+    today: LocalDate,
+    isPurchasesList: Boolean = false
+): List<Task>? {
+    val task = tasks.firstOrNull { it.id == taskId && !it.isCompleted } ?: return null
+    val open = tasks.filter { !it.isCompleted }
+    val before = shownSiblings(open, task, today, isPurchasesList)
+    val at = before.indexOfFirst { it.id == taskId }
+    val neighbour = before.getOrNull(at + direction) ?: return null
+    if (neighbour.position == task.position) return null
+
+    val swapped = tasks.map {
+        when (it.id) {
+            task.id -> it.copy(position = neighbour.position)
+            neighbour.id -> it.copy(position = task.position)
+            else -> it
+        }
+    }
+    val movedTask = swapped.first { it.id == taskId }
+    val after = shownSiblings(swapped.filter { !it.isCompleted }, movedTask, today, isPurchasesList)
+    if (after.indexOfFirst { it.id == taskId } != at + direction) return null
+    return if (isPurchasesList) orderPurchasesForDisplay(swapped, today) else sortTasksForDisplay(swapped, today)
+}
+
+/**
+ * The task Google should place [taskId] straight after when a reorder is saved: the open task with
+ * the same parent whose position comes last before the task's own (local) position, or null for
+ * the top of its level. Only open tasks count, so the open order Google keeps is the one shown.
+ */
+internal fun previousOpenSibling(tasks: List<Task>, taskId: String): String? {
+    val task = tasks.firstOrNull { it.id == taskId } ?: return null
+    return tasks
+        .filter {
+            it.id != taskId && !it.isCompleted && it.parentId == task.parentId &&
+                it.position.isNotBlank() && it.position < task.position
+        }
+        .maxByOrNull { it.position }
+        ?.id
 }
 
 /**

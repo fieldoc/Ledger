@@ -64,7 +64,6 @@ internal fun createDayPlanClaudePrompt(
     wakeHour: Int = 7,
     sleepHour: Int = 23,
     focusedListTitle: String? = null,
-    groundingContext: String? = null,
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
     purchaseContext: String? = null
 ): ClaudePrompt {
@@ -192,12 +191,6 @@ $weatherForecast
 USER'S FOCUSED LIST: "$focusedListTitle" — prioritize tasks from this list when scheduling.
 """ else ""
 
-    val groundingSection = if (!groundingContext.isNullOrBlank()) """
-
-REAL-TIME WEB CONTEXT (fetched via search, use this for weather/events/holidays):
-$groundingContext
-""" else ""
-
     val userContent = """
 TARGET DATE: $targetDate ($dayTypeLabel — ${dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }})
 CURRENT TIME: ${currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))}
@@ -207,7 +200,7 @@ EXISTING CALENDAR EVENTS (DO NOT move or modify these — schedule around them):
 $eventsBlock
 
 EXISTING GOOGLE TASKS (those due on the target date are scheduled by default; others only if the user mentions them; each line carries its ids in [id=..., listId=...]):
-$tasksBlock$weatherSection$focusedListSection$groundingSection
+$tasksBlock$weatherSection$focusedListSection
 USER'S REQUEST:
 "$rawTranscription"
 """.trimIndent()

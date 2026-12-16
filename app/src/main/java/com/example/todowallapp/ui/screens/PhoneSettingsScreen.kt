@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.ui.components.CollapsibleSection
 import com.example.todowallapp.ui.components.ConfirmDialog
@@ -49,6 +50,12 @@ import java.time.LocalTime
 import com.example.todowallapp.ui.theme.Spacing
 
 private val PHONE_SYNC_INTERVAL_CHOICES = listOf(1, 2, 5, 10, 15, 30)
+
+private val PHONE_ENERGY_CHOICES = listOf(
+    EnergyProfile.MORNING_PERSON,
+    EnergyProfile.BALANCED,
+    EnergyProfile.NIGHT_OWL
+)
 
 private val PHONE_THEME_CHOICES = listOf(
     ThemeMode.AUTO to "Auto",
@@ -72,6 +79,8 @@ fun PhoneSettingsScreen(
     wakeHour: Int = 7,
     sleepHour: Int = 23,
     onDayHoursChange: (wake: Int, sleep: Int) -> Unit = { _, _ -> },
+    energyProfile: EnergyProfile = EnergyProfile.BALANCED,
+    onEnergyProfileChange: (EnergyProfile) -> Unit = {},
     onSaveClaudeKey: (String) -> Unit,
     onClearClaudeKey: () -> Unit,
     onSwitchMode: () -> Unit,
@@ -146,8 +155,21 @@ fun PhoneSettingsScreen(
                 onPick = { onDayHoursChange(wakeHour, it) }
             )
             GroupDivider(inset = Spacing.l)
+            // The same saved setting as the wall's Energy row, so both plan the day alike.
+            Column(
+                modifier = Modifier.padding(Spacing.l),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s)
+            ) {
+                Text("Most energy", style = MaterialTheme.typography.bodyLarge)
+                Segmented(
+                    options = PHONE_ENERGY_CHOICES.map { it.displayName() },
+                    selected = PHONE_ENERGY_CHOICES.indexOf(energyProfile),
+                    onSelect = { onEnergyProfileChange(PHONE_ENERGY_CHOICES[it]) }
+                )
+            }
+            GroupDivider(inset = Spacing.l)
             Text(
-                text = "Plan my day schedules blocks between these hours.",
+                text = "Plan my day schedules blocks between these hours, and puts harder tasks when you have the most energy.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(Spacing.l)

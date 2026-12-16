@@ -182,9 +182,4 @@ object MockData {
             isCompleted = false
         )
     )
-
-    val sampleTaskList = TaskList(
-        id = "default",
-        title = "My Tasks"
-    )
 }

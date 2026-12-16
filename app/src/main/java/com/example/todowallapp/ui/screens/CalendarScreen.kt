@@ -123,7 +123,6 @@ fun CalendarScreen(
     onSelectDate: (LocalDate) -> Unit,
     onSelectCalendar: (String) -> Unit,
     onRequestCalendarAccess: () -> Unit,
-    onOpenPromotionAt: (LocalDateTime) -> Unit,
     modifier: Modifier = Modifier,
     isPromotionDraftOpen: Boolean = false,
     slotAnchorTime: LocalDateTime? = null,
@@ -587,7 +586,6 @@ fun CalendarScreen(
                                     pendingTasksByList, taskPickerExpandedList, taskPickerFocusIndex
                                 )
                                 if (headerIdx >= 0 && headerIdx != taskPickerExpandedList) {
-                                    val oldExpanded = taskPickerExpandedList
                                     taskPickerExpandedList = headerIdx
                                     // Recalc focus: we moved up onto a header that just expanded.
                                     // The header's position shifts because the old list collapsed.
@@ -1129,6 +1127,9 @@ fun CalendarScreen(
         voiceState = voiceState,
         voiceAmplitude = voiceAmplitude,
         voicePreviewFocus = voicePreviewFocus,
+        calendars = calendars,
+        selectedCalendarId = selectedCalendarId,
+        onSelectCalendar = onSelectCalendar,
         voiceErrorFocus = voiceErrorFocus,
         onStopVoice = onStopVoice,
         onConfirmVoice = onConfirmVoice,

@@ -55,11 +55,16 @@ interface TasksRepository {
         notes: String? = null
     ): Result<Task>
 
-    /** Moves a task after [previousTaskId], or to the first position when that is null. */
+    /**
+     * Moves a task after [previousTaskId], or to the first position when that is null, among the
+     * subtasks of [parentTaskId]. Google moves the task to the top level when no parent is given,
+     * so a subtask must pass its own parent to stay a subtask.
+     */
     suspend fun moveTask(
         taskListId: String,
         taskId: String,
-        previousTaskId: String? = null
+        previousTaskId: String? = null,
+        parentTaskId: String? = null
     ): Result<Task>
 
     /** Replaces only the notes field, for metadata changes such as priority or recurrence. */
@@ -67,5 +72,22 @@ interface TasksRepository {
         taskListId: String,
         taskId: String,
         notes: String
+    ): Result<Task>
+
+    /** Replaces only the title. */
+    suspend fun updateTaskTitle(
+        taskListId: String,
+        taskId: String,
+        title: String
+    ): Result<Task>
+
+    /**
+     * Moves a task (with its subtasks) to the top of another list. Google gives the task a new
+     * id in some cases, so callers should use the id of the returned task from here on.
+     */
+    suspend fun moveTaskToList(
+        fromListId: String,
+        taskId: String,
+        toListId: String
     ): Result<Task>
 }

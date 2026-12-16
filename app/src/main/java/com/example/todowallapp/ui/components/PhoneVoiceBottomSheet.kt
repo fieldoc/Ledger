@@ -55,6 +55,7 @@ import com.example.todowallapp.capture.allowsTitleEdits
 import com.example.todowallapp.capture.draftDestinationLine
 import com.example.todowallapp.capture.draftDestinations
 import com.example.todowallapp.data.model.TaskListWithTasks
+import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.capture.subtaskFlags
 import com.example.todowallapp.capture.withPurchasesApplied
 import com.example.todowallapp.data.repository.findPurchasesList
@@ -356,7 +357,7 @@ fun PhoneVoiceBottomSheet(
 }
 
 /** One line of the draft: the words to show, and whether it is a subtask of the line above it. */
-private data class DraftLine(val text: String, val isSubtask: Boolean)
+private data class DraftLine(val text: String, val isSubtask: Boolean, val details: String? = null)
 
 private fun previewLines(preview: VoiceInputState.Preview): List<DraftLine> {
     val flags = preview.response.subtaskFlags()
@@ -372,7 +373,15 @@ private fun previewLines(preview: VoiceInputState.Preview): List<DraftLine> {
         } else {
             text
         }
-        DraftLine(withDate, flags[index])
+        // The facts the wall's draft card shows under a title, on one quiet line.
+        val intent = preview.response.intent
+        val details = buildList {
+            if (intent != VoiceIntent.RESCHEDULE) task.dueDate?.let { add("Due ${voiceRescheduleDateLabel(it)}") }
+            if (intent == VoiceIntent.ADD && task.priority == TaskPriority.HIGH) add("High priority")
+            if (intent == VoiceIntent.ADD) task.recurrenceRule?.let { add(it.toHumanReadable()) }
+            if (task.duplicateOf != null) add("Similar task already exists")
+        }.joinToString(" · ").ifEmpty { null }
+        DraftLine(withDate, flags[index], details)
     }
     return lines.ifEmpty { listOf(DraftLine(preview.response.rawTranscript, isSubtask = false)) }
 }
@@ -392,7 +401,7 @@ private fun DraftTaskLines(
 ) {
     val lines = previewLines(preview)
     val fontStyle = if (italic) FontStyle.Italic else null
-    if (lines.none { it.isSubtask }) {
+    if (lines.none { it.isSubtask || it.details != null }) {
         val joined = lines.joinToString("\n") { it.text }
         Text(
             text = if (quoted) "\"$joined\"" else joined,
@@ -414,6 +423,14 @@ private fun DraftTaskLines(
                 textAlign = TextAlign.Start,
                 modifier = Modifier.padding(start = if (line.isSubtask) Spacing.l else 0.dp)
             )
+            line.details?.let { details ->
+                Text(
+                    text = details,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = if (line.isSubtask) Spacing.l else 0.dp)
+                )
+            }
         }
     }
 }
@@ -478,7 +495,7 @@ private fun confirmLabel(preview: VoiceInputState.Preview): String = when (previ
     VoiceIntent.COMPLETE -> "Mark done"
     VoiceIntent.DELETE -> "Delete task"
     VoiceIntent.RESCHEDULE -> "Reschedule"
-    VoiceIntent.QUERY -> "Close"
+    VoiceIntent.QUERY -> "Show answer"
     VoiceIntent.DAY_PLAN -> "Plan my day"
 }
 

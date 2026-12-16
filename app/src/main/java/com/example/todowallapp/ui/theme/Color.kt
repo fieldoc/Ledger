@@ -31,8 +31,6 @@ val UrgencyDueToday = Color(0xFFD9B376)         // Muted amber for due-today
 val UrgencyDueSoon = Color(0xFFB8A88A)          // Very subtle warmth for due-soon
 val UrgencyOverdueSubtle = Color(0xFF4A3818)    // Dark amber-brown background for overdue badges
 
-// STATES - Minimal, using only accent color variations
-val StateSubtle = AccentPrimary.copy(alpha = 0.15f)    // Very subtle backgrounds
 
 // STRUCTURE - Warm borders
 val BorderColor = Color(0xFF4A3F3B)           // Card border
@@ -67,8 +65,6 @@ val LightUrgencyDueToday = Color(0xFFB47A1E)
 val LightUrgencyDueSoon = Color(0xFF9A8B6B)
 val LightUrgencyOverdueSubtle = Color(0xFFF6E3C8)
 
-// LIGHT MODE STATES
-val LightStateSubtle = LightAccentPrimary.copy(alpha = 0.12f)
 
 // LIGHT MODE STRUCTURE
 val LightBorderColor = Color(0xFFD2C4BD)     // Quietly visible card edge on the F4EEEB page

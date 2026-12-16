@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: never built. Historical; see docs/claude/ for how it works now.
+
 # Firebase API Key Sync: Phone-to-Tablet
 
 **Date:** 2026-03-14

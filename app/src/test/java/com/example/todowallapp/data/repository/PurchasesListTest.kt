@@ -115,13 +115,26 @@ class PurchasesListTest {
         override suspend fun moveTask(
             taskListId: String,
             taskId: String,
-            previousTaskId: String?
+            previousTaskId: String?,
+            parentTaskId: String?
         ): Result<Task> = Result.success(Task(id = taskId, title = ""))
 
         override suspend fun updateTaskNotes(
             taskListId: String,
             taskId: String,
             notes: String
+        ): Result<Task> = Result.success(Task(id = taskId, title = ""))
+
+        override suspend fun updateTaskTitle(
+            taskListId: String,
+            taskId: String,
+            title: String
+        ): Result<Task> = Result.success(Task(id = taskId, title = title))
+
+        override suspend fun moveTaskToList(
+            fromListId: String,
+            taskId: String,
+            toListId: String
         ): Result<Task> = Result.success(Task(id = taskId, title = ""))
     }
 }
