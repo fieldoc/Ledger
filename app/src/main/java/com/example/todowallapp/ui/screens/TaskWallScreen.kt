@@ -126,7 +126,9 @@ import com.example.todowallapp.viewmodel.narrowTaskListsToMatches
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.planAddedMessage
+import com.example.todowallapp.capture.tasksIgnoringPurchaseSwitch
 import com.example.todowallapp.capture.visibleNewListOffer
+import com.example.todowallapp.capture.visiblePurchase
 import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.Job
@@ -164,6 +166,9 @@ internal fun TaskWallScreen(
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
     onToggleVoiceNewList: () -> Unit = {},
+    onToggleVoicePurchase: () -> Unit = {},
+    // The list a switched-off purchase would be saved in, named on the purchase row.
+    voiceDefaultListName: String? = null,
     onSaveAndPlanVoice: () -> Unit = {},
     // Day organizer (routed from unified voice)
     dayOrganizerState: DayOrganizerState = DayOrganizerState.Idle,
@@ -974,7 +979,7 @@ internal fun TaskWallScreen(
 
     // Reset voice preview focus when a new draft appears. Keyed on the draft's tasks, not the
     // whole state, so switching the "New list" row on or off leaves focus on that row.
-    val previewTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasks
+    val previewTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasksIgnoringPurchaseSwitch()
     LaunchedEffect(voiceState is VoiceInputState.Preview, previewTasks) {
         if (voiceState is VoiceInputState.Preview) {
             voicePreviewFocus = VOICE_FOCUS_CONFIRM
@@ -1127,7 +1132,8 @@ internal fun TaskWallScreen(
                                     hasNewListRow = voiceState.response.visibleNewListOffer() != null,
                                     canScrollDown = voiceDraftScrollState.canScrollForward,
                                     canScrollUp = voiceDraftScrollState.canScrollBackward,
-                                    hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope)
+                                    hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope),
+                                    hasPurchaseRow = voiceState.response.visiblePurchase() != null
                                 )
                                 when (turn) {
                                     is VoicePreviewTurn.Focus -> if (turn.row != voicePreviewFocus) {
@@ -1147,6 +1153,7 @@ internal fun TaskWallScreen(
                             Key.Enter, Key.NumPadEnter -> {
                                 when (voicePreviewFocus) {
                                     VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
+                                    VOICE_FOCUS_PURCHASE -> onToggleVoicePurchase()
                                     VOICE_FOCUS_SAVE_AND_PLAN -> onSaveAndPlanVoice()
                                     VOICE_FOCUS_CANCEL -> onCancelVoice()
                                     else -> onConfirmVoice(null)
@@ -1801,6 +1808,8 @@ internal fun TaskWallScreen(
             onRetryVoice = onRetryVoice,
             onDismissVoiceError = onDismissVoiceError,
             onToggleNewList = onToggleVoiceNewList,
+            onTogglePurchase = onToggleVoicePurchase,
+            defaultListName = voiceDefaultListName,
             calendarAvailable = hasCalendarScope,
             onSaveAndPlan = onSaveAndPlanVoice,
             draftScrollState = voiceDraftScrollState

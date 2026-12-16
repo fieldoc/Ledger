@@ -1271,6 +1271,11 @@ class TaskWallViewModel(
         voiceCaptureManager.toggleNewListOffer()
     }
 
+    /** Switches a spoken purchase between the Purchases list and an ordinary task. */
+    fun toggleVoicePurchase() {
+        voiceCaptureManager.togglePurchaseDestination()
+    }
+
     /** Clears the parsed command and returns the voice overlay to idle, after a command succeeded. */
     private fun finishVoiceCommand() {
         voiceParsingCoordinator.clearMetadata()

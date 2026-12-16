@@ -48,7 +48,12 @@ import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.subtaskFlags
+import com.example.todowallapp.capture.PurchaseCapture
+import com.example.todowallapp.capture.purchaseDraftTitle
+import com.example.todowallapp.capture.purchaseQuantityNote
 import com.example.todowallapp.capture.visibleNewListOffer
+import com.example.todowallapp.capture.visiblePurchase
+import com.example.todowallapp.data.model.PURCHASES_LIST_TITLE
 import com.example.todowallapp.capture.offersSaveAndPlan
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.data.model.TaskPriority
@@ -66,7 +71,8 @@ import java.time.LocalDate
  * button is highlighted.
  *
  * @param voicePreviewFocus which draft-card row is highlighted: [VOICE_FOCUS_CONFIRM],
- *   [VOICE_FOCUS_CANCEL] or [VOICE_FOCUS_NEW_LIST].
+ *   [VOICE_FOCUS_CANCEL], [VOICE_FOCUS_NEW_LIST], [VOICE_FOCUS_PURCHASE] or
+ *   [VOICE_FOCUS_SAVE_AND_PLAN].
  * @param voiceErrorFocus 0 highlights Retry, 1 highlights Dismiss on the error card.
  */
 @Composable
@@ -80,6 +86,10 @@ internal fun TaskWallVoiceOverlay(
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
     onToggleNewList: () -> Unit = {},
+    // The purchase row: a click switches a spoken purchase between the Purchases list and an
+    // ordinary task. [defaultListName] is the list the ordinary task would go to.
+    onTogglePurchase: () -> Unit = {},
+    defaultListName: String? = null,
     // False when the account has not granted calendar access: a timed item is then saved as a
     // task with the time in its title, and the card must say so. The "Save and plan my day" row
     // also needs it, because the wall's planner reads the calendar.
@@ -204,7 +214,7 @@ internal fun TaskWallVoiceOverlay(
                                         modifier = Modifier.padding(start = if (isSubtask) Spacing.xl else 0.dp)
                                     ) {
                                         Text(
-                                            task.title.ifBlank { response.rawTranscript },
+                                            task.purchaseDraftTitle().ifBlank { response.rawTranscript },
                                             style = if (isSubtask) {
                                                 MaterialTheme.typography.bodyLarge
                                             } else {
@@ -212,6 +222,14 @@ internal fun TaskWallVoiceOverlay(
                                             },
                                             color = colors.textPrimary
                                         )
+                                        task.purchaseQuantityNote()?.let { note ->
+                                            Spacer(modifier = Modifier.height(Spacing.xs))
+                                            Text(
+                                                note,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.textSecondary
+                                            )
+                                        }
                                         if (task.dueDate != null || task.preferredTime != null || task.startTime != null) {
                                             Spacer(modifier = Modifier.height(Spacing.xs))
                                             val dueParts = buildList {
@@ -299,6 +317,15 @@ internal fun TaskWallVoiceOverlay(
                                     offer = offer,
                                     focused = voicePreviewFocus == VOICE_FOCUS_NEW_LIST,
                                     onToggle = onToggleNewList
+                                )
+                            }
+                            response.visiblePurchase()?.let { purchase ->
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoicePurchaseRow(
+                                    purchase = purchase,
+                                    defaultListName = defaultListName,
+                                    focused = voicePreviewFocus == VOICE_FOCUS_PURCHASE,
+                                    onToggle = onTogglePurchase
                                 )
                             }
                             if (showsSaveAndPlanRow(response, calendarAvailable)) {
@@ -486,6 +513,7 @@ internal const val VOICE_FOCUS_CONFIRM = 0
 internal const val VOICE_FOCUS_CANCEL = 1
 internal const val VOICE_FOCUS_NEW_LIST = 2
 internal const val VOICE_FOCUS_SAVE_AND_PLAN = 3
+internal const val VOICE_FOCUS_PURCHASE = 4
 
 /**
  * Whether the wall's draft card shows "Save and plan my day": the shared rule
@@ -499,18 +527,20 @@ internal fun showsSaveAndPlanRow(
 
 /**
  * Where one encoder detent moves the draft-card focus. The order follows the card from top to
- * bottom: the "New list" row when there is one, the "Save and plan my day" row when there is
- * one, then Confirm, then Cancel. Focus stops at either end rather than wrapping. A focus that
+ * bottom: the "New list" row when there is one, the purchase row when there is one, the "Save and
+ * plan my day" row when there is one, then Confirm, then Cancel. Focus stops at either end rather than wrapping. A focus that
  * is no longer on the card goes to Confirm.
  */
 internal fun nextVoicePreviewFocus(
     current: Int,
     forward: Boolean,
     hasNewListRow: Boolean,
-    hasPlanRow: Boolean = false
+    hasPlanRow: Boolean = false,
+    hasPurchaseRow: Boolean = false
 ): Int {
     val order = buildList {
         if (hasNewListRow) add(VOICE_FOCUS_NEW_LIST)
+        if (hasPurchaseRow) add(VOICE_FOCUS_PURCHASE)
         if (hasPlanRow) add(VOICE_FOCUS_SAVE_AND_PLAN)
         add(VOICE_FOCUS_CONFIRM)
         add(VOICE_FOCUS_CANCEL)
@@ -539,16 +569,20 @@ internal fun voicePreviewTurn(
     hasNewListRow: Boolean,
     canScrollDown: Boolean,
     canScrollUp: Boolean,
-    hasPlanRow: Boolean = false
+    hasPlanRow: Boolean = false,
+    hasPurchaseRow: Boolean = false
 ): VoicePreviewTurn {
     if (forward && canScrollDown) return VoicePreviewTurn.ScrollDown
     val firstRow = when {
         hasNewListRow -> VOICE_FOCUS_NEW_LIST
+        hasPurchaseRow -> VOICE_FOCUS_PURCHASE
         hasPlanRow -> VOICE_FOCUS_SAVE_AND_PLAN
         else -> VOICE_FOCUS_CONFIRM
     }
     if (!forward && canScrollUp && current == firstRow) return VoicePreviewTurn.ScrollUp
-    return VoicePreviewTurn.Focus(nextVoicePreviewFocus(current, forward, hasNewListRow, hasPlanRow))
+    return VoicePreviewTurn.Focus(
+        nextVoicePreviewFocus(current, forward, hasNewListRow, hasPlanRow, hasPurchaseRow)
+    )
 }
 
 /**
@@ -583,6 +617,50 @@ internal fun VoiceSaveAndPlanRow(
         )
     }
 }
+
+/**
+ * Where a spoken purchase goes, as one row: "Goes to Purchases" while it is on, "Goes to Home as
+ * a task" (the default list's name) once switched off. A click (or tap) switches it. Focus uses
+ * the same tinted coral row as the "New list" row; when off, the text dims so the card reads as
+ * an ordinary task.
+ */
+@Composable
+internal fun VoicePurchaseRow(
+    purchase: PurchaseCapture,
+    defaultListName: String?,
+    focused: Boolean,
+    onToggle: () -> Unit
+) {
+    val colors = LocalWallColors.current
+    val shape = MaterialTheme.shapes.medium
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(if (focused) colors.accentPrimary.copy(alpha = 0.14f) else Color.Transparent)
+            .border(1.dp, if (focused) colors.accentPrimary else colors.borderColor, shape)
+            .clickable { onToggle() }
+            .padding(horizontal = Spacing.l, vertical = Spacing.m),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            purchaseRowLabel(purchase, defaultListName),
+            color = if (purchase.enabled) colors.textPrimary else colors.textSecondary,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** The purchase row's words: "Goes to Purchases", or "Goes to <list> as a task" when off. */
+internal fun purchaseRowLabel(purchase: PurchaseCapture, defaultListName: String?): String =
+    if (purchase.enabled) {
+        "Goes to $PURCHASES_LIST_TITLE"
+    } else {
+        defaultListName?.takeIf { it.isNotBlank() }?.let { "Goes to $it as a task" } ?: "Saved as a task"
+    }
 
 /**
  * "New list: Camping trip" with its On or Off state. A click (or tap) switches it. Focus uses

@@ -3,6 +3,7 @@ package com.example.todowallapp.capture
 import com.example.todowallapp.capture.DraftDestination.Calendar
 import com.example.todowallapp.capture.DraftDestination.ExistingList
 import com.example.todowallapp.capture.DraftDestination.NewList
+import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
@@ -122,5 +123,64 @@ class DraftDestinationsTest {
             draftDestinationLine(mapOf(0 to ExistingList("home", "Home"), 1 to NewList("Camping"), 2 to ExistingList("home", "Home")))
         )
         assertNull(draftDestinationLine(mapOf(0 to Calendar)))
+    }
+
+    // ---- spoken purchases ----
+
+    private val purchasesList = TaskListWithTasks(TaskList("purchases", "Purchases"))
+    private val withPurchases = listOf(home, errands, purchasesList)
+
+    private fun purchaseDraft(
+        existing: Boolean,
+        enabled: Boolean = true,
+    ): ParsedVoiceResponse {
+        val capture = detectPurchase("I need to buy 2 brake pads")!!.copy(enabled = enabled)
+        val refs = if (existing) listOf(ExistingListRef("purchases", "Purchases")) else emptyList()
+        return buildPurchaseDraft(capture, refs, "I need to buy 2 brake pads")
+    }
+
+    @Test
+    fun `a purchase that is on goes to the Purchases list`() {
+        val result = draftDestinations(purchaseDraft(existing = true), withPurchases, calendarAvailable = true)
+        assertEquals(ExistingList("purchases", "Purchases"), result[0])
+        assertEquals("Goes to Purchases", draftDestinationLine(result))
+    }
+
+    @Test
+    fun `a purchase that is on with no Purchases list goes to a new list called Purchases`() {
+        val result = draftDestinations(purchaseDraft(existing = false), lists, calendarAvailable = true)
+        assertEquals(NewList("Purchases"), result[0])
+        assertEquals("Goes to a new list, Purchases", draftDestinationLine(result))
+    }
+
+    @Test
+    fun `a purchase that is switched off goes where an ordinary task would`() {
+        val result = draftDestinations(
+            purchaseDraft(existing = true, enabled = false), withPurchases, calendarAvailable = true
+        )
+        assertEquals(ExistingList("home", "Home"), result[0])
+        assertEquals("Goes to Home", draftDestinationLine(result))
+
+        val noList = draftDestinations(
+            purchaseDraft(existing = false, enabled = false), lists, calendarAvailable = true
+        )
+        assertEquals(ExistingList("home", "Home"), noList[0])
+    }
+
+    @Test
+    fun `another list picked on the phone wins over a purchase that is on`() {
+        val result = draftDestinations(
+            purchaseDraft(existing = true), withPurchases, calendarAvailable = true, overrideListId = "errands"
+        )
+        assertEquals(ExistingList("errands", "Errands"), result[0])
+        assertEquals("Goes to Errands", draftDestinationLine(result))
+    }
+
+    @Test
+    fun `picking the Purchases list itself still reads as Purchases`() {
+        val result = draftDestinations(
+            purchaseDraft(existing = true), withPurchases, calendarAvailable = true, overrideListId = "purchases"
+        )
+        assertEquals("Goes to Purchases", draftDestinationLine(result))
     }
 }

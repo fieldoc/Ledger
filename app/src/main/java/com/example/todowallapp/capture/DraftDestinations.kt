@@ -4,6 +4,7 @@ import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.normalizeForMatching
 import com.example.todowallapp.data.model.TaskListWithTasks
+import com.example.todowallapp.data.repository.findPurchasesList
 
 /** Where one item of a voice draft will be saved, as the draft sheet names it. */
 sealed interface DraftDestination {
@@ -19,7 +20,10 @@ sealed interface DraftDestination {
  * 1. An add with a clock time goes on the calendar when it can be written.
  * 2. Otherwise the list picked on the sheet ([overrideListId]), then the list Claude matched,
  *    then a new list (Claude's own, or the "New list" offer while it is on), then the first list.
- * 3. A subtask goes where its parent is: an open task it was matched to, or the item of the
+ * 3. A spoken purchase (see [withPurchasesApplied]) goes to the Purchases list, or to a new list
+ *    called Purchases when there is none, unless its switch is off or another list was picked;
+ *    then it is an ordinary task and follows rule 2 like any other.
+ * 4. A subtask goes where its parent is: an open task it was matched to, or the item of the
  *    same draft it names.
  *
  * Complete, delete, move and the other intents act on a task already matched, so they get none.
@@ -37,7 +41,9 @@ fun draftDestinations(
     val default = lists.firstOrNull()?.taskList?.let { DraftDestination.ExistingList(it.id, it.title) }
     val openTasks = openTopLevelTasks(lists)
     // The same tasks the executor sees, with the "New list" offer folded in when it is on.
-    val tasks = response.withNewListOfferApplied().tasks
+    val tasks = response.withNewListOfferApplied()
+        .withPurchasesApplied(overrideListId, findPurchasesList(lists.map { it.taskList })?.id)
+        .tasks
 
     val own: List<DraftDestination?> = tasks.map { task ->
         when {

@@ -160,6 +160,21 @@ class VoiceParsingCoordinator(
             voiceCaptureManager.setError("Didn't catch that")
             return
         }
+
+        // Words that start with "buy", "pick up" or "order" are a purchase. The draft is made
+        // here in plain code, with no API key check and no Claude call, so it works offline.
+        // A reschedule retry is waiting for its own answer, so it never takes this path.
+        val purchase = if (rescheduleRetryContext == null) detectPurchase(normalizedText) else null
+        if (purchase != null) {
+            parseJob?.cancel()
+            // A draft is not a retryable failure: nothing stays stashed for retryLastParse().
+            lastTranscript = null
+            val draft = buildPurchaseDraft(purchase, listProvider(), normalizedText)
+            lastResponse = draft
+            voiceCaptureManager.showPreview(draft)
+            return
+        }
+
         lastTranscript = normalizedText
 
         parseJob?.cancel()

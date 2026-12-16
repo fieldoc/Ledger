@@ -56,6 +56,8 @@ import com.example.todowallapp.capture.draftDestinationLine
 import com.example.todowallapp.capture.draftDestinations
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.capture.subtaskFlags
+import com.example.todowallapp.capture.withPurchasesApplied
+import com.example.todowallapp.data.repository.findPurchasesList
 import com.example.todowallapp.capture.voiceRescheduleDateLabel
 import com.example.todowallapp.capture.offersSaveAndPlan
 import com.example.todowallapp.capture.visibleNewListOffer
@@ -191,6 +193,14 @@ fun PhoneVoiceBottomSheet(
                             )
                         } else {
                             val clarificationText = voiceState.clarification
+                            // What will really be saved: a purchase picked into another list is
+                            // an ordinary task, so the sheet shows its full sentence then.
+                            val shown = voiceState.copy(
+                                response = voiceState.response.withPurchasesApplied(
+                                    pickedListId,
+                                    findPurchasesList(taskLists.map { it.taskList })?.id
+                                )
+                            )
                             Surface(
                                 onClick = { if (canEdit) startEditing(voiceState) },
                                 enabled = canEdit,
@@ -211,7 +221,7 @@ fun PhoneVoiceBottomSheet(
                                             textAlign = TextAlign.Center
                                         )
                                         DraftTaskLines(
-                                            preview = voiceState,
+                                            preview = shown,
                                             style = MaterialTheme.typography.bodyMedium,
                                             childStyle = MaterialTheme.typography.bodyMedium,
                                             italic = true,
@@ -219,7 +229,7 @@ fun PhoneVoiceBottomSheet(
                                         )
                                     } else {
                                         DraftTaskLines(
-                                            preview = voiceState,
+                                            preview = shown,
                                             style = MaterialTheme.typography.titleLarge,
                                             childStyle = MaterialTheme.typography.titleMedium,
                                             italic = false,
@@ -353,7 +363,9 @@ private fun previewLines(preview: VoiceInputState.Preview): List<DraftLine> {
     val lines = preview.response.tasks.mapIndexedNotNull { index, task ->
         if (task.title.isBlank()) return@mapIndexedNotNull null
         // The time leads, so it is never the part a long title pushes off the line.
-        val text = task.timeLabel()?.let { "$it \u00B7 ${task.title}" } ?: task.title
+        val named = task.timeLabel()?.let { "$it \u00B7 ${task.title}" } ?: task.title
+        // A purchase going to the Purchases list shows the quantity that was heard.
+        val text = task.purchase?.takeIf { it.enabled }?.quantity?.let { "$named \u00D7 $it" } ?: named
         // A move shows where the task is going, so the tap on Reschedule is an informed one.
         val withDate = if (preview.response.intent == VoiceIntent.RESCHEDULE && task.dueDate != null) {
             "$text \u00B7 ${voiceRescheduleDateLabel(task.dueDate)}"

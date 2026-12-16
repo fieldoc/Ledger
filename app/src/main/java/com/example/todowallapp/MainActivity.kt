@@ -105,6 +105,7 @@ import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.viewmodel.UndoAction
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.defaultVoiceListTitle
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.voice.VoiceInputState
@@ -631,6 +632,8 @@ private fun WallModeContent(
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
                         onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
+                        onToggleVoicePurchase = viewModel::toggleVoicePurchase,
+                        voiceDefaultListName = defaultVoiceListTitle(uiState.allTaskLists, uiState.selectedTaskListId),
                         onSaveAndPlanVoice = viewModel::confirmVoiceTasksAndPlan,
                         dayOrganizerState = dayOrganizerState,
                         onAcceptDayPlan = { viewModel.acceptDayPlan() },
@@ -853,6 +856,8 @@ private fun WallModeContent(
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
                         onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
+                        onToggleVoicePurchase = viewModel::toggleVoicePurchase,
+                        voiceDefaultListName = defaultVoiceListTitle(uiState.allTaskLists, uiState.selectedTaskListId),
                         onSaveAndPlanVoice = viewModel::confirmVoiceTasksAndPlan,
                         voiceStateIdle = voiceState is VoiceInputState.Idle,
                         hasSeenPlanDayHint = hasSeenPlanDayHint,

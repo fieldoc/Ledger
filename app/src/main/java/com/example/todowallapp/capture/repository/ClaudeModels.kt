@@ -1,5 +1,6 @@
 package com.example.todowallapp.capture.repository
 
+import com.example.todowallapp.capture.PurchaseCapture
 import com.example.todowallapp.data.model.DayPlan
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskPriority
@@ -57,7 +58,14 @@ data class ParsedVoiceTaskItem(
      * an event, a project). Only a hint: [decideNewListOffer] decides whether it is offered,
      * and after that only the items of the offered group keep it, set to the offer's name.
      */
-    val suggestedListName: String? = null
+    val suggestedListName: String? = null,
+    /**
+     * Set when the words were a purchase ("buy brake pads"), found by plain code with no Claude
+     * call (see `detectPurchase`). While its switch is on the item goes to the Purchases list,
+     * unsorted; switched off, or with another list picked, it is saved as an ordinary task.
+     * Null for everything Claude parses.
+     */
+    val purchase: PurchaseCapture? = null
 ) {
     /** The spoken time as "4 pm" or "4:30 pm", or null when none was given. */
     fun timeLabel(): String? = startTime?.let { time ->

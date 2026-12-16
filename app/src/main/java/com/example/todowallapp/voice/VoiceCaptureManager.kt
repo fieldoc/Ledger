@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.withEditedTitles
 import com.example.todowallapp.capture.withNewListOfferToggled
+import com.example.todowallapp.capture.withPurchaseToggled
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
 import java.time.LocalDate
@@ -508,6 +509,16 @@ class VoiceCaptureManager(private val context: Context) {
     fun toggleNewListOffer() {
         val preview = _state.value as? VoiceInputState.Preview ?: return
         val toggled = preview.response.withNewListOfferToggled()
+        if (toggled != preview.response) _state.value = VoiceInputState.Preview(response = toggled)
+    }
+
+    /**
+     * Switches a purchase draft between the Purchases list and an ordinary task in the default
+     * list. Does nothing unless a draft holding a purchase is showing.
+     */
+    fun togglePurchaseDestination() {
+        val preview = _state.value as? VoiceInputState.Preview ?: return
+        val toggled = preview.response.withPurchaseToggled()
         if (toggled != preview.response) _state.value = VoiceInputState.Preview(response = toggled)
     }
 
