@@ -380,6 +380,30 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
+    fun `a new list named Ledger log is never created and the task goes to the default list`() = runTest {
+        val outcome = executor.add(
+            response(VoiceIntent.ADD, item("Milk", newListName = " ledger LOG ")),
+            options()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertTrue(tasks.createdLists.isEmpty())
+        assertEquals(listOf("default" to "Milk"), tasks.createdTasks.map { it.listId to it.title })
+    }
+
+    @Test
+    fun `an amend naming Ledger log creates no list and saves to the default list`() = runTest {
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Milk", newListName = "Ledger log")),
+            options()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertTrue(tasks.createdLists.isEmpty())
+        assertEquals(listOf("default"), tasks.createdTasks.map { it.listId })
+    }
+
+    @Test
     fun `amend with nothing usable makes no calls`() = runTest {
         assertEquals(VoiceOutcome.NothingToDo, executor.amend(response(VoiceIntent.AMEND), options()))
         assertEquals(

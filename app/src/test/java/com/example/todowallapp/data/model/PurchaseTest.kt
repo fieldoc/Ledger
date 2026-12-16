@@ -67,4 +67,39 @@ class PurchaseTest {
         assertFalse(info.ordered)
         assertEquals(PurchaseInfo.EMPTY, info)
     }
+
+    // ── Ledger log list name ────────────────────────────────────────────────
+
+    @Test
+    fun `the Ledger log list name matches ignoring case and surrounding spaces`() {
+        assertTrue(isLedgerLogListTitle("Ledger log"))
+        assertTrue(isLedgerLogListTitle("ledger LOG "))
+        assertTrue(isLedgerLogListTitle("  LEDGER LOG\n"))
+        assertTrue(TaskList(id = "a", title = " ledger log ").isLedgerLogList())
+        assertEquals("Ledger log", LEDGER_LOG_LIST_TITLE)
+    }
+
+    @Test
+    fun `other names do not match the Ledger log list`() {
+        assertFalse(isLedgerLogListTitle(null))
+        assertFalse(isLedgerLogListTitle(""))
+        assertFalse(isLedgerLogListTitle("Ledger"))
+        assertFalse(isLedgerLogListTitle("Ledger logs"))
+        assertFalse(isLedgerLogListTitle("My Ledger log"))
+        assertFalse(isLedgerLogListTitle("Ledgerlog"))
+        assertFalse(TaskList(id = "a", title = "Purchases").isLedgerLogList())
+    }
+
+    @Test
+    fun `the list filter drops a list called ledger LOG with a trailing space and keeps the rest`() {
+        val lists = listOf(
+            TaskList("home", "Home"),
+            TaskList("log", "ledger LOG "),
+            TaskList("purchases", "Purchases"),
+            TaskList("ledger", "Ledger")
+        )
+
+        assertEquals(listOf("home", "purchases", "ledger"), lists.withoutLedgerLog().map { it.id })
+        assertEquals(emptyList<TaskList>(), emptyList<TaskList>().withoutLedgerLog())
+    }
 }

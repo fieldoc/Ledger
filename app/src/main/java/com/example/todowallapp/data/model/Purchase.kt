@@ -13,6 +13,22 @@ fun isPurchasesListTitle(title: String?): Boolean =
 /** True when this list is the Purchases list (see [isPurchasesListTitle]). */
 fun TaskList.isPurchasesList(): Boolean = isPurchasesListTitle(title)
 
+/**
+ * The title of the Google Tasks list where the nightly sorting job writes its log, one completed
+ * task per night. The app never shows this list: only the phone's nightly sorting screen reads it.
+ */
+const val LEDGER_LOG_LIST_TITLE = "Ledger log"
+
+/** True when [title] names the log list. Capital letters and spaces around the name do not matter. */
+fun isLedgerLogListTitle(title: String?): Boolean =
+    title != null && title.trim().equals(LEDGER_LOG_LIST_TITLE, ignoreCase = true)
+
+/** True when this list is the nightly job's log list (see [isLedgerLogListTitle]). */
+fun TaskList.isLedgerLogList(): Boolean = isLedgerLogListTitle(title)
+
+/** These lists without the nightly job's log list, which no screen, picker or voice command may use. */
+fun List<TaskList>.withoutLedgerLog(): List<TaskList> = filterNot { it.isLedgerLogList() }
+
 /** Whether a purchase has to be bought or is only wanted. A purchase with no mark is a need. */
 enum class PurchaseKind { NEED, WISH }
 

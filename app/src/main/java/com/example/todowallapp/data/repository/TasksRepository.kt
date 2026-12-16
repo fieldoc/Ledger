@@ -20,7 +20,18 @@ interface TasksRepository {
     /** Points the repository at the account whose tasks it reads and writes. */
     fun initialize(account: Account?)
 
+    /**
+     * The user's task lists as the app may show and use them. The nightly job's "Ledger log" list
+     * is never in this answer: only [getLedgerLogTasks] reads it.
+     */
     suspend fun getTaskLists(): Result<List<TaskList>>
+
+    /**
+     * Every task of the "Ledger log" list, completed and hidden ones included, with the notes as
+     * written. An empty list when there is no such list yet. Only the phone's nightly sorting
+     * screen calls this. The default answers empty, for fakes that do not care about the log.
+     */
+    suspend fun getLedgerLogTasks(): Result<List<Task>> = Result.success(emptyList())
 
     suspend fun getTasks(taskListId: String): Result<List<Task>>
 
@@ -45,6 +56,7 @@ interface TasksRepository {
 
     suspend fun deleteTask(taskListId: String, taskId: String): Result<Unit>
 
+    /** Makes a new list. A list named "Ledger log" is refused: that name belongs to the nightly job. */
     suspend fun createTaskList(title: String): Result<TaskList>
 
     suspend fun createTask(

@@ -54,6 +54,7 @@ import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.TaskUrgency
 import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.withoutLedgerLog
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.data.model.RecurrenceRule
@@ -651,7 +652,8 @@ class TaskWallViewModel(
      */
     private suspend fun loadTaskLists(preferredTaskListId: String? = null): Boolean {
         val changeMark = inFlightChanges.mark()
-        val result = tasksRepository.getTaskLists()
+        // The repository already leaves out the nightly job's log list; this keeps it out whatever repository is behind.
+        val result = tasksRepository.getTaskLists().map { it.withoutLedgerLog() }
 
         return result.fold(
             onSuccess = { taskLists ->

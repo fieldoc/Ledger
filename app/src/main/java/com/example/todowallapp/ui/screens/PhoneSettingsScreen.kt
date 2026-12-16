@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import com.example.todowallapp.data.model.EnergyProfile
+import com.example.todowallapp.data.model.NightlyMove
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.ui.components.CollapsibleSection
 import com.example.todowallapp.ui.components.ConfirmDialog
@@ -50,6 +53,7 @@ import com.example.todowallapp.ui.components.rememberPhoneTimeFormat
 import java.time.LocalTime
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.util.currentBuildLabel
+import com.example.todowallapp.viewmodel.NightlyLogUiState
 
 private val PHONE_SYNC_INTERVAL_CHOICES = listOf(1, 2, 5, 10, 15, 30)
 
@@ -88,7 +92,12 @@ fun PhoneSettingsScreen(
     onSwitchMode: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
-    accountEmail: String? = null
+    accountEmail: String? = null,
+    nightlyLog: NightlyLogUiState = NightlyLogUiState(),
+    onOpenNightlyLog: () -> Unit = {},
+    onRetryNightlyLog: () -> Unit = {},
+    onPutBackNightlyMove: (entryId: String, move: NightlyMove) -> Unit = { _, _ -> },
+    onNightlyMessageShown: () -> Unit = {}
 ) {
     val gutter = Modifier.padding(horizontal = Spacing.gutter)
     val rowPadding = Modifier.padding(horizontal = Spacing.l)
@@ -97,12 +106,29 @@ fun PhoneSettingsScreen(
     var keyInput by remember { mutableStateOf("") }
     var confirmSignOut by remember { mutableStateOf(false) }
 
+    val scrollState = rememberScrollState()
+
+    // The nightly sorting log is a page of its own inside Settings; Back returns to the list of settings.
+    var showNightlyLog by remember { mutableStateOf(false) }
+    if (showNightlyLog) {
+        BackHandler { showNightlyLog = false }
+        NightlyLogScreen(
+            state = nightlyLog,
+            onBack = { showNightlyLog = false },
+            onRetry = onRetryNightlyLog,
+            onPutBack = onPutBackNightlyMove,
+            onMessageShown = onNightlyMessageShown,
+            modifier = modifier
+        )
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .imePadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
     ) {
         Column(gutter) { ScreenTitle("Settings") }
 
@@ -226,6 +252,35 @@ fun PhoneSettingsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Nightly sorting log (phone only: never on the wall)
+        SectionHeader("Purchases", gutter)
+        Grouped {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) {
+                        onOpenNightlyLog()
+                        showNightlyLog = true
+                    }
+                    .padding(Spacing.l),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Nightly sorting", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = "What the nightly job filed and moved, with a way to put a move back.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

@@ -4,6 +4,7 @@ import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.normalizeForMatching
 import com.example.todowallapp.data.model.TaskListWithTasks
+import com.example.todowallapp.data.model.isLedgerLogListTitle
 import com.example.todowallapp.data.repository.findPurchasesList
 
 /** Where one item of a voice draft will be saved, as the draft sheet names it. */
@@ -52,7 +53,7 @@ fun draftDestinations(
                 DraftDestination.Calendar
             else -> known(overrideListId)
                 ?: known(task.targetListId)
-                ?: task.newListName?.takeIf { it.isNotBlank() }?.let { DraftDestination.NewList(it.trim()) }
+                ?: task.newListName?.takeIf { it.isNotBlank() && !isLedgerLogListTitle(it) }?.let { DraftDestination.NewList(it.trim()) }
                 ?: default
         }
     }

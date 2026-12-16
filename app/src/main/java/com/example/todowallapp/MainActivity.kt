@@ -109,6 +109,7 @@ import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.LedgerTheme
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.example.todowallapp.viewmodel.PhoneCaptureUiState
+import com.example.todowallapp.viewmodel.NightlyLogViewModel
 import com.example.todowallapp.viewmodel.PhoneCaptureViewModel
 import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.data.model.ThemeMode
@@ -1087,6 +1088,9 @@ private fun PhoneModeContent(
     onSignInExpired: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    // Only the phone has the nightly sorting log, so only phone mode makes its ViewModel.
+    val nightlyLogViewModel: NightlyLogViewModel = viewModel(factory = NightlyLogViewModel.Factory)
+    val nightlyLogState by nightlyLogViewModel.uiState.collectAsStateWithLifecycle()
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -1231,7 +1235,15 @@ private fun PhoneModeContent(
                     onSwitchMode = onSwitchMode,
                     onSignOut = onSignOut,
                     modifier = settingsModifier,
-                    accountEmail = accountEmail
+                    accountEmail = accountEmail,
+                    nightlyLog = nightlyLogState,
+                    onOpenNightlyLog = nightlyLogViewModel::open,
+                    onRetryNightlyLog = nightlyLogViewModel::retry,
+                    onPutBackNightlyMove = { entryId, move ->
+                        // A put-back moves a task between lists, so the phone reads its lists again.
+                        nightlyLogViewModel.putBack(entryId, move) { phoneViewModel.refreshTaskListsWithIndicator() }
+                    },
+                    onNightlyMessageShown = nightlyLogViewModel::messageShown
                 )
             }
         )

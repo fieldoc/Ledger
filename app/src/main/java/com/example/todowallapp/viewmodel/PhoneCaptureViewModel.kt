@@ -52,6 +52,7 @@ import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.isPurchasesList
 import com.example.todowallapp.data.model.notesWithPurchaseOrdered
 import com.example.todowallapp.data.model.sortTasksForDisplay
+import com.example.todowallapp.data.model.withoutLedgerLog
 import com.example.todowallapp.data.repository.FlushStop
 import com.example.todowallapp.data.repository.PurchaseTickFlusher
 import com.example.todowallapp.data.repository.PurchaseTickQueue
@@ -1890,7 +1891,8 @@ class PhoneCaptureViewModel(
             val hadPurchases = _uiState.value.taskLists.any { it.taskList.isPurchasesList() }
             // The saved Purchases list is only needed when there is none on screen yet.
             val cached = if (hadPurchases) null else withContext(Dispatchers.IO) { purchasesCache.read() }
-            val lists = tasksRepository.getTaskLists().getOrElse { error ->
+            // The repository already leaves out the nightly job's log list; this keeps it out whatever repository is behind.
+            val lists = tasksRepository.getTaskLists().map { it.withoutLedgerLog() }.getOrElse { error ->
                 // Nothing could be read at all. Show the saved Purchases list if there is one.
                 if (cached == null) throw error
                 if (!loadGate.isLatest(ticket)) return@suspendRunCatching null

@@ -8,6 +8,7 @@ import com.example.todowallapp.data.model.PurchaseInfo
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.model.isLedgerLogListTitle
 import com.example.todowallapp.data.model.isPurchasesListTitle
 import com.example.todowallapp.data.repository.findPurchasesList
 import com.example.todowallapp.data.repository.CalendarRepository
@@ -258,7 +259,8 @@ class VoiceCommandExecutor(
 
             val chosenListId = options.resolveKnownListId(options.overrideListId)
                 ?: options.resolveKnownListId(task.targetListId)
-                ?: task.newListName?.takeIf { it.isNotBlank() }?.let { name ->
+                // "Ledger log" belongs to the nightly job: said aloud, it means the default list.
+                ?: task.newListName?.takeIf { it.isNotBlank() && !isLedgerLogListTitle(it) }?.let { name ->
                     createdLists[name] ?: existingPurchasesListId(name)?.also { createdLists[name] = it }
                     ?: tasks.createTaskList(name).fold(
                         onSuccess = { created ->
@@ -386,7 +388,7 @@ class VoiceCommandExecutor(
         }
         val listId = options.resolveKnownListId(options.overrideListId)
             ?: options.resolveKnownListId(task.targetListId)
-            ?: task.newListName?.let { name -> tasks.createTaskList(name).getOrNull()?.id }
+            ?: task.newListName?.takeIf { !isLedgerLogListTitle(it) }?.let { name -> tasks.createTaskList(name).getOrNull()?.id }
             ?: options.defaultListId
             ?: return VoiceOutcome.NothingToDo
         return createTask(listId, task, task.parentTaskId)
