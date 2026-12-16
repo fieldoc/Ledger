@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,9 +39,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -111,6 +117,7 @@ import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -381,6 +388,7 @@ fun TaskWallApp(
                         WallModeContent(
                             viewModel = wallViewModel,
                             voiceState = wallVoiceState,
+                            voiceAmplitude = wallViewModel.voiceAmplitude,
                             weatherKeyStore = weatherKeyStore,
                             weatherRepository = weatherRepository,
                             onSwitchMode = { scope.launch { modeRepository.setModePreference(null) } },
@@ -433,6 +441,7 @@ fun TaskWallApp(
 private fun WallModeContent(
     viewModel: TaskWallViewModel,
     voiceState: VoiceInputState,
+    voiceAmplitude: StateFlow<Float>,
     weatherKeyStore: WeatherKeyStore,
     weatherRepository: WeatherRepository,
     onSwitchMode: () -> Unit,
@@ -484,9 +493,13 @@ private fun WallModeContent(
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
-    val selectedViewKey by remember(pagerState.currentPage) {
+    // Read only inside the page content below, so a page flip halfway through the slide does not
+    // recompose this whole function.
+    val selectedViewKey by remember {
         derivedStateOf { if (pagerState.currentPage == 0) "tasks" else "calendar" }
     }
+    val currentPageProvider = remember(pagerState) { { pagerState.currentPage } }
+    val settledPageProvider = remember(pagerState) { { pagerState.settledPage } }
     // The wall's clock, checked twice a minute. `today` and `currentHour` are read through
     // derivedStateOf, so the screen redraws only when the date or the hour really changes.
     var wallNow by remember { mutableStateOf(LocalDateTime.now()) }
@@ -501,6 +514,9 @@ private fun WallModeContent(
     var promotionFocusRow by remember { mutableIntStateOf(0) }
     var promotionIsAdjusting by remember { mutableStateOf(false) }
     var calendarSlotAnchor by remember { mutableStateOf<LocalDateTime?>(null) }
+    // Set when a task's scheduled slot opens the calendar, so the snap to today on arrival
+    // leaves that day in place.
+    val keepCalendarDateOnArrival = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     // The wall's one idle state (quiet and sleep tiers), for both pages. It lives here, outside
     // the pager, because the pager only composes the page in front: it used to live inside the
     // tasks page, so its timer stopped whenever the calendar was in front and the calendar never
@@ -544,15 +560,20 @@ private fun WallModeContent(
     }
 
     // A page change restarts the idle timer once (the first composition is not a change).
-    LaunchedEffect(pagerState.currentPage) {
-        wallIdle.onPageShown(pagerState.currentPage, System.currentTimeMillis())
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }.collect { page ->
+            wallIdle.onPageShown(page, System.currentTimeMillis())
+        }
     }
 
     // The undo toast is drawn only on the tasks page. A completion made from the calendar page
     // must not leave an undo waiting that the next click on the tasks page would trigger unseen,
-    // so changing page closes it.
-    LaunchedEffect(pagerState.currentPage) {
-        viewModel.dismissUndo()
+    // so changing page closes it. Runs as the slide starts (not at its halfway point), so it
+    // neither lands mid-animation nor leaves the undo live while the slide is under way.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.targetPage }.collect {
+            viewModel.dismissUndo()
+        }
     }
 
     LaunchedEffect(uiState.promotionDraft?.task?.id) {
@@ -591,6 +612,22 @@ private fun WallModeContent(
         }
     }
 
+    // The page colour below covers the whole window, so the window's own black background is a
+    // second full-screen fill under it (2x overdraw on this tablet). It goes once Compose has
+    // drawn its first frame, and comes back if the wall content leaves.
+    val hostWindow = LocalActivity.current?.window
+    LaunchedEffect(hostWindow) {
+        if (hostWindow == null) return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        hostWindow.setBackgroundDrawable(null)
+    }
+    DisposableEffect(hostWindow) {
+        onDispose {
+            hostWindow?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -618,6 +655,7 @@ private fun WallModeContent(
                             scope.launch {
                                 if (scheduledAt != null) {
                                     calendarSlotAnchor = scheduledAt
+                                    keepCalendarDateOnArrival.set(true)
                                     viewModel.selectCalendarDate(scheduledAt.toLocalDate())
                                 }
                                 pagerState.animateScrollToPage(1)
@@ -625,6 +663,8 @@ private fun WallModeContent(
                         },
                         onSelectTaskList = viewModel::selectTaskList,
                         voiceState = voiceState,
+                        voiceAmplitude = voiceAmplitude,
+                        hostPaintsPageColour = true,
                         onStartUnifiedVoice = viewModel::startUnifiedVoiceCapture,
                         onStopVoice = viewModel::stopVoiceInput,
                         onRetryVoice = viewModel::retryVoiceParse,
@@ -703,7 +743,13 @@ private fun WallModeContent(
                         isSearchActive = uiState.isSearchActive,
                         searchQuery = uiState.searchQuery,
                         activeFilters = uiState.activeFilters,
-                        filteredTasks = viewModel.getFilteredTasks(),
+                        filteredTasks = remember(
+                            today,
+                            uiState.allTaskLists,
+                            uiState.isSearchActive,
+                            uiState.searchQuery,
+                            uiState.activeFilters
+                        ) { viewModel.getFilteredTasks() },
                         reorderModeTaskId = uiState.reorderModeTaskId,
                         onToggleFilter = viewModel::toggleFilter,
                         onSetSearchQuery = viewModel::setSearchQuery,
@@ -784,8 +830,8 @@ private fun WallModeContent(
                         isOnline = isOnline,
                         lastSyncTime = uiState.lastSyncTime,
                         lastSyncSuccess = uiState.lastSyncSuccess,
-                        currentPage = pagerState.currentPage,
-                        settledPage = pagerState.settledPage,
+                        currentPage = currentPageProvider,
+                        settledPage = settledPageProvider,
                         onSwitchPage = { pageIndex -> scope.launch { pagerState.animateScrollToPage(pageIndex) } },
                         onSelectDate = viewModel::selectCalendarDate,
                         onSelectCalendar = viewModel::selectCalendar,
@@ -850,6 +896,8 @@ private fun WallModeContent(
                         onDayOrganizerFocusChange = { index -> viewModel.setDayOrganizerFocus(index) },
                         // Unified voice (task voice from calendar)
                         voiceState = voiceState,
+                        voiceAmplitude = voiceAmplitude,
+                        hostPaintsPageColour = true,
                         onStartUnifiedVoice = viewModel::startUnifiedVoiceCapture,
                         onStopVoice = viewModel::stopVoiceInput,
                         onRetryVoice = viewModel::retryVoiceParse,
@@ -884,12 +932,28 @@ private fun WallModeContent(
             }
         }
 
-        LaunchedEffect(pagerState.currentPage, uiState.hasCalendarScope) {
-            if (pagerState.currentPage == 1 && uiState.hasCalendarScope) {
-                // Always snap back to today every time the calendar tab is entered. The view is
-                // not touched here: it only changes when the user changes it. (This used to force
-                // Month whenever this composable started over, which undid a chosen Week.)
-                viewModel.selectCalendarDate(LocalDate.now())
+        val calendarScopeGranted = uiState.hasCalendarScope
+        LaunchedEffect(pagerState, calendarScopeGranted) {
+            if (!calendarScopeGranted) return@LaunchedEffect
+            // Snap back to today every time the calendar tab is entered, unless a task's scheduled
+            // slot opened it. The date is picked as the slide starts, before the calendar page is
+            // first drawn, so it arrives already on today; the events are fetched once the slide
+            // has finished, so the loading state doesn't redraw the page mid-animation. The view
+            // is not touched here: it only changes when the user changes it. (This used to force
+            // Month whenever this composable started over, which undid a chosen Week.)
+            launch {
+                snapshotFlow { pagerState.targetPage }.collect { page ->
+                    if (page == 1) {
+                        if (!keepCalendarDateOnArrival.getAndSet(false)) {
+                            viewModel.selectCalendarDate(LocalDate.now(), reload = false)
+                        }
+                    } else {
+                        keepCalendarDateOnArrival.set(false)
+                    }
+                }
+            }
+            snapshotFlow { pagerState.settledPage }.collect { page ->
+                if (page == 1) viewModel.reloadCalendarRange()
             }
         }
 
@@ -914,9 +978,8 @@ private fun WallModeContent(
         val inSleepSchedule = isInSleepSchedule(sleepStartHour, sleepEndHour, currentHour)
         // The quiet and sleep tiers belong to the whole wall, so the dots follow them on both pages.
         if (!inSleepSchedule && !wallAsleep) {
-            PageIndicator(
-                pageCount = 2,
-                currentPage = pagerState.currentPage,
+            WallPageIndicator(
+                pagerState = pagerState,
                 dimmed = wallAmbientDimmed,
                 onPageSelected = { page ->
                     scope.launch { pagerState.animateScrollToPage(page) }
@@ -933,51 +996,12 @@ private fun WallModeContent(
         // tasks page exactly: that page fades its content to 0.42 (dark) or 0.8 (light) over the
         // page colour, which is the same as page colour laid over the calendar at 0.58 or 0.2.
         // Sleep is true black, as on the tasks page (design decision 9).
-        val calendarVeilColor by animateColorAsState(
-            targetValue = if (wallAsleep) Color.Black else LocalWallColors.current.surfaceBackground,
-            animationSpec = tween(durationMillis = 1000),
-            label = "calendarVeilColor"
+        CalendarVeilLayer(
+            pagerState = pagerState,
+            tier = wallIdle.tier,
+            asleep = wallAsleep,
+            onWake = { resetWallIdle(WallIdleReset.CALENDAR_TOUCH) }
         )
-        val calendarVeilShown = WallIdleRules.showsCalendarVeil(wallIdle.tier, pagerState.currentPage)
-        val calendarVeilAlpha by animateFloatAsState(
-            targetValue = when {
-                !calendarVeilShown -> 0f
-                wallAsleep -> 1f
-                LocalWallColors.current.isDark -> 0.58f
-                else -> 0.2f
-            },
-            animationSpec = tween(durationMillis = 1000),
-            label = "calendarVeilAlpha"
-        )
-        if (calendarVeilAlpha > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(calendarVeilColor.copy(alpha = calendarVeilAlpha))
-            )
-        }
-
-        // Tap-to-wake over the dimmed calendar page, covering the page dots too: the first touch
-        // only wakes, as on the tasks page (which has its own overlay). Keys are handled by the
-        // wrapper around CalendarScreen, under the same condition, so input is swallowed only
-        // while the veil above shows it.
-        if (calendarVeilShown) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                event.changes.forEach { it.consume() }
-                                if (event.type == PointerEventType.Press) {
-                                    resetWallIdle(WallIdleReset.CALENDAR_TOUCH)
-                                }
-                            }
-                        }
-                    }
-            )
-        }
 
         // The owner's photos, over whichever page is in front, only on the quiet daytime screen.
         // The layer draws and nothing else: it takes no key and no touch, and the wake rules above
@@ -1186,6 +1210,8 @@ private fun PhoneModeContent(
         )
     }
 
+    // Read only inside the waveform's draw, so the level does not recompose this screen.
+    val phoneAmplitude = phoneViewModel.voiceAmplitude.collectAsStateWithLifecycle()
     PhoneVoiceBottomSheet(
         visible = phoneUiState.showVoiceSheet,
         voiceState = phoneVoiceState,
@@ -1198,7 +1224,7 @@ private fun PhoneModeContent(
         onDismissError = phoneViewModel::dismissVoiceError,
         calendarAvailable = calendarAvailable,
         onRequestCalendarAccess = onRequestCalendarAccess,
-        amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f,
+        amplitudeLevel = { phoneAmplitude.value },
         onToggleNewList = phoneViewModel::toggleVoiceNewListOffer,
         onConfirmAndPlan = { listId -> phoneViewModel.confirmVoiceTasksAndPlan(listId) },
         taskLists = phoneUiState.taskLists,
@@ -1226,6 +1252,85 @@ private fun PhoneModeContent(
         onPlanAnyway = phoneViewModel::planDayAnyway,
         onCancel = phoneViewModel::cancelDayPlan,
         onCancelListening = phoneViewModel::cancelDayPlanListening,
-        amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
+        amplitudeLevel = { phoneAmplitude.value }
     )
+}
+
+/** The two page dots. Reads the pager's page here, so a page flip recomposes only the dots. */
+@Composable
+private fun WallPageIndicator(
+    pagerState: PagerState,
+    dimmed: Boolean,
+    onPageSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    PageIndicator(
+        pageCount = 2,
+        currentPage = pagerState.currentPage,
+        dimmed = dimmed,
+        onPageSelected = onPageSelected,
+        modifier = modifier
+    )
+}
+
+/**
+ * The dim veil over the calendar page, and the tap-to-wake layer that goes with it. The animated
+ * colour and strength are read when the veil is drawn, so the one-second fade redraws one box
+ * and does not recompose the page host. One fill, so it needs no offscreen layer.
+ */
+@Composable
+private fun CalendarVeilLayer(
+    pagerState: PagerState,
+    tier: AmbientTier,
+    asleep: Boolean,
+    onWake: () -> Unit
+) {
+    val wallColors = LocalWallColors.current
+    val veilColor = animateColorAsState(
+        targetValue = if (asleep) Color.Black else wallColors.surfaceBackground,
+        animationSpec = tween(durationMillis = 1000),
+        label = "calendarVeilColor"
+    )
+    val veilShown = WallIdleRules.showsCalendarVeil(tier, pagerState.currentPage)
+    val veilAlpha = animateFloatAsState(
+        targetValue = when {
+            !veilShown -> 0f
+            asleep -> 1f
+            wallColors.isDark -> 0.58f
+            else -> 0.2f
+        },
+        animationSpec = tween(durationMillis = 1000),
+        label = "calendarVeilAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val alpha = veilAlpha.value
+                if (alpha > 0f) drawRect(veilColor.value.copy(alpha = alpha))
+            }
+    )
+
+    // Tap-to-wake over the dimmed calendar page, covering the page dots too: the first touch
+    // only wakes, as on the tasks page (which has its own overlay). Keys are handled by the
+    // wrapper around CalendarScreen, under the same condition, so input is swallowed only
+    // while the veil above shows it.
+    if (veilShown) {
+        val currentOnWake by rememberUpdatedState(onWake)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                            if (event.type == PointerEventType.Press) {
+                                currentOnWake()
+                            }
+                        }
+                    }
+                }
+        )
+    }
 }

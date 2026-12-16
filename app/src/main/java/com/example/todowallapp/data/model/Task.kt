@@ -80,8 +80,27 @@ fun taskDisplayComparator(today: LocalDate = LocalDate.now()): Comparator<Task> 
         .thenByDescending { it.updatedAt }
 }
 
+/** One task with its sort keys worked out once, so comparing two tasks allocates nothing. */
+private class SortEntry(val task: Task, today: LocalDate) {
+    val completed = task.isCompleted
+    val urgencyRank = urgencySortRank(task.getUrgencyLevel(today))
+    val priorityRank = prioritySortRank(task.priority)
+    val dueDate: LocalDate = task.dueDate ?: LocalDate.MAX
+    val position: String = task.position.ifBlank { "~" }
+    val updatedAt = task.updatedAt
+}
+
+private val SORT_ENTRY_ORDER: Comparator<SortEntry> = compareBy<SortEntry> { it.completed }
+    .thenBy { it.urgencyRank }
+    .thenBy { it.priorityRank }
+    .thenBy { it.dueDate }
+    .thenBy { it.position }
+    .thenByDescending { it.updatedAt }
+
+/** Same order as [taskDisplayComparator], but each task's keys are computed once, not per comparison. */
 fun sortTasksForDisplay(tasks: List<Task>, today: LocalDate = LocalDate.now()): List<Task> {
-    return tasks.sortedWith(taskDisplayComparator(today))
+    if (tasks.size < 2) return tasks.toList()
+    return tasks.map { SortEntry(it, today) }.sortedWith(SORT_ENTRY_ORDER).map { it.task }
 }
 
 /**

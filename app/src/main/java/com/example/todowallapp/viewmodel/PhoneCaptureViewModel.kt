@@ -159,6 +159,7 @@ class PhoneCaptureViewModel(
     val uiState: StateFlow<PhoneCaptureUiState> = _uiState.asStateFlow()
 
     val voiceState: StateFlow<VoiceInputState> = voiceCaptureManager.state
+    val voiceAmplitude: StateFlow<Float> = voiceCaptureManager.amplitude
 
     val isOnline: StateFlow<Boolean> = connectivityMonitor.isOnline
 

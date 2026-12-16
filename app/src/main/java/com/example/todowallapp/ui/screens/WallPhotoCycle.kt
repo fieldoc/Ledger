@@ -1,8 +1,10 @@
 package com.example.todowallapp.ui.screens
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 // The daytime photo slideshow on the wall's quiet screen (design spec #9). Everything here is free
@@ -13,6 +15,12 @@ import kotlin.random.Random
 
 /** How long the dim task list stays up between photos. */
 internal const val WALL_PHOTO_TASKS_MS = 180_000L
+
+/**
+ * How long the first photo of a quiet spell waits before it starts decoding, so the decode does
+ * not land while the page is dimming. The next photo is not needed for [WALL_PHOTO_TASKS_MS] anyway.
+ */
+internal const val WALL_PHOTO_FIRST_LOAD_DELAY_MS = 2_000L
 
 /** How long the cross-fade from the task list to a photo takes. */
 internal const val WALL_PHOTO_FADE_IN_MS = 5_000
@@ -161,6 +169,17 @@ internal interface PhotoStage<T : Any> {
 
     /** Fades the photo layer to [target] opacity (0 to 1) over [durationMs], and returns when done. */
     suspend fun fadeTo(target: Float, durationMs: Int)
+
+    /**
+     * Gets a loaded [frame] ready to show, just before it is set, using whatever is true at that
+     * moment (the theme and screen may have changed since it loaded). Returns false when it cannot
+     * be shown, and the cycle then skips it. It may be cancelled, in which case the cycle calls
+     * [discard] first.
+     */
+    suspend fun prepare(frame: T): Boolean = true
+
+    /** Lets go of a loaded [frame] that will not be set. */
+    fun discard(frame: T) {}
 }
 
 /**
@@ -171,6 +190,8 @@ internal interface PhotoStage<T : Any> {
  * [load] returns the picture for the photo at an index, or null when that photo cannot be shown
  * (the file is gone or won't decode); such a photo is skipped without a word. At most one picture
  * is held ahead of the one on screen, and never both at once, so the memory use stays small.
+ * [PhotoStage.prepare] runs once the wait is over, so the picture is finished with the colours and
+ * screen size current when it is shown, not when it was loaded.
  */
 internal suspend fun <T : Any> runPhotoCycle(
     photoCount: Int,
@@ -202,6 +223,16 @@ internal suspend fun <T : Any> runPhotoCycle(
         // Nothing could be loaded: stay on the task list and try again after another wait.
         if (next == null) continue
         val (index, frame) = next
+        val ready = try {
+            stage.prepare(frame)
+        } catch (e: CancellationException) {
+            stage.discard(frame)
+            throw e
+        }
+        if (!ready) {
+            stage.discard(frame)
+            continue
+        }
         stage.setFrame(frame)
         stage.fadeTo(1f, fadeInMs)
         lastShown = index
@@ -247,6 +278,19 @@ internal object PhotoSizing {
         var sample = 1
         while (sample * 2 <= ratio) sample *= 2
         return sample
+    }
+
+    /**
+     * Where a [srcW] by [srcH] picture lands when drawn to fit, centred, inside [boxW] by [boxH]
+     * (scaling up as well as down), as left, top, width, height. This is the placement Compose's
+     * ContentScale.Fit with Alignment.Center gives, so a baked copy matches the live draw.
+     */
+    fun fitPlacement(srcW: Int, srcH: Int, boxW: Int, boxH: Int): IntArray {
+        if (srcW <= 0 || srcH <= 0 || boxW <= 0 || boxH <= 0) return intArrayOf(0, 0, maxOf(boxW, 0), maxOf(boxH, 0))
+        val scale = minOf(boxW.toFloat() / srcW, boxH.toFloat() / srcH)
+        val w = (srcW * scale).roundToInt()
+        val h = (srcH * scale).roundToInt()
+        return intArrayOf(((boxW - w) / 2f).roundToInt(), ((boxH - h) / 2f).roundToInt(), w, h)
     }
 
     /** [w] by [h] scaled down to fit inside [maxW] by [maxH], keeping its shape. Never scales up. */

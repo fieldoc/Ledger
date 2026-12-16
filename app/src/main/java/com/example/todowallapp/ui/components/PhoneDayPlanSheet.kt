@@ -81,7 +81,7 @@ fun PhoneDayPlanSheet(
     onPlanAnyway: () -> Unit,
     onCancel: () -> Unit,
     onCancelListening: () -> Unit,
-    amplitudeLevel: Float = 0f
+    amplitudeLevel: () -> Float = { 0f }
 ) {
     if (!visible) return
     val cs = MaterialTheme.colorScheme
