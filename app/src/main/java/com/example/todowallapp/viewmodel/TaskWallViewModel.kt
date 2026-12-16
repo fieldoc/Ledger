@@ -20,6 +20,7 @@ import com.example.todowallapp.capture.deletePlanEvents
 import com.example.todowallapp.capture.eventCountLabel
 import com.example.todowallapp.capture.RescheduleRetryContext
 import com.example.todowallapp.capture.buildVoiceAddOptions
+import com.example.todowallapp.capture.dayPlanPurchaseContext
 import com.example.todowallapp.capture.dayPlanTaskRefs
 import com.example.todowallapp.capture.offersSaveAndPlan
 import com.example.todowallapp.capture.plansAfterSave
@@ -1502,7 +1503,8 @@ class TaskWallViewModel(
             focusedListTitle = _uiState.value.selectedTaskListTitle.takeIf {
                 _uiState.value.selectedTaskListId != null
             },
-            energyProfile = _energyProfile.value
+            energyProfile = _energyProfile.value,
+            purchaseContext = dayPlanPurchaseContext(_uiState.value.allTaskLists)
         )
     }
 

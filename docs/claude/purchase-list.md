@@ -85,6 +85,8 @@ It applies everything automatically, including moves between lists. There is no 
 
 A task waiting on unbought or ordered parts is treated as held up. The planner offers a store run before it. The planner prompt gets the counts per category and the list of waiting tasks.
 
+Built: the planner is never shown the Purchases list's items and never schedules one. A task with open needs linked to the task itself is marked on its line in the prompt, such as "[waiting on parts: 2 to buy, 1 ordered]". The system prompt gets a short block when there are open needs: the count to buy per category (compared ignoring case and spaces, "Unsorted" for no category), the count on order, and rules. A task with things to buy gets a "Store run" block before it on the same day, as an errand of 30 to 60 minutes. A task waiting only on ordered parts is not scheduled unless he asks for it by name, and then its note says the parts are on order. Asking for a store run plans one covering the categories with things to buy. The block is worked out when the plan starts, on the wall and the phone, and kept with the first system prompt, so it stays the same across the turns. The marker does not say which categories a task needs, so Claude picks them from the block. A purchase linked to a whole list does not mark that list's tasks (it is for the project, not a hold-up), though it still counts in the block. Not checked with a real Claude call.
+
 ## Parts suggestions (assumed)
 
 "What do I need for this task?" is an action on request only, never automatic.

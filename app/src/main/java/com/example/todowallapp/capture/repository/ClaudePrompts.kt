@@ -5,6 +5,7 @@ import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Compan
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Companion.LIST_CAPTURE_SCHEMA
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Companion.VOICE_RESPONSE_SCHEMA
 import com.example.todowallapp.data.model.EnergyProfile
+import com.example.todowallapp.data.model.PurchaseCount
 import com.example.todowallapp.data.model.TaskPriority
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -44,6 +45,15 @@ internal val DAY_PLAN_SETTINGS = ClaudeCallSettings(
     promptCaching = true
 )
 
+/** "[waiting on parts: 2 to buy, 1 ordered]" for a task purchases wait on; null when none do. */
+internal fun waitingOnPartsMarker(count: PurchaseCount): String? {
+    val pieces = listOfNotNull(
+        count.toBuy.takeIf { it > 0 }?.let { "$it to buy" },
+        count.ordered.takeIf { it > 0 }?.let { "$it ordered" }
+    )
+    return if (pieces.isEmpty()) null else "[waiting on parts: ${pieces.joinToString(", ")}]"
+}
+
 internal fun createDayPlanClaudePrompt(
     rawTranscription: String,
     existingEvents: List<String>,
@@ -55,7 +65,8 @@ internal fun createDayPlanClaudePrompt(
     sleepHour: Int = 23,
     focusedListTitle: String? = null,
     groundingContext: String? = null,
-    energyProfile: EnergyProfile = EnergyProfile.BALANCED
+    energyProfile: EnergyProfile = EnergyProfile.BALANCED,
+    purchaseContext: String? = null
 ): ClaudePrompt {
     val wakeTime = String.format(Locale.ROOT, "%02d:00", wakeHour)
     val sleepTime = String.format(Locale.ROOT, "%02d:00", sleepHour)
@@ -85,6 +96,15 @@ ${if (weatherRule.isNotEmpty()) "12" else "11"}. Weekday scheduling: assume the 
         EnergyProfile.NIGHT_OWL -> "Energy profile: NIGHT OWL. Schedule ACTIVE/DEEP_WORK tasks in the late morning and afternoon (11:00–18:00), PASSIVE tasks in the early morning. HEALTH (exercise) works well in the afternoon or evening."
         EnergyProfile.BALANCED -> "Energy profile: BALANCED. Schedule ACTIVE/DEEP_WORK tasks during mid-morning to early afternoon ($wakeTime–15:00), PASSIVE/LEISURE in the evening (after 17:00)."
     }
+
+    val purchaseSection = if (purchaseContext.isNullOrBlank()) "" else """
+PURCHASES:
+${purchaseContext.trim()}
+- Never schedule a purchase as its own block.
+- A task marked "waiting on parts" with some to buy cannot be done until they are bought. If you schedule it, put a block titled "Store run: <categories>" before it on the same day, naming the categories above that it needs, with category ERRAND, 30 to 60 minutes and no task link. If some of its parts are also on order, say so in its notes.
+- A task waiting only on ordered parts is held up. Do not schedule it, even when it is due on the TARGET DATE, unless the user asks for it by name. If they do, say in the block's notes that the parts are on order.
+- If the user asks for a store run, plan one covering the categories with things to buy.
+"""
 
     val systemInstruction = """
 You are a day planning assistant. The user described what they want to accomplish today.
@@ -117,7 +137,7 @@ RULES:
 
 WHAT TO SCHEDULE:
 Schedule what the user asked for AND every task in EXISTING GOOGLE TASKS that is due on the TARGET DATE, even when the user did not mention it, so a bare "plan my day" plans today's tasks. Schedule an overdue task, a task with no due date or a task due later only when the user mentions it.
-
+$purchaseSection
 CLARIFYING QUESTION:
 Almost always set question to null and plan. Ask only when an item's length could differ by hours depending on what the user means (e.g. "work on the car" could be a full brake job or a quick wash), or the request is too unclear to schedule. Then set question to one short question (it may cover two items) and return blocks as an empty array. Never ask about something you can sensibly guess.
 
@@ -157,7 +177,8 @@ RESPONSE FORMAT (strict JSON):
         if (ref.priority != TaskPriority.NORMAL) parts.add("priority: ${ref.priority.name}")
         ref.preferredTime?.let { parts.add("preferred: $it") }
         ref.recurrenceInfo?.let { parts.add("recurs: $it") }
-        "- ${parts.first()} [id=${ref.id}, listId=${ref.listId}] (${parts.drop(1).joinToString(", ")})"
+        val waiting = ref.waitingOn?.let(::waitingOnPartsMarker)?.let { " $it" }.orEmpty()
+        "- ${parts.first()} [id=${ref.id}, listId=${ref.listId}] (${parts.drop(1).joinToString(", ")})$waiting"
     }
 
     val weatherSection = if (!weatherForecast.isNullOrEmpty()) """

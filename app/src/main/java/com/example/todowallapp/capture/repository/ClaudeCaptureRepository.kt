@@ -413,7 +413,8 @@ class ClaudeCaptureRepository(
         sleepHour: Int = 23,
         focusedListTitle: String? = null,
         groundingContext: String? = null,
-        energyProfile: EnergyProfile = EnergyProfile.BALANCED
+        energyProfile: EnergyProfile = EnergyProfile.BALANCED,
+        purchaseContext: String? = null
     ): ClaudePrompt = createDayPlanClaudePrompt(
         rawTranscription = rawTranscription,
         existingEvents = existingEvents,
@@ -425,7 +426,8 @@ class ClaudeCaptureRepository(
         sleepHour = sleepHour,
         focusedListTitle = focusedListTitle,
         groundingContext = groundingContext,
-        energyProfile = energyProfile
+        energyProfile = energyProfile,
+        purchaseContext = purchaseContext
     )
 
     /**

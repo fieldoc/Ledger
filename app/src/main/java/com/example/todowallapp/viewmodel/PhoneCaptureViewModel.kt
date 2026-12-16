@@ -10,6 +10,7 @@ import com.example.todowallapp.TodoWallApplication
 import com.example.todowallapp.capture.buildVoiceAddOptions
 import com.example.todowallapp.capture.openVoiceCommandRefs
 import com.example.todowallapp.capture.voiceRescheduleMessage
+import com.example.todowallapp.capture.dayPlanPurchaseContext
 import com.example.todowallapp.capture.dayPlanTaskRefs
 import com.example.todowallapp.capture.offersSaveAndPlan
 import com.example.todowallapp.capture.plansAfterSave
@@ -1025,7 +1026,8 @@ class PhoneCaptureViewModel(
             },
             weatherProvider = null,
             wakeHour = wakeHour,
-            sleepHour = sleepHour
+            sleepHour = sleepHour,
+            purchaseContext = dayPlanPurchaseContext(_uiState.value.taskLists)
         )
     }
 

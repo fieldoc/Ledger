@@ -241,6 +241,7 @@ class DayOrganizerCoordinator(
     private var sleepHour: Int = 23
     private var focusedListTitle: String? = null
     private var energyProfile: EnergyProfile = EnergyProfile.BALANCED
+    private var purchaseContext: String? = null
 
     companion object {
         private const val CLAUDE_TIMEOUT_MS = 60_000L
@@ -279,7 +280,8 @@ class DayOrganizerCoordinator(
         sleepHour: Int = 23,
         focusedListTitle: String? = null,
         groundingContextProvider: (suspend () -> String?)? = null,
-        energyProfile: EnergyProfile = EnergyProfile.BALANCED
+        energyProfile: EnergyProfile = EnergyProfile.BALANCED,
+        purchaseContext: String? = null
     ) {
         if (_state.value !is DayOrganizerState.Idle) return
         this.scope = scope
@@ -294,6 +296,7 @@ class DayOrganizerCoordinator(
         this.sleepHour = sleepHour
         this.focusedListTitle = focusedListTitle
         this.energyProfile = energyProfile
+        this.purchaseContext = purchaseContext
 
         handleTranscription(transcription)
     }
@@ -616,7 +619,8 @@ class DayOrganizerCoordinator(
                         sleepHour = sleepHour,
                         focusedListTitle = focusedListTitle,
                         groundingContext = grounding,
-                        energyProfile = energyProfile
+                        energyProfile = energyProfile,
+                        purchaseContext = purchaseContext
                     )
 
                     // Cache system instruction & generation config for multi-turn adjustments
