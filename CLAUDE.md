@@ -60,6 +60,7 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - The Claude API key is saved by `ClaudeKeyStore` (pref file `claude_api_prefs`). A Gemini key from before the move is in a different file and is never read.
 - `ThemeMode` lives in `data/model/ThemeMode.kt`.
 - A tick on a purchase (an item in the Purchases list) goes through `PurchaseTickQueue` (`setPurchasesBought` in `PhoneCaptureViewModel`), never the plain completion toggle with its Undo snackbar: the queue is what makes it work with no signal, and `buildPhoneLists` applies waiting ticks so a refresh cannot undo them. Anything that changes a purchase's completed state on the phone must use it.
+- The Google Tasks list titled "Ledger log" belongs to the nightly sorting job. `getTaskLists` leaves it out and the app must never show it, file into it or create it; only the phone's Nightly sorting page reads it (`getLedgerLogTasks`).
 - Put Claude hooks in `.claude/settings.local.json` (not tracked), never in `.claude/settings.json`.
 
 ## Git
@@ -82,4 +83,4 @@ Read the matching file before working in that area:
 - `docs/claude/design-decisions.md`: the nine settled design specs (drift-to-bottom, glow focus, accordion folders, ambient tiers and so on). Departing from them is a bug.
 - `docs/claude/voice-pipeline.md`: `voice/`, `capture/`, the Claude calls and the voice overlay.
 - `docs/claude/day-organizer.md`: the day planner and plan undo.
-- `docs/claude/purchase-list.md`: the purchase list (built in the app; the nightly sorting job is not built yet).
+- `docs/claude/purchase-list.md`: the purchase list and its nightly sorting job (script in `tools/nightly/`).
