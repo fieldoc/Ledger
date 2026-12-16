@@ -330,4 +330,49 @@ class WallPhotoCycleTest {
         assertEquals(1f, m[18])
         for (i in listOf(4, 9, 14, 19, 15, 16, 17)) assertEquals(0f, m[i])
     }
+
+    // ---- Blurred backdrop -----------------------------------------------------------------
+
+    @Test
+    fun `a landscape photo on the upright wall is cropped to its centre for the backdrop`() {
+        val crop = PhotoSizing.coverCrop(1200, 800, 800, 1280)
+        // 800 * 800 / 1280 = 500 wide, centred in 1200.
+        assertEquals(listOf(350, 0, 500, 800), crop.toList())
+    }
+
+    @Test
+    fun `a tall photo is cropped top and bottom instead`() {
+        val crop = PhotoSizing.coverCrop(800, 2000, 800, 1280)
+        assertEquals(listOf(0, 360, 800, 1280), crop.toList())
+    }
+
+    @Test
+    fun `the backdrop keeps the screen's shape`() {
+        assertEquals(WALL_PHOTO_BACKDROP_WIDTH to 64, PhotoSizing.backdropSize(800, 1280))
+    }
+
+    @Test
+    fun `a flat colour stays the same colour after blurring`() {
+        val colour = 0xFF336699.toInt()
+        val out = blurArgb(IntArray(12 * 9) { colour }, 12, 9, radius = 3, passes = 3)
+        assertTrue(out.all { it == colour })
+    }
+
+    @Test
+    fun `blurring softens a hard edge and keeps the overall brightness`() {
+        val w = 20
+        val h = 4
+        val px = IntArray(w * h) { if (it % w < w / 2) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+        val out = blurArgb(px, w, h, radius = 2, passes = 2)
+        val red = { v: Int -> (v shr 16) and 0xFF }
+        // Next to the edge the values are now in between, and the far ends are untouched.
+        assertTrue(red(out[w / 2 - 1]) in 1..254)
+        assertTrue(red(out[w / 2]) in 1..254)
+        assertEquals(0, red(out[0]))
+        assertEquals(255, red(out[w - 1]))
+        // Each row's left half got darker as much as its right half got lighter (within rounding).
+        val total = (0 until w).sumOf { red(out[it]) }
+        assertTrue(total in (255 * w / 2 - w)..(255 * w / 2 + w))
+        assertTrue(out.all { (it ushr 24) == 0xFF })
+    }
 }
