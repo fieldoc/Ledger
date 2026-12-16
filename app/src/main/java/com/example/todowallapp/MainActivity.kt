@@ -741,7 +741,12 @@ private fun WallModeContent(
                         isSearchActive = uiState.isSearchActive,
                         searchQuery = uiState.searchQuery,
                         activeFilters = uiState.activeFilters,
-                        filteredTasks = viewModel.getFilteredTasks(),
+                        filteredTasks = remember(
+                            uiState.allTaskLists,
+                            uiState.isSearchActive,
+                            uiState.searchQuery,
+                            uiState.activeFilters
+                        ) { viewModel.getFilteredTasks() },
                         reorderModeTaskId = uiState.reorderModeTaskId,
                         onToggleFilter = viewModel::toggleFilter,
                         onSetSearchQuery = viewModel::setSearchQuery,

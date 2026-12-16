@@ -79,6 +79,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -290,6 +291,7 @@ class TaskWallViewModel(
         private const val UNDO_TIMEOUT_MS = 5_000L
         private const val PLAN_UNDO_TIMEOUT_MS = 8_000L
         private const val SYNC_FEEDBACK_CLEAR_MS = 3_000L
+        private const val SELECTED_LIST_SAVE_DELAY_MS = 1_000L
         private const val NEW_EVENT_HIGHLIGHT_MS = 3_000L
         private const val TRANSIENT_MESSAGE_MS = 2_000L
         private const val PLANNER_NOTICE_MS = 6_000L
@@ -908,20 +910,37 @@ class TaskWallViewModel(
      * Select a different task list
      */
     fun selectTaskList(taskListId: String) {
-        viewModelScope.launch {
-            val selectedListWithTasks = _uiState.value.allTaskLists.find { it.taskList.id == taskListId }
-            val taskList = selectedListWithTasks?.taskList
+        val selectedListWithTasks = _uiState.value.allTaskLists.find { it.taskList.id == taskListId }
+        val taskList = selectedListWithTasks?.taskList
+        val tasks = selectedListWithTasks?.tasks.orEmpty()
+        val title = taskList?.title ?: "Tasks"
 
+        val current = _uiState.value
+        if (current.selectedTaskListId != taskListId ||
+            current.selectedTaskListTitle != title ||
+            current.tasks !== tasks
+        ) {
             _uiState.update { it.copy(
                 selectedTaskListId = taskListId,
-                selectedTaskListTitle = taskList?.title ?: "Tasks",
-                tasks = selectedListWithTasks?.tasks.orEmpty()
+                selectedTaskListTitle = title,
+                tasks = tasks
             ) }
+        }
 
-            // Save preference
+        // Save the preference once the folder has stayed put for a moment, not on every step of
+        // the encoder through the folders. The last one is always written.
+        if (taskListId == lastSavedTaskListId && selectedListSaveJob == null) return
+        selectedListSaveJob?.cancel()
+        selectedListSaveJob = viewModelScope.launch {
+            delay(SELECTED_LIST_SAVE_DELAY_MS)
             settingsRepository.setSelectedTaskListId(taskListId)
+            lastSavedTaskListId = taskListId
+            selectedListSaveJob = null
         }
     }
+
+    private var selectedListSaveJob: Job? = null
+    private var lastSavedTaskListId: String? = null
 
     /**
      * Mark a task as completed. A repeating task gets its next occurrence.
@@ -1835,9 +1854,11 @@ class TaskWallViewModel(
     }
 
     /** Derived task name lookup from allTaskLists for display in plan preview. */
-    val taskNameById: StateFlow<Map<String, String>> = _uiState.map { state ->
-        state.allTaskLists.flatMap { it.tasks.map { t -> t.id to t.title } }.toMap()
-    }.stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
+    val taskNameById: StateFlow<Map<String, String>> = _uiState
+        .map { it.allTaskLists }
+        .distinctUntilChanged()
+        .map { lists -> lists.flatMap { it.tasks.map { t -> t.id to t.title } }.toMap() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     // A short line inside the planner card (see the declarations near the top of the class).
     private fun showPlannerNotice(message: String) {
