@@ -568,9 +568,10 @@ private fun WallModeContent(
 
     // The undo toast is drawn only on the tasks page. A completion made from the calendar page
     // must not leave an undo waiting that the next click on the tasks page would trigger unseen,
-    // so changing page closes it. Runs once the slide has finished, not at its halfway point.
+    // so changing page closes it. Runs as the slide starts (not at its halfway point), so it
+    // neither lands mid-animation nor leaves the undo live while the slide is under way.
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.collect {
+        snapshotFlow { pagerState.targetPage }.collect {
             viewModel.dismissUndo()
         }
     }
@@ -933,9 +934,10 @@ private fun WallModeContent(
         val calendarScopeGranted = uiState.hasCalendarScope
         LaunchedEffect(pagerState, calendarScopeGranted) {
             if (!calendarScopeGranted) return@LaunchedEffect
-            // Runs when the slide to the calendar has finished, so the reload does not compete
-            // with the animation.
-            snapshotFlow { pagerState.settledPage }.collect { page ->
+            // Runs as the slide to the calendar starts, before the calendar page is first drawn,
+            // so it arrives already on today and nothing changes mid-animation. The reload itself
+            // is a network call that lands after the slide.
+            snapshotFlow { pagerState.targetPage }.collect { page ->
                 if (page == 1) {
                     // Snap back to today (and reload) every time the calendar tab is entered,
                     // unless a task's scheduled slot opened it. The view is not touched here: it
