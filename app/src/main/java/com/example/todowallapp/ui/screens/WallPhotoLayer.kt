@@ -17,6 +17,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +43,80 @@ import kotlin.math.roundToInt
 private const val PHOTO_LOG_TAG = "WallPhotos"
 
 /**
- * One photo ready to show: the page colour, the blurred backdrop and the muted photo already drawn
- * together into a single opaque, screen-sized picture (see [bakeWallPhoto]), so the fade only has
- * to blend one texture.
+ * One decoded photo waiting to be shown, with the blurred backdrop made for a [backdropW] by
+ * [backdropH] screen. It is turned into a [WallPhotoFrame] just before it fades in, and again if
+ * the theme or screen changes while it is up, and released once it has faded out. Baking can run
+ * on another thread while it is released, so the bitmaps are only recycled when no bake is using
+ * them.
  */
-internal class WallPhotoFrame(val image: ImageBitmap)
+internal class WallPhotoSource(
+    private val photo: Bitmap,
+    private val backdrop: Bitmap?,
+    private val backdropW: Int,
+    private val backdropH: Int
+) {
+    private var bakes = 0
+    private var released = false
+
+    /** Draws this photo for [key] into one opaque bitmap, or null if it cannot be made. Not on the main thread. */
+    fun bake(key: WallPhotoBakeKey): Bitmap? {
+        synchronized(this) {
+            if (released) return null
+            bakes++
+        }
+        var rebuilt: Bitmap? = null
+        try {
+            // The backdrop is cropped to the screen's shape, so a rotation needs a new one.
+            val sameShape = key.screenW == backdropW && key.screenH == backdropH
+            if (!sameShape) rebuilt = makeBackdrop(photo, key.screenW, key.screenH)
+            return bakeWallPhoto(
+                photo,
+                if (sameShape) backdrop else rebuilt,
+                key.screenW,
+                key.screenH,
+                key.pageColour,
+                key.isDark
+            )
+        } finally {
+            rebuilt?.recycle()
+            synchronized(this) {
+                bakes--
+                if (released && bakes == 0) recycleInputs()
+            }
+        }
+    }
+
+    fun release() {
+        synchronized(this) {
+            released = true
+            if (bakes == 0) recycleInputs()
+        }
+    }
+
+    private fun recycleInputs() {
+        photo.recycle()
+        backdrop?.recycle()
+    }
+}
+
+/** What a baked picture depends on: the page colour, the theme and the screen size. */
+internal data class WallPhotoBakeKey(
+    val pageColour: Int,
+    val isDark: Boolean,
+    val screenW: Int,
+    val screenH: Int
+)
+
+/**
+ * One photo on screen: the page colour, the blurred backdrop and the muted photo already drawn
+ * together into a single opaque, screen-sized picture (see [bakeWallPhoto]), so the fade only has
+ * to blend one texture. [key] is what it was drawn for, and [source] is what it is drawn from.
+ */
+internal class WallPhotoFrame(
+    val image: ImageBitmap,
+    val source: WallPhotoSource,
+    val key: WallPhotoBakeKey
+)
 
 /**
  * The owner's photos on the quiet daytime screen, drawn over the whole wall (both pages).
@@ -75,6 +145,29 @@ internal fun WallPhotoLayer(
     val currentTier by rememberUpdatedState(tier)
     val opacity = remember { Animatable(0f) }
     var frame by remember { mutableStateOf<WallPhotoFrame?>(null) }
+    val bakeKey = WallPhotoBakeKey(colors.surfaceBackground.toArgb(), colors.isDark, screen.width, screen.height)
+    val currentBakeKey by rememberUpdatedState(bakeKey)
+
+    fun clearFrame() {
+        val old = frame
+        frame = null
+        old?.source?.release()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { frame?.source?.release() }
+    }
+
+    // The picture was drawn for the theme and screen of the moment it was prepared. If either
+    // changes while it is up, draw it again, off the main thread, and swap it in.
+    LaunchedEffect(bakeKey, frame) {
+        val shown = frame ?: return@LaunchedEffect
+        if (shown.key == bakeKey) return@LaunchedEffect
+        val baked = bakeAtBackgroundPriority(shown.source, bakeKey) ?: return@LaunchedEffect
+        if (frame?.source === shown.source) {
+            frame = WallPhotoFrame(baked.asImageBitmap(), shown.source, bakeKey)
+        }
+    }
 
     LaunchedEffect(eligible, photos) {
         // Anything still up from before (a photo when the wall woke, or when the set changed)
@@ -85,12 +178,30 @@ internal fun WallPhotoLayer(
                 tween(durationMillis = WallPhotoRules.stopFadeMs(currentTier), easing = FastOutSlowInEasing)
             )
         }
-        frame = null
+        clearFrame()
         if (!eligible || photos.isEmpty()) return@LaunchedEffect
 
-        val stage = object : PhotoStage<WallPhotoFrame> {
-            override fun setFrame(picture: WallPhotoFrame?) {
-                frame = picture
+        var prepared: WallPhotoFrame? = null
+        val stage = object : PhotoStage<WallPhotoSource> {
+            override suspend fun prepare(frame: WallPhotoSource): Boolean {
+                val key = currentBakeKey
+                val baked = bakeAtBackgroundPriority(frame, key) ?: return false
+                prepared = WallPhotoFrame(baked.asImageBitmap(), frame, key)
+                return true
+            }
+
+            override fun discard(frame: WallPhotoSource) {
+                frame.release()
+            }
+
+            override fun setFrame(picture: WallPhotoSource?) {
+                if (picture == null) {
+                    clearFrame()
+                    return
+                }
+                val ready = prepared
+                prepared = null
+                if (ready != null && ready.source === picture) frame = ready else picture.release()
             }
 
             override suspend fun fadeTo(target: Float, durationMs: Int) {
@@ -113,20 +224,12 @@ internal fun WallPhotoLayer(
                 }
                 val w = currentScreen.width
                 val h = currentScreen.height
-                val pageColour = currentColors.surfaceBackground.toArgb()
-                val isDark = currentColors.isDark
+                // Only decoded here. The picture is drawn when it is about to show, with the
+                // theme and screen of that moment.
                 withContext(Dispatchers.IO) {
                     atBackgroundPriority {
                         val photo = decodeWallPhoto(photos[index], w, h)
-                        if (photo == null) {
-                            null
-                        } else {
-                            val backdrop = makeBackdrop(photo, w, h)
-                            val baked = bakeWallPhoto(photo, backdrop, w, h, pageColour, isDark)
-                            photo.recycle()
-                            backdrop?.recycle()
-                            baked?.let { WallPhotoFrame(it.asImageBitmap()) }
-                        }
+                        if (photo == null) null else WallPhotoSource(photo, makeBackdrop(photo, w, h), w, h)
                     }
                 }
             },
@@ -150,6 +253,10 @@ internal fun WallPhotoLayer(
         )
     }
 }
+
+/** Draws [source] for [key] on a background thread. Null if it cannot be made. */
+private suspend fun bakeAtBackgroundPriority(source: WallPhotoSource, key: WallPhotoBakeKey): Bitmap? =
+    withContext(Dispatchers.IO) { atBackgroundPriority { source.bake(key) } }
 
 /** Runs [block] at background thread priority and puts the pooled thread's priority back after. */
 private inline fun <T> atBackgroundPriority(block: () -> T): T {

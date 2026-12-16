@@ -69,6 +69,7 @@ import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.theme.WallShapes
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private val FolderSectionShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp * 2)
@@ -218,7 +219,7 @@ internal fun FolderSection(
                     // shape, but with the animated colour read in the draw phase.
                     .drawWithContent {
                         drawContent()
-                        val strokeWidth = 2.dp.toPx()
+                        val strokeWidth = minOf(ceil(2.dp.toPx()), ceil(size.minDimension / 2f))
                         val half = strokeWidth / 2f
                         val radius = minOf(WallShapes.LargeCornerRadius.dp.toPx(), size.minDimension / 2f)
                         drawRoundRect(
@@ -387,6 +388,7 @@ private fun CompletedTaskRow(
     folderId: String,
     selectedFocusKey: State<String?>,
     isAmbientMode: Boolean,
+    purchaseItem: Boolean,
     today: LocalDate,
     onTaskToggle: (Task) -> Unit,
     onTaskLongClick: (Task) -> Unit
@@ -398,6 +400,7 @@ private fun CompletedTaskRow(
         isSelected = isSelected,
         isChild = false,
         isAmbientMode = isAmbientMode,
+        purchaseItem = purchaseItem,
         today = today,
         onClick = { onTaskToggle(task) },
         onLongClick = { onTaskLongClick(task) }

@@ -78,8 +78,10 @@ import com.example.todowallapp.ui.screens.threeDayInitialFirstRow
 import com.example.todowallapp.ui.screens.wholeRowsThatFit
 import com.example.todowallapp.ui.utils.rememberLayoutDimensions
 import kotlinx.coroutines.delay
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
@@ -122,13 +124,15 @@ fun Calendar3DayView(
     val dims = rememberLayoutDimensions()
     val density = LocalDensity.current
 
-    // Whole minutes: everything below changes at a minute or a half-hour boundary at most.
-    val nowState = produceState(initialValue = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)) {
+    val exactNowState = produceState(initialValue = LocalDateTime.now()) {
         while (true) {
-            value = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES)
+            value = LocalDateTime.now()
             delay(30_000)
         }
     }
+    // Whole minutes: everything but the hour label below changes at a minute or a half-hour
+    // boundary at most, and readers are only notified when the minute changes.
+    val nowState = remember { derivedStateOf { exactNowState.value.truncatedTo(ChronoUnit.MINUTES) } }
 
     val days = remember(startDate) {
         listOf(
@@ -164,6 +168,7 @@ fun Calendar3DayView(
             val now = nowState.value
             val todayCol = days.indexOf(now.toLocalDate())
             val nowMinutes = now.hour * 60 + now.minute
+            val exactNowTime = exactNowState.value.toLocalTime()
             var pastRows = 0
             var nowRow = -1
             var hiddenHourRow = -1
@@ -172,7 +177,11 @@ fun Calendar3DayView(
                 if (nowMinutes >= start + 30) pastRows++
                 else if (nowMinutes >= start) nowRow = row
                 // An hour label within 15 minutes of now is left out so the two never overlap.
-                if (start % 60 == 0 && abs(start - nowMinutes) < 15) hiddenHourRow = row
+                if (start % 60 == 0 &&
+                    abs(Duration.between(LocalTime.of(start / 60, start % 60), exactNowTime).toMinutes()) < 15
+                ) {
+                    hiddenHourRow = row
+                }
             }
             ThreeDayNow(
                 todayCol = todayCol,

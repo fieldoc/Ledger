@@ -40,10 +40,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,6 +97,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 
 private val BadgeTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val CardShape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
@@ -172,14 +174,15 @@ private const val FOCUS_FOLLOW_SETTLE_MS = 450L
  * The scroll uses the list's own bring-into-view animation, which settles without bouncing.
  */
 private class ItemSizeHolder {
-    var size: IntSize = IntSize.Zero
+    // State, so the focus effect can wait for the first layout without asking for frames.
+    var size: IntSize by mutableStateOf(IntSize.Zero)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun rememberFocusFollowModifier(isFocused: Boolean): Modifier {
     val requester = remember { BringIntoViewRequester() }
-    // Plain field, not state: only the focused item ever reads it, and only from its effect.
+    // Only the focused item ever reads the size, and only from its effect.
     val sizeHolder = remember { ItemSizeHolder() }
 
     // Only the focused item runs any effect or reads the window size.
@@ -190,7 +193,7 @@ internal fun rememberFocusFollowModifier(isFocused: Boolean): Modifier {
         LaunchedEffect(windowSize) {
             val marginPx = with(density) { FocusFollowMargin.toPx() }
             // A freshly composed item has no size until its first layout pass.
-            while (sizeHolder.size.height <= 0) withFrameNanos { }
+            snapshotFlow { sizeHolder.size.height }.first { it > 0 }
             requester.bringIntoViewQuietly(sizeHolder.size.withVerticalMargin(marginPx))
             delay(FOCUS_FOLLOW_SETTLE_MS)
             requester.bringIntoViewQuietly(sizeHolder.size.withVerticalMargin(marginPx))
@@ -343,16 +346,16 @@ private fun TaskItemContent(
     }
     val checkmarkAlphaProvider = remember(eases) { { (1f - eases.completion.value) * 2f } }
 
-    // A layer only exists while its alpha is, or is heading, below 1. All of them modulate each
-    // draw call's alpha instead of rendering the row into an offscreen buffer, which is very
-    // expensive on the wall tablet's GPU.
-    val completedLayer = !(eases.completedAlpha.settled && completedAlphaTarget == 1f)
+    // A layer only exists while its alpha is, or is heading to or from, a value below 1. The old
+    // target counts too: in the first composition after a target changes the ease has not been
+    // told yet, and dropping the layer then would draw one frame at full strength.
+    val completedLayer = eases.completedAlpha.needsLayer(completedAlphaTarget, 1f)
     val contentLayer = when {
         isAmbientMode -> true
         focusedCompleted -> false
-        else -> !(eases.completion.settled && completionTarget == 1f)
+        else -> eases.completion.needsLayer(completionTarget, 1f)
     }
-    val glowLayer = !(eases.glow.settled && glowTarget == 0f)
+    val glowLayer = eases.glow.needsLayer(glowTarget, 0f)
 
     // --- Completion ripple ---
     val ripple = remember { RippleState() }
@@ -400,7 +403,10 @@ private fun TaskItemContent(
                     if (completedLayer) {
                         Modifier.graphicsLayer {
                             alpha = eases.completedAlpha.value
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                            // Offscreen keeps the row's strike-through, checkbox and badge
+                            // fading as one picture. It is a cached layer, so it costs little
+                            // while the alpha is not changing.
+                            compositingStrategy = CompositingStrategy.Offscreen
                             clip = true
                         }
                     } else Modifier
@@ -485,7 +491,7 @@ private fun TaskItemContent(
                                     focusedCompleted -> 1f
                                     else -> eases.completion.value
                                 }
-                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                compositingStrategy = CompositingStrategy.Offscreen
                             }
                         } else Modifier
                     )

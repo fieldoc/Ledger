@@ -94,6 +94,15 @@ internal class FloatEase(
             return if (p >= 1f) target else from + (target - from) * p
         }
 
+    /**
+     * Whether a render layer is needed to show this ease, given the target the caller is about to
+     * set and the [resting] value that needs no layer. [target] still holds the previous target
+     * during that composition, so a layer is kept for the first frame of an ease back to rest.
+     * Reads [settled] first so the caller recomposes when the ease ends.
+     */
+    fun needsLayer(newTarget: Float, resting: Float): Boolean =
+        !settled || newTarget != resting || target != resting
+
     fun setTarget(newTarget: Float, scope: CoroutineScope) {
         if (newTarget == target) return
         from = value
@@ -173,7 +182,7 @@ internal fun Modifier.wallFocusGlow(
         peakAlpha = glowPeakAlpha(colors.isDark),
         cornerRadius = cornerRadius,
         spread = spread,
-        ownLayer = !(ease.settled && target == 0f)
+        ownLayer = ease.needsLayer(target, 0f)
     )
 }
 

@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.screens
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -168,6 +169,17 @@ internal interface PhotoStage<T : Any> {
 
     /** Fades the photo layer to [target] opacity (0 to 1) over [durationMs], and returns when done. */
     suspend fun fadeTo(target: Float, durationMs: Int)
+
+    /**
+     * Gets a loaded [frame] ready to show, just before it is set, using whatever is true at that
+     * moment (the theme and screen may have changed since it loaded). Returns false when it cannot
+     * be shown, and the cycle then skips it. It may be cancelled, in which case the cycle calls
+     * [discard] first.
+     */
+    suspend fun prepare(frame: T): Boolean = true
+
+    /** Lets go of a loaded [frame] that will not be set. */
+    fun discard(frame: T) {}
 }
 
 /**
@@ -178,6 +190,8 @@ internal interface PhotoStage<T : Any> {
  * [load] returns the picture for the photo at an index, or null when that photo cannot be shown
  * (the file is gone or won't decode); such a photo is skipped without a word. At most one picture
  * is held ahead of the one on screen, and never both at once, so the memory use stays small.
+ * [PhotoStage.prepare] runs once the wait is over, so the picture is finished with the colours and
+ * screen size current when it is shown, not when it was loaded.
  */
 internal suspend fun <T : Any> runPhotoCycle(
     photoCount: Int,
@@ -209,6 +223,16 @@ internal suspend fun <T : Any> runPhotoCycle(
         // Nothing could be loaded: stay on the task list and try again after another wait.
         if (next == null) continue
         val (index, frame) = next
+        val ready = try {
+            stage.prepare(frame)
+        } catch (e: CancellationException) {
+            stage.discard(frame)
+            throw e
+        }
+        if (!ready) {
+            stage.discard(frame)
+            continue
+        }
         stage.setFrame(frame)
         stage.fadeTo(1f, fadeInMs)
         lastShown = index
