@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -613,7 +614,7 @@ private fun WallModeContent(
     // The page colour below covers the whole window, so the window's own black background is a
     // second full-screen fill under it (2x overdraw on this tablet). It goes once Compose has
     // drawn its first frame, and comes back if the wall content leaves.
-    val hostWindow = (LocalContext.current as? Activity)?.window
+    val hostWindow = LocalActivity.current?.window
     LaunchedEffect(hostWindow) {
         if (hostWindow == null) return@LaunchedEffect
         withFrameNanos { }
