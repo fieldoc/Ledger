@@ -1149,6 +1149,7 @@ private fun PhoneModeContent(
             isOnline = isOnline,
             onTaskToggle = phoneViewModel::toggleTaskCompletion,
             onDeleteTask = phoneViewModel::deleteTask,
+            onSetPurchaseOrdered = phoneViewModel::setPurchaseOrdered,
             onUndoCompletion = phoneViewModel::undoCompletion,
             onUndoDayPlan = phoneViewModel::undoDayPlan,
             onRetryPendingCapture = phoneViewModel::retryPendingCapture,

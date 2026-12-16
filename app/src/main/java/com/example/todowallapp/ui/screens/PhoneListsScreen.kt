@@ -32,8 +32,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.data.model.PurchaseCount
+import com.example.todowallapp.data.model.PurchaseKind
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskListWithTasks
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.purchaseCountsByList
+import com.example.todowallapp.data.model.purchaseCountsByTask
+import com.example.todowallapp.data.model.purchaseLabel
 import com.example.todowallapp.ui.components.CollapsibleSection
 import com.example.todowallapp.ui.components.EmptyState
 import com.example.todowallapp.ui.components.GroupDivider
@@ -79,6 +85,21 @@ internal fun buildTaskTree(tasks: List<Task>): Pair<List<TaskRow>, List<TaskRow>
 }
 
 /**
+ * Splits the open rows of the Purchases list into needs and wishes, keeping their order. A subtask
+ * goes with its top-level parent; a top-level row with no purchase mark is a need.
+ */
+internal fun splitPurchaseRows(openRows: List<TaskRow>): Pair<List<TaskRow>, List<TaskRow>> {
+    val needs = mutableListOf<TaskRow>()
+    val wishes = mutableListOf<TaskRow>()
+    var inWishes = false
+    for (row in openRows) {
+        if (row.depth == 0) inWishes = row.task.purchase.kind == PurchaseKind.WISH
+        (if (inWishes) wishes else needs) += row
+    }
+    return needs to wishes
+}
+
+/**
  * The Lists tab: every list as a row, or, when [openList] is set, that list's own page.
  * [PhoneRoot] owns which list is open: Back, or tapping the Lists tab again, closes it. The overview and
  * each list page keep their own scroll position while the app is open.
@@ -92,19 +113,30 @@ fun PhoneListsScreen(
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
     modifier: Modifier = Modifier,
+    onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
 ) {
     val pages = rememberSaveableStateHolder()
+    // Counted once per change to the lists, never per row.
+    val countsByTask = remember(taskLists) { purchaseCountsByTask(taskLists) }
+    val countsByList = remember(taskLists) { purchaseCountsByList(taskLists) }
     pages.SaveableStateProvider(openList?.taskList?.id?.let { "list_$it" } ?: "overview") {
         if (openList != null) {
             ListPage(
                 list = openList,
+                purchaseCountsByTask = countsByTask,
                 onBack = onCloseList,
                 onTaskToggle = onTaskToggle,
                 onDeleteTask = onDeleteTask,
+                onSetPurchaseOrdered = onSetPurchaseOrdered,
                 modifier = modifier,
             )
         } else {
-            ListsOverview(taskLists = taskLists, onOpenList = onOpenList, modifier = modifier)
+            ListsOverview(
+                taskLists = taskLists,
+                purchaseCountsByList = countsByList,
+                onOpenList = onOpenList,
+                modifier = modifier,
+            )
         }
     }
 }
@@ -112,6 +144,7 @@ fun PhoneListsScreen(
 @Composable
 private fun ListsOverview(
     taskLists: List<TaskListWithTasks>,
+    purchaseCountsByList: Map<String, PurchaseCount>,
     onOpenList: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -137,16 +170,23 @@ private fun ListsOverview(
             item(key = "gap") { Spacer(Modifier.height(Spacing.s)) }
             itemsIndexed(taskLists, key = { _, list -> list.taskList.id }) { index, list ->
                 GroupedRow(index = index, count = taskLists.size, dividerInset = ListRowDividerInset) {
-                    ListRow(list = list, onClick = { onOpenList(list.taskList.id) })
+                    ListRow(
+                        list = list,
+                        purchaseNote = purchaseCountsByList[list.taskList.id]?.let(::purchaseLabel),
+                        onClick = { onOpenList(list.taskList.id) },
+                    )
                 }
             }
         }
     }
 }
 
-/** A list: colour dot, title, a peek at its first open task, and how many are open. */
+/**
+ * A list: colour dot, title, a peek at its first open task, and how many are open. [purchaseNote]
+ * (such as "2 things to buy") is one more quiet line when purchases are waiting on the whole list.
+ */
 @Composable
-private fun ListRow(list: TaskListWithTasks, onClick: () -> Unit) {
+private fun ListRow(list: TaskListWithTasks, purchaseNote: String?, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val open = list.tasks.filter { !it.isCompleted }
     val peek = (open.firstOrNull { it.parentId == null } ?: open.firstOrNull())?.title ?: "All done"
@@ -174,6 +214,15 @@ private fun ListRow(list: TaskListWithTasks, onClick: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (purchaseNote != null) {
+                Text(
+                    purchaseNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (open.isNotEmpty()) {
             Spacer(Modifier.width(Spacing.s))
@@ -187,20 +236,50 @@ private fun ListRow(list: TaskListWithTasks, onClick: () -> Unit) {
     }
 }
 
-/** One list's page: every open task with its whole tree showing, then the completed ones folded away. */
+/**
+ * One list's page: every open task with its whole tree showing, then the completed ones folded away.
+ *
+ * The Purchases list reads differently. Its open needs come first (not ordered, then ordered), then
+ * the open wishes folded under "Wishes", then the bought items folded under "Bought". Purchase rows
+ * carry their quantity, category and order status, and the ⋮ menu offers Mark ordered.
+ * [purchaseCountsByTask] gives a task that purchases wait on its quiet "things to buy" line.
+ */
 @Composable
 private fun ListPage(
     list: TaskListWithTasks,
+    purchaseCountsByTask: Map<String, PurchaseCount>,
     onBack: () -> Unit,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    onSetPurchaseOrdered: (Task, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val isPurchases = list.taskList.isPurchasesList()
     val tree = remember(list.tasks) { buildTaskTree(list.tasks) }
-    val openRows = tree.first
     val completedRows = tree.second
+    // Needs stay in the open block; for any other list there are no wishes and nothing changes.
+    val split = remember(tree, isPurchases) {
+        if (isPurchases) splitPurchaseRows(tree.first) else tree.first to emptyList()
+    }
+    val openRows = split.first
+    val wishRows = split.second
     val openCount = list.tasks.count { !it.isCompleted }
+
+    // One row, drawn the same way in every block of the page.
+    @Composable
+    fun TaskRowContent(row: TaskRow, showNotes: Boolean) {
+        PhoneTaskItem(
+            task = row.task,
+            onToggle = onTaskToggle,
+            onDelete = onDeleteTask,
+            depth = row.depth,
+            showNotes = showNotes,
+            isPurchase = isPurchases,
+            onSetPurchaseOrdered = if (isPurchases) onSetPurchaseOrdered else null,
+            linkedPurchaseLabel = purchaseCountsByTask[row.task.id]?.let(::purchaseLabel),
+        )
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -241,13 +320,17 @@ private fun ListPage(
             item(key = "empty") {
                 PhoneGutter {
                     EmptyState(
-                        title = "Nothing here",
-                        body = "Tasks you add to this list show up here.",
+                        title = if (isPurchases) "Nothing to buy" else "Nothing here",
+                        body = if (isPurchases) {
+                            "Say buy, pick up or order and it lands here."
+                        } else {
+                            "Tasks you add to this list show up here."
+                        },
                         icon = Icons.Outlined.Checklist,
                     )
                 }
             }
-        } else if (openRows.isEmpty()) {
+        } else if (openRows.isEmpty() && wishRows.isEmpty()) {
             item(key = "all_done") {
                 PhoneGutter {
                     EmptyState(title = "All done", body = "Nothing open in this list.", icon = Icons.Outlined.TaskAlt)
@@ -257,21 +340,44 @@ private fun ListPage(
 
         itemsIndexed(openRows, key = { _, row -> "open_${row.task.id}" }) { index, row ->
             GroupedRow(index = index, count = openRows.size, dividerInset = taskDividerInset(row.depth)) {
-                PhoneTaskItem(
-                    task = row.task,
-                    onToggle = onTaskToggle,
-                    onDelete = onDeleteTask,
-                    depth = row.depth,
-                    showNotes = true,
-                )
+                TaskRowContent(row, showNotes = true)
+            }
+        }
+
+        if (wishRows.isNotEmpty()) {
+            item(key = "wishes") {
+                CollapsibleSection(
+                    title = "Wishes",
+                    summary = countLabel(wishRows.count { it.depth == 0 }, "wish", "wishes"),
+                    modifier = Modifier.padding(start = Spacing.gutter, end = Spacing.gutter, top = Spacing.l),
+                ) {
+                    // A plain group here: CollapsibleSection already sits inside the gutter.
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(scheme.surfaceContainerLow),
+                    ) {
+                        wishRows.forEachIndexed { index, row ->
+                            key(row.task.id) {
+                                TaskRowContent(row, showNotes = true)
+                                if (index < wishRows.size - 1) GroupDivider(taskDividerInset(row.depth))
+                            }
+                        }
+                    }
+                }
             }
         }
 
         if (completedRows.isNotEmpty()) {
             item(key = "completed") {
                 CollapsibleSection(
-                    title = "Completed",
-                    summary = countLabel(completedRows.size, "task", "tasks"),
+                    title = if (isPurchases) "Bought" else "Completed",
+                    summary = if (isPurchases) {
+                        countLabel(completedRows.size, "item", "items")
+                    } else {
+                        countLabel(completedRows.size, "task", "tasks")
+                    },
                     modifier = Modifier.padding(start = Spacing.gutter, end = Spacing.gutter, top = Spacing.l),
                 ) {
                     // A plain group here: CollapsibleSection already sits inside the gutter.
@@ -283,12 +389,7 @@ private fun ListPage(
                     ) {
                         completedRows.forEachIndexed { index, row ->
                             key(row.task.id) {
-                                PhoneTaskItem(
-                                    task = row.task,
-                                    onToggle = onTaskToggle,
-                                    onDelete = onDeleteTask,
-                                    depth = row.depth,
-                                )
+                                TaskRowContent(row, showNotes = false)
                                 if (index < completedRows.size - 1) GroupDivider(taskDividerInset(row.depth))
                             }
                         }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.purchaseSupportingText
+import com.example.todowallapp.data.model.purchaseTitleText
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
@@ -82,6 +85,12 @@ internal fun taskDividerInset(depth: Int = 0): Dp = Spacing.xs + TaskTouchTarget
  *
  * The supporting line shows [listName] (with a colour dot) and [parentTitle] on Today, or the notes
  * when [showNotes] is set on the list page.
+ *
+ * A task in the Purchases list is drawn with [isPurchase]: its title carries the quantity (" × 2"), and
+ * the supporting line gives its category, "Ordered" while it is ordered, then its spec. An open one also
+ * gets "Mark ordered" or "Not ordered yet" in the ⋮ menu, which calls [onSetPurchaseOrdered].
+ * [linkedPurchaseLabel] (such as "2 things to buy") is a second quiet line for a task that purchases
+ * are waiting on.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -94,6 +103,9 @@ fun PhoneTaskItem(
     listName: String? = null,
     parentTitle: String? = null,
     showNotes: Boolean = false,
+    isPurchase: Boolean = false,
+    onSetPurchaseOrdered: ((Task, Boolean) -> Unit)? = null,
+    linkedPurchaseLabel: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val urgency = remember(task.id, task.dueDate, task.isCompleted) { task.getUrgencyLevel() }
@@ -103,6 +115,7 @@ fun PhoneTaskItem(
     val canLongPressDelete = task.parentId == null
 
     val supporting: String? = when {
+        isPurchase -> purchaseSupportingText(task)
         listName != null -> listOfNotNull(listName, parentTitle?.let { "part of $it" }).joinToString(" · ")
         showNotes && !task.isCompleted -> task.cleanNotes?.takeIf { it.isNotBlank() }
         else -> null
@@ -152,7 +165,7 @@ fun PhoneTaskItem(
                     .padding(vertical = Spacing.s),
             ) {
                 Text(
-                    text = task.title,
+                    text = if (isPurchase) purchaseTitleText(task.title, task.purchase.quantity) else task.title,
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (task.isCompleted) scheme.onSurfaceVariant else scheme.onSurface,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
@@ -174,9 +187,26 @@ fun PhoneTaskItem(
                         )
                     }
                 }
+                if (linkedPurchaseLabel != null && !task.isCompleted) {
+                    Text(
+                        text = linkedPurchaseLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             TaskMarkers(task = task, modifier = Modifier.alpha(contentAlpha))
-            TaskMenu(onDelete = { confirmDelete = true })
+            TaskMenu(
+                onDelete = { confirmDelete = true },
+                orderedLabel = if (isPurchase && !task.isCompleted && onSetPurchaseOrdered != null) {
+                    if (task.purchase.ordered) "Not ordered yet" else "Mark ordered"
+                } else {
+                    null
+                },
+                onToggleOrdered = { onSetPurchaseOrdered?.invoke(task, !task.purchase.ordered) },
+            )
         }
     }
 
@@ -195,9 +225,12 @@ fun PhoneTaskItem(
     }
 }
 
-/** The ⋮ menu: one destructive Delete, on a menu surface that stands clear of the page in both themes. */
+/**
+ * The ⋮ menu: one destructive Delete, on a menu surface that stands clear of the page in both themes.
+ * An open purchase has one more row above it, [orderedLabel], which calls [onToggleOrdered].
+ */
 @Composable
-private fun TaskMenu(onDelete: () -> Unit) {
+private fun TaskMenu(onDelete: () -> Unit, orderedLabel: String? = null, onToggleOrdered: () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     var open by remember { mutableStateOf(false) }
     Box {
@@ -209,6 +242,16 @@ private fun TaskMenu(onDelete: () -> Unit) {
             onDismissRequest = { open = false },
             containerColor = scheme.surfaceContainerHigh,
         ) {
+            if (orderedLabel != null) {
+                DropdownMenuItem(
+                    text = { Text(orderedLabel) },
+                    leadingIcon = { Icon(Icons.Outlined.LocalShipping, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onToggleOrdered()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Delete") },
                 leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
