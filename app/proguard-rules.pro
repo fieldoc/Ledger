@@ -63,3 +63,10 @@
 -keep class com.google.android.gms.tasks.** { *; }
 -keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
 -keep class * implements com.google.mlkit.common.sdkinternal.** { *; }
+
+# Gson reads and writes the purchase tick queue and the saved Purchases list by reflection. Their
+# field names are what is on disk, so they must not be renamed or removed.
+-keep class com.example.todowallapp.data.repository.PurchaseTick { *; }
+-keep class com.example.todowallapp.data.repository.PurchaseTickQueueFile { *; }
+-keep class com.example.todowallapp.data.repository.CachedPurchases { *; }
+-keep class com.example.todowallapp.data.repository.CachedPurchaseTask { *; }

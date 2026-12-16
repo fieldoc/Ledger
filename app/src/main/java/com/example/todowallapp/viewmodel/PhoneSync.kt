@@ -2,7 +2,9 @@ package com.example.todowallapp.viewmodel
 
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.Task
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 /**
  * The lists the phone shows after a refresh. A list whose tasks could not be read keeps the tasks
@@ -12,14 +14,19 @@ import java.time.LocalDate
  * copy from [local], so an older refresh cannot draw it back (see [InFlightChanges]).
  * Lists with open tasks come first, then by title. The Purchases list always comes last, and its
  * tasks keep their own order (needs, then wishes, then bought) rather than the normal one.
+ * [queuedTicks] are purchase ticks still waiting to be sent (task id to wanted bought or not): see [applyQueuedTicks].
  */
 internal fun buildPhoneLists(
     fetched: List<FetchedList>,
     local: List<TaskListWithTasks>,
     inFlightIds: Set<String> = emptySet(),
-    today: LocalDate = LocalDate.now()
+    today: LocalDate = LocalDate.now(),
+    queuedTicks: Map<String, Boolean> = emptyMap()
 ): List<TaskListWithTasks> {
-    val merged = keepInFlightTasks(mergeFetchedLists(fetched, local), local, inFlightIds)
+    val merged = applyQueuedTicks(
+        keepInFlightTasks(mergeFetchedLists(fetched, local), local, inFlightIds),
+        queuedTicks
+    )
     return merged
         .map { list -> list.copy(tasks = sortTasksForList(list, today)) }
         .sortedWith(
@@ -56,3 +63,42 @@ internal fun syncProblemLine(lastGoodTime: String?): String =
     } else {
         "Couldn't load your tasks yet. Check your connection and tap Refresh."
     }
+
+/**
+ * Shows every task in [queued] the way its waiting tick wants it (true = bought), whatever Google
+ * returned, so a refresh cannot undo a tick that has not been sent yet. A task with no waiting tick,
+ * or one that already matches, is left as it is.
+ */
+internal fun applyQueuedTicks(
+    lists: List<TaskListWithTasks>,
+    queued: Map<String, Boolean>,
+    now: LocalDateTime = LocalDateTime.now()
+): List<TaskListWithTasks> {
+    if (queued.isEmpty()) return lists
+    fun differs(task: Task): Boolean = queued[task.id]?.let { it != task.isCompleted } ?: false
+    return lists.map { list ->
+        if (list.tasks.none { differs(it) }) {
+            list
+        } else {
+            list.copy(
+                tasks = list.tasks.map { task ->
+                    when {
+                        !differs(task) -> task
+                        queued[task.id] == true -> task.copy(isCompleted = true, completedAt = task.completedAt ?: now)
+                        else -> task.copy(isCompleted = false, completedAt = null)
+                    }
+                }
+            )
+        }
+    }
+}
+
+/**
+ * [local] with the saved Purchases list added when [local] has no Purchases list of its own, so a load
+ * that cannot read it still has something to show. Otherwise [local] unchanged.
+ */
+internal fun localWithCachedPurchases(
+    local: List<TaskListWithTasks>,
+    cached: TaskListWithTasks?
+): List<TaskListWithTasks> =
+    if (cached == null || local.any { it.taskList.isPurchasesList() }) local else local + cached

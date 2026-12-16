@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.data.model.isPurchasesList
 import com.example.todowallapp.viewmodel.syncProblemLine
 import java.time.Instant
 import java.time.ZoneId
@@ -271,6 +272,11 @@ fun PhoneTodayScreen(
 
             // The lists could not be read, so "No tasks yet" would not be true; the line above says so.
             hasNoTasks && uiState.lastSyncFailed -> Unit
+
+            // Only the saved Purchases list is on screen: the other lists were never read, so
+            // "Nothing due today" would not be true. The line above says the load failed.
+            uiState.purchasesCachedAtMillis != null &&
+                uiState.taskLists.all { it.taskList.isPurchasesList() } -> Unit
 
             hasNoTasks -> item(key = "empty") {
                 PhoneGutter {

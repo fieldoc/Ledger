@@ -12,6 +12,9 @@ import com.example.todowallapp.data.repository.HttpPhotosPickerRepository
 import com.example.todowallapp.data.repository.ModePreferenceRepository
 import com.example.todowallapp.data.repository.PhotoPickingCoordinator
 import com.example.todowallapp.data.repository.PhotosPickerRepository
+import com.example.todowallapp.data.repository.PrefsTextStorage
+import com.example.todowallapp.data.repository.PurchaseTickQueue
+import com.example.todowallapp.data.repository.PurchasesCache
 import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.data.repository.WallPhotoStore
 import com.example.todowallapp.data.repository.WallSettingsRepository
@@ -59,6 +62,16 @@ class AppContainer(context: Context) {
     val scannerRepository: ScannerRepository by lazy { ScannerRepository() }
 
     val pendingCaptureStore: PendingCaptureStore by lazy { PendingCaptureStore(appContext) }
+
+    /** Purchase ticks waiting to be sent to Google; the phone's offline queue. */
+    val purchaseTickQueue: PurchaseTickQueue by lazy {
+        PurchaseTickQueue(PrefsTextStorage(appContext, "purchase_tick_queue", "queue"))
+    }
+
+    /** The Purchases list as last read, so the phone can open it with no connection. */
+    val purchasesCache: PurchasesCache by lazy {
+        PurchasesCache(PrefsTextStorage(appContext, "purchases_cache", "list"))
+    }
 
     val modePreferenceRepository: ModePreferenceRepository by lazy { ModePreferenceRepository(appContext) }
 

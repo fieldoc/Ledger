@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -114,13 +115,35 @@ fun PhoneListsScreen(
     onDeleteTask: (Task) -> Unit,
     modifier: Modifier = Modifier,
     onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
+    trip: TripSession = TripSession(),
+    onTripChange: (TripSession) -> Unit = {},
+    queuedTickCount: Int = 0,
+    purchasesCachedAtMillis: Long? = null,
+    isOnline: Boolean = true,
+    onSetPurchasesBought: (List<Task>, Boolean) -> Unit = { _, _ -> },
 ) {
     val pages = rememberSaveableStateHolder()
+    val tripShowing = openList != null && openList.taskList.isPurchasesList() && trip.open
     // Counted once per change to the lists, never per row.
     val countsByTask = remember(taskLists) { purchaseCountsByTask(taskLists) }
     val countsByList = remember(taskLists) { purchaseCountsByList(taskLists) }
-    pages.SaveableStateProvider(openList?.taskList?.id?.let { "list_$it" } ?: "overview") {
-        if (openList != null) {
+    pages.SaveableStateProvider(
+        if (tripShowing) "trip" else openList?.taskList?.id?.let { "list_$it" } ?: "overview"
+    ) {
+        if (openList != null && tripShowing) {
+            PhoneStoreTripScreen(
+                purchasesList = openList,
+                allLists = taskLists,
+                session = trip,
+                onSessionChange = onTripChange,
+                queuedTickCount = queuedTickCount,
+                cachedAtMillis = purchasesCachedAtMillis,
+                isOnline = isOnline,
+                onSetBought = onSetPurchasesBought,
+                onBack = { onTripChange(TripSession()) },
+                modifier = modifier,
+            )
+        } else if (openList != null) {
             ListPage(
                 list = openList,
                 purchaseCountsByTask = countsByTask,
@@ -128,6 +151,10 @@ fun PhoneListsScreen(
                 onTaskToggle = onTaskToggle,
                 onDeleteTask = onDeleteTask,
                 onSetPurchaseOrdered = onSetPurchaseOrdered,
+                onOpenTrip = { onTripChange(TripSession(open = true)) },
+                queuedTickCount = queuedTickCount,
+                cachedAtMillis = purchasesCachedAtMillis,
+                isOnline = isOnline,
                 modifier = modifier,
             )
         } else {
@@ -252,6 +279,10 @@ private fun ListPage(
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
     onSetPurchaseOrdered: (Task, Boolean) -> Unit,
+    onOpenTrip: () -> Unit,
+    queuedTickCount: Int,
+    cachedAtMillis: Long?,
+    isOnline: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -312,6 +343,28 @@ private fun ListPage(
                             color = scheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
+        }
+
+        if (isPurchases) {
+            if (list.tasks.isNotEmpty()) {
+                item(key = "store_trip") {
+                    PhoneGutter {
+                        FilledTonalButton(onClick = onOpenTrip, modifier = Modifier.fillMaxWidth()) {
+                            Text("Store trip")
+                        }
+                    }
+                }
+            }
+            item(key = "purchase_status") {
+                PhoneGutter {
+                    PurchasesStatusLines(
+                        queuedTickCount = queuedTickCount,
+                        cachedAtMillis = cachedAtMillis,
+                        isOnline = isOnline,
+                        modifier = Modifier.padding(top = Spacing.s),
+                    )
                 }
             }
         }

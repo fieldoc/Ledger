@@ -270,7 +270,7 @@ private fun TaskMenu(onDelete: () -> Unit, orderedLabel: String? = null, onToggl
  * neutral disc with a tick. Coral is kept for the main action and the selected state, not for done tasks.
  */
 @Composable
-private fun StatusCircle(isCompleted: Boolean, urgency: TaskUrgency, checkmarkAlpha: Float) {
+internal fun StatusCircle(isCompleted: Boolean, urgency: TaskUrgency, checkmarkAlpha: Float) {
     val scheme = MaterialTheme.colorScheme
     val wall = LocalWallColors.current
     val ring = when {
