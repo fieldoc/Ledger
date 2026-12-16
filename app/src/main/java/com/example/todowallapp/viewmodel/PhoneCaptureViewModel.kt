@@ -109,7 +109,7 @@ data class PhoneCaptureUiState(
     val dayPlanNeedsCalendar: Boolean = false,
     /** A short message from the planner, such as an answer it could not hear. */
     val dayPlanNotice: String? = null,
-    /** Today's events from the primary calendar; empty without calendar access. */
+    /** Today's events from the chosen calendar (else primary); empty without calendar access. */
     val todayEvents: List<CalendarEvent> = emptyList(),
     /** How many events an accepted day plan wrote, while its 8-second undo is open. */
     val planUndoCount: Int? = null,
@@ -302,7 +302,10 @@ class PhoneCaptureViewModel(
                 wakeHour = settings.sleepEndHour
                 sleepHour = settings.sleepStartHour
                 energyProfile = settings.energyProfile
+                val calendarChanged = savedCalendarId != settings.selectedCalendarId
                 savedCalendarId = settings.selectedCalendarId
+                // The Today tab reads the chosen calendar, so a new choice reloads it.
+                if (calendarChanged) refreshTodaySchedule()
                 voiceParsingCoordinator.wakeHour = wakeHour
                 voiceParsingCoordinator.sleepHour = sleepHour
                 _uiState.update {
@@ -1211,7 +1214,7 @@ class PhoneCaptureViewModel(
         }
     }
 
-    /** Writes the planned blocks to the primary calendar, closes the sheet and offers Undo. */
+    /** Writes the planned blocks to the chosen calendar, closes the sheet and offers Undo. */
     fun acceptDayPlan() {
         viewModelScope.launch {
             dayOrganizerCoordinator.acceptPlan().onSuccess { offerPlanUndo() }
@@ -1364,11 +1367,16 @@ class PhoneCaptureViewModel(
         voiceCaptureManager.startListening()
     }
 
-    /** Today's events from the primary calendar, or an empty list without calendar access. */
+    /**
+     * Today's events from the calendar chosen in Settings (the one plans are written to), else
+     * primary, or an empty list without calendar access. This matches the wall, which reads
+     * only its selected calendar.
+     */
     private suspend fun fetchTodayEvents(): Result<List<CalendarEvent>> {
         if (!authManager.hasCalendarScope()) return Result.success(emptyList())
         val today = LocalDate.now()
-        return calendarRepository.getEventsForDateRange(today, today).map { it[today].orEmpty() }
+        return calendarRepository.getEventsForDateRange(today, today, plannerCalendarId())
+            .map { it[today].orEmpty() }
     }
 
     /** Reloads the Today tab's schedule. A failed load keeps what is showing. */

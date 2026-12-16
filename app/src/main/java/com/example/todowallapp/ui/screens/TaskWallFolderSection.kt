@@ -2,7 +2,18 @@ package com.example.todowallapp.ui.screens
 
 import com.example.todowallapp.ui.theme.LocalWallColors
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector2D
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.composed
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
+import kotlinx.coroutines.launch
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -245,55 +256,44 @@ internal fun FolderSection(
                 exit = shrinkVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)) +
                     fadeOut(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    // Rows are keyed by task id, so a row keeps its own animation state when the task
-                    // above it completes, and a completed task's ripple plays on its own card.
-                    model.pendingGroups.forEach { group ->
-                        key(group.parent.id) {
-                            ParentChildGroup(group, folderId, selectedFocusKey, isAmbientMode, isExpanded, scheduledTaskIds, scheduledTaskTimes, today, holdProgressFraction, onParentClick, onTaskToggle, onTaskLongClick, onOpenScheduledTask)
-                        }
-                    }
-
-                    // Completed section divider + completed tasks
-                    if (model.shownCompletedTasks.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            HorizontalDivider(
-                                modifier = Modifier.weight(1f),
-                                thickness = 1.dp,
-                                color = colors.dividerColor
-                            )
-                            // A plain label, not an encoder stop: the encoder steps straight from
-                            // the last open task to the first completed one.
-                            Text(
-                                text = "COMPLETED",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.textMuted,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.weight(1f),
-                                thickness = 1.dp,
-                                color = colors.dividerColor
-                            )
-                        }
-
-                        model.shownCompletedTasks.forEach { completedTask ->
-                            key(completedTask.id) {
-                                val completedKey = taskFocusKey(folderId, completedTask.id)
-                                TaskItem(
-                                    task = completedTask,
-                                    isSelected = selectedFocusKey == completedKey,
-                                    isChild = false,
-                                    isAmbientMode = isAmbientMode,
-                                    today = today,
-                                    onClick = { onTaskToggle(completedTask) },
-                                    onLongClick = { onTaskLongClick(completedTask) }
-                                )
+                // Every row (open parent, open subtask, the Completed label, completed task) is a
+                // sibling in one keyed loop, in focus order. A task keeps its key, and so its row and
+                // its animation state, when it moves from the open rows to the completed ones, and
+                // driftPlacement glides it there instead of it jumping (drift to bottom).
+                val rows = folderRows(model, isExpanded)
+                Column(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
+                    rows.forEachIndexed { index, row ->
+                        key(row.key) {
+                            // The gaps the old nested layout had: 10 dp from a parent to its
+                            // subtasks, 16 dp between everything else.
+                            val gap = when {
+                                index == 0 -> 0.dp
+                                row is FolderRow.TaskRow && row.isChild -> 10.dp
+                                else -> 16.dp
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .driftPlacement()
+                                    .padding(top = gap)
+                            ) {
+                                when (row) {
+                                    FolderRow.CompletedLabel -> CompletedLabelRow()
+                                    is FolderRow.TaskRow -> FolderTaskRow(
+                                        row = row,
+                                        folderId = folderId,
+                                        selectedFocusKey = selectedFocusKey,
+                                        isAmbientMode = isAmbientMode,
+                                        scheduledTaskIds = scheduledTaskIds,
+                                        scheduledTaskTimes = scheduledTaskTimes,
+                                        today = today,
+                                        holdProgressFraction = holdProgressFraction,
+                                        onParentClick = onParentClick,
+                                        onTaskToggle = onTaskToggle,
+                                        onTaskLongClick = onTaskLongClick,
+                                        onOpenScheduledTask = onOpenScheduledTask
+                                    )
+                                }
                             }
                         }
                     }
@@ -303,65 +303,162 @@ internal fun FolderSection(
     }
 }
 
+/** One row of an open folder, in the same order as [buildFocusOrder] lists them. */
+private sealed interface FolderRow {
+    val key: String
+
+    /** An open parent, an open subtask or a completed task. The key is the task id alone, so it survives completion. */
+    class TaskRow(
+        val task: Task,
+        val kind: Kind,
+        /** For an open parent: its subtasks are shown under it. */
+        val showsChildren: Boolean = false
+    ) : FolderRow {
+        enum class Kind { PENDING_PARENT, PENDING_CHILD, COMPLETED }
+        override val key: String get() = task.id
+        val isChild: Boolean get() = kind == Kind.PENDING_CHILD
+    }
+
+    /** The plain "COMPLETED" divider. Not an encoder stop. */
+    data object CompletedLabel : FolderRow {
+        // Task ids from Google never contain a space, so this cannot clash with one.
+        override val key: String = "completed label"
+    }
+}
+
+private fun folderRows(model: FolderSectionModel, isExpanded: Boolean): List<FolderRow> {
+    val rows = mutableListOf<FolderRow>()
+    model.pendingGroups.forEach { group ->
+        val showChildren = isExpanded && group.children.isNotEmpty()
+        rows += FolderRow.TaskRow(group.parent, FolderRow.TaskRow.Kind.PENDING_PARENT, showsChildren = showChildren)
+        if (showChildren) {
+            group.children.forEach { child ->
+                rows += FolderRow.TaskRow(child, FolderRow.TaskRow.Kind.PENDING_CHILD)
+            }
+        }
+    }
+    if (model.shownCompletedTasks.isNotEmpty()) {
+        rows += FolderRow.CompletedLabel
+        model.shownCompletedTasks.forEach { rows += FolderRow.TaskRow(it, FolderRow.TaskRow.Kind.COMPLETED) }
+    }
+    // A task listed twice (a data glitch) would give two rows one key and crash the loop.
+    return rows.distinctBy { it.key }
+}
+
+/**
+ * One TaskItem call for open and completed tasks alike, so a task that completes keeps its row
+ * state (ripple, fades) while it drifts down.
+ */
 @Composable
-internal fun ParentChildGroup(
-    group: PendingTaskGroup,
+private fun FolderTaskRow(
+    row: FolderRow.TaskRow,
     folderId: String,
     selectedFocusKey: String?,
     isAmbientMode: Boolean,
-    isExpanded: Boolean,
     scheduledTaskIds: Set<String>,
     scheduledTaskTimes: Map<String, LocalDateTime>,
     today: LocalDate,
     holdProgressFraction: Float,
     onParentClick: (Task) -> Unit,
     onTaskToggle: (Task) -> Unit,
-    onTaskLongClick: (Task) -> Unit = {},
-    onOpenScheduledTask: (Task, LocalDateTime?) -> Unit = { _, _ -> }
+    onTaskLongClick: (Task) -> Unit,
+    onOpenScheduledTask: (Task, LocalDateTime?) -> Unit
 ) {
-    val parentKey = taskFocusKey(folderId, group.parent.id)
-    val shouldShowChildren = isExpanded && group.children.isNotEmpty()
+    val task = row.task
+    val focusKey = taskFocusKey(folderId, task.id)
+    val isSelected = selectedFocusKey == focusKey
+    val isOpen = row.kind != FolderRow.TaskRow.Kind.COMPLETED
+    TaskItem(
+        task = task,
+        isSelected = isSelected,
+        isChild = row.isChild,
+        isAmbientMode = isAmbientMode,
+        // Completed rows never showed the schedule chip or the hold ring; they still don't.
+        scheduledTaskIds = if (isOpen) scheduledTaskIds else emptySet(),
+        scheduledStartTime = if (isOpen) scheduledTaskTimes[task.id] else null,
+        isExpanded = row.showsChildren,
+        holdProgressFraction = if (isOpen && isSelected) holdProgressFraction else 0f,
+        today = today,
+        modifier = if (row.isChild) Modifier.padding(start = 32.dp) else Modifier,
+        onClick = {
+            if (row.kind == FolderRow.TaskRow.Kind.PENDING_PARENT) onParentClick(task) else onTaskToggle(task)
+        },
+        onLongClick = { onTaskLongClick(task) },
+        onOpenScheduledSlot = if (isOpen) {
+            { onOpenScheduledTask(task, scheduledTaskTimes[task.id]) }
+        } else null
+    )
+}
 
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        TaskItem(
-            task = group.parent,
-            isSelected = selectedFocusKey == parentKey,
-            isChild = false,
-            isAmbientMode = isAmbientMode,
-            scheduledTaskIds = scheduledTaskIds,
-            scheduledStartTime = scheduledTaskTimes[group.parent.id],
-            isExpanded = shouldShowChildren,
-            holdProgressFraction = if (selectedFocusKey == parentKey) holdProgressFraction else 0f,
-            today = today,
-            onClick = { onParentClick(group.parent) },
-            onLongClick = { onTaskLongClick(group.parent) },
-            onOpenScheduledSlot = {
-                onOpenScheduledTask(group.parent, scheduledTaskTimes[group.parent.id])
-            }
+@Composable
+private fun CompletedLabelRow() {
+    val colors = LocalWallColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            thickness = 1.dp,
+            color = colors.dividerColor
         )
+        // A plain label, not an encoder stop: the encoder steps straight from
+        // the last open task to the first completed one.
+        Text(
+            text = "COMPLETED",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textMuted,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
+        HorizontalDivider(
+            modifier = Modifier.weight(1f),
+            thickness = 1.dp,
+            color = colors.dividerColor
+        )
+    }
+}
 
-        if (shouldShowChildren) {
-            group.children.forEach { child ->
-                key(child.id) {
-                    val childKey = taskFocusKey(folderId, child.id)
-                    TaskItem(
-                        task = child,
-                        isSelected = selectedFocusKey == childKey,
-                        isChild = true,
-                        isAmbientMode = isAmbientMode,
-                        scheduledTaskIds = scheduledTaskIds,
-                        scheduledStartTime = scheduledTaskTimes[child.id],
-                        holdProgressFraction = if (selectedFocusKey == childKey) holdProgressFraction else 0f,
-                        today = today,
-                        modifier = Modifier.padding(start = 32.dp),
-                        onClick = { onTaskToggle(child) },
-                        onLongClick = { onTaskLongClick(child) },
-                        onOpenScheduledSlot = {
-                            onOpenScheduledTask(child, scheduledTaskTimes[child.id])
-                        }
-                    )
-                }
+/** Drift to bottom (design decision 1): about 300 ms, ease-in-out. */
+private const val DRIFT_MS = WallAnimations.MEDIUM
+
+private class DriftState {
+    var offset: Animatable<IntOffset, AnimationVector2D>? = null
+    var target: IntOffset = IntOffset.Zero
+}
+
+/**
+ * When a row's place in its column changes (a task completing and dropping to Completed, or the
+ * rows below a completed task closing the gap), it glides from where it was drawn to its new
+ * place instead of jumping. The first placement snaps, so opening a folder is unchanged. Only the
+ * drawing position moves: the layout, and so the focus-follow scroll after it settles, see the
+ * final place.
+ *
+ * The position is read inside the placement block, after the parent has placed the row, so the
+ * first frame at a new place is already drawn at the old one (no one-frame flash).
+ */
+private fun Modifier.driftPlacement(): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    val state = remember { DriftState() }
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, placeable.height) {
+            val target = coordinates?.positionInParent()?.round()
+            if (target == null) {
+                placeable.place(0, 0)
+                return@layout
             }
+            val anim = state.offset ?: Animatable(target, IntOffset.VectorConverter).also {
+                state.offset = it
+                state.target = target
+            }
+            if (target != state.target) {
+                state.target = target
+                scope.launch { anim.animateTo(target, tween(DRIFT_MS, easing = FocusGlowEasing)) }
+            }
+            val shift = anim.value - target
+            placeable.place(shift.x, shift.y)
         }
     }
 }

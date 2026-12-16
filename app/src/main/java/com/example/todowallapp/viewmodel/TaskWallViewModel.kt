@@ -442,6 +442,17 @@ class TaskWallViewModel(
                     _sleepEndHour.value = saved.sleepEndHour
                     refreshDayPlanningContext()
                 }
+                // A calendar chosen on the phone reaches a running wall. It is applied only if it
+                // differs and is still writable, the same path selectCalendar takes, without
+                // saving it again.
+                val savedId = saved.selectedCalendarId
+                val state = _uiState.value
+                if (savedId != null && savedId != state.selectedCalendarId &&
+                    state.calendars.any { it.id == savedId && it.isWritable }
+                ) {
+                    _uiState.update { it.copy(selectedCalendarId = savedId) }
+                    loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
+                }
             }
         }
         viewModelScope.launch {
