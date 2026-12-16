@@ -6,8 +6,11 @@ import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.normalizeForMatching
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskMetadata
+import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
+import com.example.todowallapp.data.repository.firstOccurrenceOnOrAfter
+import com.example.todowallapp.data.repository.toCalendarRrule
 import java.time.Duration
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -53,8 +56,8 @@ data class VoiceTarget(val taskId: String, val taskListId: String)
  * @property calendarAvailable true when the signed-in account lets the app write calendar
  *   events. An item with a clock time is then saved as an event; without it the item is saved
  *   as a task with the time on the end of its title.
- * @property calendarId the calendar a voice-made event is written to: the one the wall is set
- *   to show. Null means the primary calendar, which is what the phone uses.
+ * @property calendarId the calendar a voice-made event is written to: the one saved in Settings.
+ *   Null means the primary calendar.
  */
 data class VoiceAddOptions(
     val overrideListId: String?,
@@ -212,12 +215,23 @@ class VoiceCommandExecutor(
             // no task list. It runs for an hour, since nobody says how long drinks will be.
             val startTime = task.startTime
             if (startTime != null && calendar != null && options.calendarAvailable) {
-                val startAt = (task.dueDate ?: LocalDate.now()).atTime(startTime)
+                // A spoken repeat ("every Tuesday at 2 pm") rides along as the event's own
+                // recurrence. A rule that cannot be written safely gives a single event.
+                val rule = task.recurrenceRule
+                val rrule = rule?.toCalendarRrule()
+                val baseDate = task.dueDate ?: LocalDate.now()
+                val startDate = if (rule != null && rrule != null) {
+                    rule.firstOccurrenceOnOrAfter(baseDate)
+                } else {
+                    baseDate
+                }
+                val startAt = startDate.atTime(startTime)
                 calendar.createEvent(
                     title = task.title,
                     startDateTime = startAt,
                     endDateTime = startAt.plus(DEFAULT_EVENT_LENGTH),
-                    calendarId = options.calendarId ?: CalendarRepository.PRIMARY_CALENDAR_ID
+                    calendarId = options.calendarId ?: CalendarRepository.PRIMARY_CALENDAR_ID,
+                    recurrence = rrule?.let { listOf(it) }
                 )
                     .onSuccess {
                         savedCount++
@@ -327,19 +341,123 @@ class VoiceCommandExecutor(
     }
 
     /**
-     * AMEND: saves the corrected task as one new task. Unlike [add], a failed list creation is
-     * not an error here; the task goes to the default list instead. Returns
+     * AMEND ("actually make that Friday"): changes the task the last voice capture saved.
+     *
+     * With [lastSaved] (an entry of [VoiceAddSummary.savedTasks]) that task is updated in place,
+     * so no second copy appears. From the amended item it applies the title, due date, repeat,
+     * priority and preferred time when the item carries one (a field it leaves out stays as it
+     * is), and keeps any notes the task has. A different known list (picked on screen or named
+     * in the amendment) moves the task there, subtasks and all; a subtask is never moved away
+     * from its parent, and a list that does not exist yet is not made. A clock time in the
+     * amendment is not applied, because it would have to go on the title. If the saved task is
+     * no longer there (deleted, or already completed), the amendment is saved as a new task, as
+     * it is with no [lastSaved]. A failed read or write gives [VoiceOutcome.Failed].
+     *
+     * Without [lastSaved] the amended item is saved as one new task. Unlike [add], a failed
+     * list creation is not an error there; the task goes to the default list instead. Returns
      * [VoiceOutcome.NothingToDo] when the response has no titled task or no list can be found.
+     *
+     * [onSaved] gets the task as it now stands (new id and list after a move), so the caller
+     * can let a further amendment change it again.
      */
-    suspend fun amend(response: ParsedVoiceResponse, options: VoiceAddOptions): VoiceOutcome {
+    suspend fun amend(
+        response: ParsedVoiceResponse,
+        options: VoiceAddOptions,
+        lastSaved: ExistingTaskRef? = null,
+        onSaved: (ExistingTaskRef) -> Unit = {},
+    ): VoiceOutcome {
         val task = response.tasks.firstOrNull()?.takeIf { it.title.isNotBlank() }
             ?: return VoiceOutcome.NothingToDo
+        if (lastSaved != null) {
+            amendInPlace(lastSaved, task, options, onSaved)?.let { return it }
+        }
         val listId = options.resolveKnownListId(options.overrideListId)
             ?: options.resolveKnownListId(task.targetListId)
             ?: task.newListName?.let { name -> tasks.createTaskList(name).getOrNull()?.id }
             ?: options.defaultListId
             ?: return VoiceOutcome.NothingToDo
-        return createTask(listId, task, task.parentTaskId).toOutcome()
+        return createTask(listId, task, task.parentTaskId)
+            .onSuccess { created ->
+                onSaved(
+                    ExistingTaskRef(
+                        id = created.id,
+                        title = created.title.ifBlank { task.title },
+                        listId = listId,
+                        dueDate = task.dueDate,
+                        priority = task.priority,
+                        preferredTime = task.preferredTime?.name,
+                        parentId = task.parentTaskId
+                    )
+                )
+            }
+            .toOutcome()
+    }
+
+    /**
+     * Updates [ref] with what [item] carries. Returns null when the task is gone or already
+     * completed, so the caller falls back to saving a new one.
+     */
+    private suspend fun amendInPlace(
+        ref: ExistingTaskRef,
+        item: ParsedVoiceTaskItem,
+        options: VoiceAddOptions,
+        onSaved: (ExistingTaskRef) -> Unit,
+    ): VoiceOutcome? {
+        val current = tasks.getTasks(ref.listId)
+            .getOrElse { return VoiceOutcome.Failed(it) }
+            .firstOrNull { it.id == ref.id && !it.isCompleted }
+            ?: return null
+
+        val newTitle = item.title.trim()
+        if (newTitle.isNotEmpty() && newTitle != current.title.trim()) {
+            tasks.updateTaskTitle(ref.listId, ref.id, newTitle)
+                .onFailure { return VoiceOutcome.Failed(it) }
+        }
+
+        val newDue = item.dueDate
+        if (newDue != null && newDue != current.dueDate) {
+            tasks.updateTaskDueDate(ref.listId, ref.id, newDue)
+                .onFailure { return VoiceOutcome.Failed(it) }
+        }
+
+        // The same notes encoding createTask uses, merged with what the task already has.
+        val priority = if (item.priority != TaskPriority.NORMAL) item.priority else current.priority
+        val preferredTime = item.preferredTime?.name ?: current.preferredTime
+        val notes = TaskMetadata.encode(
+            current.cleanNotes,
+            item.recurrenceRule ?: current.recurrenceRule,
+            priority,
+            preferredTime
+        )
+        if (notes != (current.notes ?: "")) {
+            tasks.updateTaskNotes(ref.listId, ref.id, notes)
+                .onFailure { return VoiceOutcome.Failed(it) }
+        }
+
+        // Moved last, because the move can give the task a new id.
+        var taskId = ref.id
+        var listId = ref.listId
+        val targetListId = options.resolveKnownListId(options.overrideListId)
+            ?: options.resolveKnownListId(item.targetListId)
+        if (targetListId != null && targetListId != ref.listId && ref.parentId == null) {
+            val moved = tasks.moveTaskToList(ref.listId, ref.id, targetListId)
+                .getOrElse { return VoiceOutcome.Failed(it) }
+            taskId = moved.id.ifBlank { ref.id }
+            listId = targetListId
+        }
+
+        onSaved(
+            ref.copy(
+                id = taskId,
+                listId = listId,
+                listTitle = if (listId == ref.listId) ref.listTitle else null,
+                title = newTitle.ifEmpty { current.title },
+                dueDate = newDue ?: current.dueDate,
+                priority = priority,
+                preferredTime = preferredTime
+            )
+        )
+        return VoiceOutcome.Done
     }
 
     private suspend fun createTask(

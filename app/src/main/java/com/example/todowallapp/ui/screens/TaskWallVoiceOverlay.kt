@@ -66,7 +66,7 @@ import java.time.LocalDate
  * button is highlighted.
  *
  * @param voicePreviewFocus which draft-card row is highlighted: [VOICE_FOCUS_CONFIRM],
- *   [VOICE_FOCUS_CANCEL] or [VOICE_FOCUS_NEW_LIST].
+ *   [VOICE_FOCUS_CANCEL], [VOICE_FOCUS_NEW_LIST], [VOICE_FOCUS_SAVE_AND_PLAN] or [VOICE_FOCUS_RETRY].
  * @param voiceErrorFocus 0 highlights Retry, 1 highlights Dismiss on the error card.
  */
 @Composable
@@ -85,6 +85,8 @@ internal fun TaskWallVoiceOverlay(
     // also needs it, because the wall's planner reads the calendar.
     calendarAvailable: Boolean = true,
     onSaveAndPlan: () -> Unit = {},
+    // "Try again" on an unsure reschedule: listens once more, keeping the task it heard.
+    onRetryReschedule: () -> Unit = {},
     // Held by the screen so the encoder can scroll a long draft (see voicePreviewTurn).
     draftScrollState: ScrollState = rememberScrollState()
 ) {
@@ -293,6 +295,14 @@ internal fun TaskWallVoiceOverlay(
                                     )
                                 }
                             }
+                            if (showsRescheduleRetryRow(response)) {
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoiceSaveAndPlanRow(
+                                    focused = voicePreviewFocus == VOICE_FOCUS_RETRY,
+                                    onClick = onRetryReschedule,
+                                    label = "Try again"
+                                )
+                            }
                             response.visibleNewListOffer()?.let { offer ->
                                 Spacer(modifier = Modifier.height(Spacing.l))
                                 VoiceNewListRow(
@@ -486,6 +496,14 @@ internal const val VOICE_FOCUS_CONFIRM = 0
 internal const val VOICE_FOCUS_CANCEL = 1
 internal const val VOICE_FOCUS_NEW_LIST = 2
 internal const val VOICE_FOCUS_SAVE_AND_PLAN = 3
+internal const val VOICE_FOCUS_RETRY = 4
+
+/**
+ * Whether the wall's draft card offers "Try again": only for a reschedule Claude was unsure of
+ * (a sure one runs at once, with no card) and that names the task, so a second try can keep it.
+ */
+internal fun showsRescheduleRetryRow(response: ParsedVoiceResponse): Boolean =
+    response.intent == VoiceIntent.RESCHEDULE && response.tasks.firstOrNull()?.parentTaskId != null
 
 /**
  * Whether the wall's draft card shows "Save and plan my day": the shared rule
@@ -507,9 +525,11 @@ internal fun nextVoicePreviewFocus(
     current: Int,
     forward: Boolean,
     hasNewListRow: Boolean,
-    hasPlanRow: Boolean = false
+    hasPlanRow: Boolean = false,
+    hasRetryRow: Boolean = false
 ): Int {
     val order = buildList {
+        if (hasRetryRow) add(VOICE_FOCUS_RETRY)
         if (hasNewListRow) add(VOICE_FOCUS_NEW_LIST)
         if (hasPlanRow) add(VOICE_FOCUS_SAVE_AND_PLAN)
         add(VOICE_FOCUS_CONFIRM)
@@ -539,16 +559,18 @@ internal fun voicePreviewTurn(
     hasNewListRow: Boolean,
     canScrollDown: Boolean,
     canScrollUp: Boolean,
-    hasPlanRow: Boolean = false
+    hasPlanRow: Boolean = false,
+    hasRetryRow: Boolean = false
 ): VoicePreviewTurn {
     if (forward && canScrollDown) return VoicePreviewTurn.ScrollDown
     val firstRow = when {
+        hasRetryRow -> VOICE_FOCUS_RETRY
         hasNewListRow -> VOICE_FOCUS_NEW_LIST
         hasPlanRow -> VOICE_FOCUS_SAVE_AND_PLAN
         else -> VOICE_FOCUS_CONFIRM
     }
     if (!forward && canScrollUp && current == firstRow) return VoicePreviewTurn.ScrollUp
-    return VoicePreviewTurn.Focus(nextVoicePreviewFocus(current, forward, hasNewListRow, hasPlanRow))
+    return VoicePreviewTurn.Focus(nextVoicePreviewFocus(current, forward, hasNewListRow, hasPlanRow, hasRetryRow))
 }
 
 /**
@@ -559,7 +581,8 @@ internal fun voicePreviewTurn(
 @Composable
 internal fun VoiceSaveAndPlanRow(
     focused: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    label: String = "Save and plan my day"
 ) {
     val colors = LocalWallColors.current
     val shape = MaterialTheme.shapes.medium
@@ -575,7 +598,7 @@ internal fun VoiceSaveAndPlanRow(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            "Save and plan my day",
+            label,
             color = if (focused) colors.textPrimary else colors.textSecondary,
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,

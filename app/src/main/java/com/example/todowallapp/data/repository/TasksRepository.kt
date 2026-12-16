@@ -68,4 +68,21 @@ interface TasksRepository {
         taskId: String,
         notes: String
     ): Result<Task>
+
+    /** Replaces only the title. */
+    suspend fun updateTaskTitle(
+        taskListId: String,
+        taskId: String,
+        title: String
+    ): Result<Task>
+
+    /**
+     * Moves a task (with its subtasks) to the top of another list. Google gives the task a new
+     * id in some cases, so callers should use the id of the returned task from here on.
+     */
+    suspend fun moveTaskToList(
+        fromListId: String,
+        taskId: String,
+        toListId: String
+    ): Result<Task>
 }

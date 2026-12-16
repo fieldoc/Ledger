@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.ui.components.PhoneTaskEdits
+
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -97,6 +99,7 @@ fun PhoneRoot(
     isOnline: Boolean,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     onUndoCompletion: () -> Unit,
     onUndoDayPlan: () -> Unit,
     onRetryPendingCapture: (String) -> Unit,
@@ -136,7 +139,8 @@ fun PhoneRoot(
         if (undoTask != null) {
             if (planSnackbars[0] == 0) snackbar.currentSnackbarData?.dismiss()
             val result = snackbar.showSnackbar(
-                message = "Task completed",
+                // A completion, a delete or a spoken move; the ViewModel names which.
+                message = uiState.undoLabel ?: "Task completed",
                 actionLabel = "Undo",
                 duration = SnackbarDuration.Indefinite,
             )
@@ -285,6 +289,7 @@ fun PhoneRoot(
                                     isOnline = isOnline,
                                     onTaskToggle = onTaskToggle,
                                     onDeleteTask = onDeleteTask,
+                                    taskEdits = taskEdits,
                                     onRetryPendingCapture = onRetryPendingCapture,
                                     onRemovePendingCapture = onRemovePendingCapture,
                                     onCameraClick = onCameraClick,
@@ -302,6 +307,7 @@ fun PhoneRoot(
                                     onCloseList = { openListId = null },
                                     onTaskToggle = onTaskToggle,
                                     onDeleteTask = onDeleteTask,
+                                    taskEdits = taskEdits,
                                 )
 
                                 PhoneTab.SETTINGS -> settingsContent(Modifier.fillMaxSize())

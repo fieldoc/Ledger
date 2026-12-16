@@ -4,6 +4,14 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.example.todowallapp.data.model.TaskList
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,16 +28,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Repeat
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -76,8 +79,9 @@ internal fun taskDividerInset(depth: Int = 0): Dp = Spacing.xs + TaskTouchTarget
  * One task as a row inside a grouped block, used by Today and by the list page.
  *
  * Only the leading checkbox (a 48 dp target) ticks the task off or back on. Tapping the rest of the
- * row opens the title to its full length or folds it back to two lines, and does nothing else. Delete
- * sits in the ⋮ menu, and a long press on a top-level task offers it too; both go through a confirm dialog. Subtasks at [depth] > 0 are indented
+ * row opens the title to its full length or folds it back to two lines, and does nothing else. The ⋮
+ * menu, also opened by a long press on the row, holds Rename, Move to list (top-level tasks only, from
+ * [edits]) and Delete, which goes through a confirm dialog. Subtasks at [depth] > 0 are indented
  * under their parent with a thin line on the left.
  *
  * The supporting line shows [listName] (with a colour dot) and [parentTitle] on Today, or the notes
@@ -94,13 +98,23 @@ fun PhoneTaskItem(
     listName: String? = null,
     parentTitle: String? = null,
     showNotes: Boolean = false,
+    edits: PhoneTaskEdits = PhoneTaskEdits.None,
 ) {
     val scheme = MaterialTheme.colorScheme
     val urgency = remember(task.id, task.dueDate, task.isCompleted) { task.getUrgencyLevel() }
     var confirmDelete by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var choosingList by remember { mutableStateOf(false) }
     var expanded by rememberSaveable(task.id) { mutableStateOf(false) }
     val connectorColour = scheme.outlineVariant
-    val canLongPressDelete = task.parentId == null
+    // A subtask stays with its parent, so only a top-level task can go to another list.
+    val moveTargets = if (task.parentId == null) edits.otherListsFor(task) else emptyList()
+    val menuActions = buildList {
+        if (edits.canRename) add(MenuAction("Rename", Icons.Outlined.Edit) { renaming = true })
+        if (moveTargets.isNotEmpty()) add(MenuAction("Move to list", Icons.Outlined.FolderOpen) { choosingList = true })
+        add(MenuAction("Delete", Icons.Outlined.Delete, destructive = true) { confirmDelete = true })
+    }
 
     val supporting: String? = when {
         listName != null -> listOfNotNull(listName, parentTitle?.let { "part of $it" }).joinToString(" · ")
@@ -123,8 +137,8 @@ fun PhoneTaskItem(
                 // The row itself only opens or folds the title, with a normal ripple.
                 .combinedClickable(
                     onClickLabel = if (expanded) "Show less of the title" else "Show the whole title",
-                    onLongClickLabel = if (canLongPressDelete) "Delete task" else null,
-                    onLongClick = if (canLongPressDelete) ({ confirmDelete = true }) else null,
+                    onLongClickLabel = "Task options",
+                    onLongClick = { menuOpen = true },
                     onClick = { expanded = !expanded },
                 )
                 .padding(start = Spacing.xs + TaskTouchTarget * depth, end = Spacing.xs),
@@ -176,7 +190,7 @@ fun PhoneTaskItem(
                 }
             }
             TaskMarkers(task = task, modifier = Modifier.alpha(contentAlpha))
-            TaskMenu(onDelete = { confirmDelete = true })
+            CardMenu(open = menuOpen, onOpenChange = { menuOpen = it }, actions = menuActions)
         }
     }
 
@@ -193,33 +207,81 @@ fun PhoneTaskItem(
             onDismiss = { confirmDelete = false },
         )
     }
+
+    if (renaming) {
+        TextEntryDialog(
+            title = "Rename task",
+            label = "Title",
+            initial = task.title,
+            onDismiss = { renaming = false },
+            onSave = { title ->
+                renaming = false
+                if (title != task.title) edits.onRename(task, title)
+            },
+        )
+    }
+
+    if (choosingList) {
+        MoveToListDialog(
+            lists = moveTargets,
+            onDismiss = { choosingList = false },
+            onPick = { list ->
+                choosingList = false
+                edits.onMove(task, list.id)
+            },
+        )
+    }
 }
 
-/** The ⋮ menu: one destructive Delete, on a menu surface that stands clear of the page in both themes. */
-@Composable
-private fun TaskMenu(onDelete: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = scheme.onSurfaceVariant)
-        }
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            containerColor = scheme.surfaceContainerHigh,
-        ) {
-            DropdownMenuItem(
-                text = { Text("Delete") },
-                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-                colors = MenuDefaults.itemColors(textColor = scheme.error, leadingIconColor = scheme.error),
-                onClick = {
-                    open = false
-                    onDelete()
-                },
-            )
-        }
+/**
+ * What a task row's menu can do besides delete. [otherListsFor] gives the lists a task could
+ * move to (every list but its own). [None] leaves just Delete.
+ */
+class PhoneTaskEdits(
+    val otherListsFor: (Task) -> List<TaskList>,
+    val onRename: (Task, String) -> Unit,
+    val onMove: (Task, String) -> Unit,
+    val canRename: Boolean = true,
+) {
+    companion object {
+        val None = PhoneTaskEdits(
+            otherListsFor = { emptyList() },
+            onRename = { _, _ -> },
+            onMove = { _, _ -> },
+            canRename = false,
+        )
     }
+}
+
+/** Picks the list a task moves to. Tapping a list moves it at once; Cancel leaves it. */
+@Composable
+private fun MoveToListDialog(lists: List<TaskList>, onDismiss: () -> Unit, onPick: (TaskList) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Move to list") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                lists.forEach { list ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = RowMinHeight)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { onPick(list) }
+                            .padding(horizontal = Spacing.s),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ListDot(list.title, size = 8.dp)
+                        Spacer(Modifier.width(Spacing.s))
+                        Text(list.title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /**

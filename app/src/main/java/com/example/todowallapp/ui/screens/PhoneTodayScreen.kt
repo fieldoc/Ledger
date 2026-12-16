@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.ui.components.PhoneTaskEdits
+
 import com.example.todowallapp.viewmodel.syncProblemLine
 import java.time.Instant
 import java.time.ZoneId
@@ -137,6 +139,7 @@ fun PhoneTodayScreen(
     isOnline: Boolean,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     onRetryPendingCapture: (String) -> Unit,
     onRemovePendingCapture: (String) -> Unit,
     onCameraClick: () -> Unit,
@@ -295,6 +298,7 @@ fun PhoneTodayScreen(
                                 task = nextUp.task,
                                 onToggle = onTaskToggle,
                                 onDelete = onDeleteTask,
+                                edits = taskEdits,
                                 listName = nextUp.listName,
                             )
                         }
@@ -303,9 +307,9 @@ fun PhoneTodayScreen(
             }
 
             else -> {
-                taskSection("Overdue", sections.overdue, onTaskToggle, onDeleteTask)
-                taskSection("Due today", sections.dueToday, onTaskToggle, onDeleteTask)
-                taskSection("Coming up", sections.comingUp, onTaskToggle, onDeleteTask)
+                taskSection("Overdue", sections.overdue, onTaskToggle, onDeleteTask, taskEdits)
+                taskSection("Due today", sections.dueToday, onTaskToggle, onDeleteTask, taskEdits)
+                taskSection("Coming up", sections.comingUp, onTaskToggle, onDeleteTask, taskEdits)
             }
         }
     }
@@ -316,6 +320,7 @@ private fun LazyListScope.taskSection(
     entries: List<TodayEntry>,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
 ) {
     if (entries.isEmpty()) return
     item(key = "header_$title") { PhoneGutter { SectionHeader(title, count = entries.size) } }
@@ -325,6 +330,7 @@ private fun LazyListScope.taskSection(
                 task = entry.task,
                 onToggle = onTaskToggle,
                 onDelete = onDeleteTask,
+                edits = taskEdits,
                 listName = entry.listTitle,
                 parentTitle = entry.parentTitle,
             )

@@ -37,10 +37,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,36 +69,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.Spacing
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** The one snackbar host, so any screen can offer Undo. */
 val LocalSnackbar = staticCompositionLocalOf { SnackbarHostState() }
-
-/**
- * Runs [act] off the main thread, then shows [message] with Undo; [undo]
- * runs if the user taps it. [after] runs once either way, to refresh the screen.
- * [duration] is how long the snackbar stays up.
- */
-fun CoroutineScope.undoable(
-    snackbar: SnackbarHostState,
-    message: String,
-    act: suspend () -> Unit,
-    undo: suspend () -> Unit,
-    after: () -> Unit = {},
-    duration: SnackbarDuration = SnackbarDuration.Short,
-) = launch {
-    withContext(Dispatchers.IO) { act() }
-    after()
-    snackbar.currentSnackbarData?.dismiss()
-    val r = snackbar.showSnackbar(message, actionLabel = "Undo", duration = duration)
-    if (r == SnackbarResult.ActionPerformed) {
-        withContext(Dispatchers.IO) { undo() }
-        after()
-    }
-}
 
 /** Text colours of the six name-picked colours, for light theme (dark, saturated tones). */
 private val ListDotLight = listOf(
@@ -403,14 +375,45 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
     }
 }
 
-/** The ⋮ menu in a card's corner, for the actions used now and then. */
+/** One entry of [CardMenu]. A [destructive] entry is drawn in the error colour. */
+internal class MenuAction(
+    val label: String,
+    val icon: ImageVector? = null,
+    val destructive: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/**
+ * A ⋮ button and its menu, on a surface that stands clear of the page in both themes. [open]
+ * is held by the caller, so something else (a long press on the row) can open the same menu.
+ */
 @Composable
-internal fun CardMenu(vararg actions: Pair<String, () -> Unit>) {
-    var open by remember { mutableStateOf(false) }
+internal fun CardMenu(open: Boolean, onOpenChange: (Boolean) -> Unit, actions: List<MenuAction>) {
+    val scheme = MaterialTheme.colorScheme
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            actions.forEach { (label, act) -> DropdownMenuItem(text = { Text(label) }, onClick = { open = false; act() }) }
+        IconButton(onClick = { onOpenChange(true) }) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = scheme.onSurfaceVariant)
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { onOpenChange(false) },
+            containerColor = scheme.surfaceContainerHigh,
+        ) {
+            actions.forEach { action ->
+                DropdownMenuItem(
+                    text = { Text(action.label) },
+                    leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null) } },
+                    colors = if (action.destructive) {
+                        MenuDefaults.itemColors(textColor = scheme.error, leadingIconColor = scheme.error)
+                    } else {
+                        MenuDefaults.itemColors()
+                    },
+                    onClick = {
+                        onOpenChange(false)
+                        action.onClick()
+                    },
+                )
+            }
         }
     }
 }

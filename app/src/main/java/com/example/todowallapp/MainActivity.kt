@@ -1,5 +1,7 @@
 package com.example.todowallapp
 
+import com.example.todowallapp.ui.components.PhoneTaskEdits
+
 import com.example.todowallapp.ui.components.PhoneDayPlanSheet
 import android.Manifest
 import android.app.Activity
@@ -36,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -212,6 +215,9 @@ fun TaskWallApp(
     val lightStartHour by wallViewModel.lightStartHour.collectAsStateWithLifecycle()
     val lightEndHour by wallViewModel.lightEndHour.collectAsStateWithLifecycle()
     val syncIntervalMinutes by wallViewModel.syncIntervalMinutes.collectAsStateWithLifecycle()
+    // The wall keeps its own copy of "is a Claude key saved". A key saved or cleared in phone
+    // mode changes the phone's copy first, so the wall re-reads the store when that happens.
+    LaunchedEffect(phoneUiState.claudeKeyPresent) { wallViewModel.refreshClaudeKeyPresent() }
 
     var isDarkTheme by remember { mutableStateOf(true) }
     var signInError by remember { mutableStateOf<String?>(null) }
@@ -420,7 +426,9 @@ fun TaskWallApp(
                             signInError = null
                             calendarScopeLauncher.launch(authManager.getCalendarReconsentIntent())
                         },
-                        onSignOut = { wallViewModel.signOut() }
+                        onSignOut = { wallViewModel.signOut() },
+                        // The wall's refresh renews an expired sign-in silently, or goes to sign-in.
+                        onSignInExpired = wallViewModel::refresh
                     )
                 }
             }
@@ -473,6 +481,7 @@ private fun WallModeContent(
     val onClearWeatherApiKey: () -> Unit = {
         weatherKeyStore.clearApiKey()
         weatherApiKeyPresent = false
+        viewModel.clearWeather()
     }
     val onSearchCities: suspend (String) -> List<String> = { query ->
         weatherRepository.searchCities(query).map { suggestion ->
@@ -500,6 +509,9 @@ private fun WallModeContent(
     var promotionFocusRow by remember { mutableIntStateOf(0) }
     var promotionIsAdjusting by remember { mutableStateOf(false) }
     var calendarSlotAnchor by remember { mutableStateOf<LocalDateTime?>(null) }
+    // Set when a scheduled task opens the calendar on its own day, so the page-enter effect
+    // below does not snap that choice back to today.
+    var keepOpenedDateOnEnter by remember { mutableStateOf(false) }
     // The wall's one idle state (quiet and sleep tiers), for both pages. It lives here, outside
     // the pager, because the pager only composes the page in front: it used to live inside the
     // tasks page, so its timer stopped whenever the calendar was in front and the calendar never
@@ -618,6 +630,7 @@ private fun WallModeContent(
                                 if (scheduledAt != null) {
                                     calendarSlotAnchor = scheduledAt
                                     viewModel.selectCalendarDate(scheduledAt.toLocalDate())
+                                    keepOpenedDateOnEnter = true
                                 }
                                 pagerState.animateScrollToPage(1)
                             }
@@ -632,6 +645,7 @@ private fun WallModeContent(
                         onDismissVoiceError = viewModel::dismissVoiceError,
                         onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
                         onSaveAndPlanVoice = viewModel::confirmVoiceTasksAndPlan,
+                        onRetryRescheduleVoice = viewModel::retryReschedule,
                         dayOrganizerState = dayOrganizerState,
                         onAcceptDayPlan = { viewModel.acceptDayPlan() },
                         onAdjustDayPlan = { viewModel.adjustDayPlan() },
@@ -656,6 +670,7 @@ private fun WallModeContent(
                             when (undo.action) {
                                 UndoAction.COMPLETE -> undo.task.title
                                 UndoAction.DELETE -> "Deleted: ${undo.task.title}"
+                                UndoAction.RESCHEDULE -> "Rescheduled: ${undo.task.title}"
                             }
                         },
                         onUndo = viewModel::undoCompletion,
@@ -698,13 +713,14 @@ private fun WallModeContent(
                         plannerNotice = plannerNotice,
                         // Search, filter, reorder, priority, recurrence
                         isSearchActive = uiState.isSearchActive,
-                        searchQuery = uiState.searchQuery,
                         activeFilters = uiState.activeFilters,
                         filteredTasks = viewModel.getFilteredTasks(),
                         reorderModeTaskId = uiState.reorderModeTaskId,
                         onToggleFilter = viewModel::toggleFilter,
-                        onSetSearchQuery = viewModel::setSearchQuery,
                         onClearSearch = viewModel::clearSearch,
+                        calendars = uiState.calendars,
+                        selectedCalendarId = uiState.selectedCalendarId,
+                        onSelectCalendar = viewModel::selectCalendar,
                         onSetPriority = viewModel::setTaskPriority,
                         onEnterReorder = viewModel::enterReorderMode,
                         onMoveReorder = viewModel::moveReorder,
@@ -786,7 +802,6 @@ private fun WallModeContent(
                         onSelectDate = viewModel::selectCalendarDate,
                         onSelectCalendar = viewModel::selectCalendar,
                         onRequestCalendarAccess = onRequestCalendarAccess,
-                        onOpenPromotionAt = viewModel::setPromotionStartTime,
                         isPromotionDraftOpen = uiState.promotionDraft != null,
                         slotAnchorTime = calendarSlotAnchor,
                         pendingTasksByList = pendingTasksByList,
@@ -879,11 +894,16 @@ private fun WallModeContent(
         }
 
         LaunchedEffect(pagerState.currentPage, uiState.hasCalendarScope) {
-            if (pagerState.currentPage == 1 && uiState.hasCalendarScope) {
-                // Always snap back to today every time the calendar tab is entered. The view is
-                // not touched here: it only changes when the user changes it. (This used to force
-                // Month whenever this composable started over, which undid a chosen Week.)
-                viewModel.selectCalendarDate(LocalDate.now())
+            if (pagerState.currentPage == 1) {
+                val keepOpenedDate = keepOpenedDateOnEnter
+                keepOpenedDateOnEnter = false
+                // Always snap back to today every time the calendar tab is entered, except when a
+                // scheduled task just opened it on its own day. The view is not touched here: it
+                // only changes when the user changes it. (This used to force Month whenever this
+                // composable started over, which undid a chosen Week.)
+                if (uiState.hasCalendarScope && !keepOpenedDate) {
+                    viewModel.selectCalendarDate(LocalDate.now())
+                }
             }
         }
 
@@ -1043,7 +1063,8 @@ private fun PhoneModeContent(
     onSwitchMode: () -> Unit,
     calendarAvailable: Boolean,
     onRequestCalendarAccess: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onSignInExpired: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -1080,6 +1101,8 @@ private fun PhoneModeContent(
     }
     // Loads today's schedule, and picks up a day plan that was waiting for calendar access.
     LaunchedEffect(calendarAvailable) { phoneViewModel.onCalendarAccessChanged(calendarAvailable) }
+    val currentSignInExpired by rememberUpdatedState(onSignInExpired)
+    LaunchedEffect(phoneViewModel) { phoneViewModel.signInExpired.collect { currentSignInExpired() } }
     // Leaving the app while listening would keep the phone's sound muted until the session
     // timed out, so the session ends as soon as the activity stops.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1143,6 +1166,17 @@ private fun PhoneModeContent(
             isOnline = isOnline,
             onTaskToggle = phoneViewModel::toggleTaskCompletion,
             onDeleteTask = phoneViewModel::deleteTask,
+            taskEdits = remember(phoneViewModel, phoneUiState.taskLists) {
+                PhoneTaskEdits(
+                    otherListsFor = { task ->
+                        phoneUiState.taskLists
+                            .filter { list -> list.tasks.none { it.id == task.id } }
+                            .map { it.taskList }
+                    },
+                    onRename = phoneViewModel::renameTask,
+                    onMove = phoneViewModel::moveTaskToList,
+                )
+            },
             onUndoCompletion = phoneViewModel::undoCompletion,
             onUndoDayPlan = phoneViewModel::undoDayPlan,
             onRetryPendingCapture = phoneViewModel::retryPendingCapture,
@@ -1165,6 +1199,8 @@ private fun PhoneModeContent(
                     wakeHour = phoneUiState.wakeHour,
                     sleepHour = phoneUiState.sleepHour,
                     onDayHoursChange = phoneViewModel::updateDayHours,
+                    energyProfile = phoneUiState.energyProfile,
+                    onEnergyProfileChange = phoneViewModel::setEnergyProfile,
                     onSaveClaudeKey = phoneViewModel::validateAndSaveClaudeKey,
                     onClearClaudeKey = phoneViewModel::clearClaudeKey,
                     onSwitchMode = onSwitchMode,
@@ -1216,6 +1252,10 @@ private fun PhoneModeContent(
         onPlanAnyway = phoneViewModel::planDayAnyway,
         onCancel = phoneViewModel::cancelDayPlan,
         onCancelListening = phoneViewModel::cancelDayPlanListening,
+        onRetry = phoneViewModel::retryDayPlan,
+        taskNames = remember(phoneUiState.taskLists) {
+            phoneUiState.taskLists.flatMap { it.tasks }.associate { it.id to it.title }
+        },
         amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
     )
 }

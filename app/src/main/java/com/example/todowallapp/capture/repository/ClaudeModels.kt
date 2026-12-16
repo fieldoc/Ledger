@@ -27,9 +27,6 @@ internal const val CLAUDE_API_ENDPOINT = "https://api.anthropic.com/v1/messages"
 /** This version rejects `temperature`, `top_p` and `top_k` with a 400, so none are ever sent. */
 internal const val CLAUDE_API_VERSION = "2026-10-21"
 
-/** Claude's server-side web search tool, run by Anthropic, not by this app. */
-internal const val CLAUDE_WEB_SEARCH_TOOL_TYPE = "web_search_20260318"
-
 enum class VoiceIntent { ADD, COMPLETE, RESCHEDULE, DELETE, QUERY, AMEND, DAY_PLAN }
 
 enum class PreferredTime { MORNING, AFTERNOON, EVENING }

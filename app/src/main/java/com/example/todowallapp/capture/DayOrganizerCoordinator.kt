@@ -235,7 +235,6 @@ class DayOrganizerCoordinator(
     private var taskProvider: (() -> List<ExistingTaskRef>)? = null
     private var eventsProvider: (suspend () -> List<String>)? = null
     private var weatherProvider: (suspend () -> String?)? = null
-    private var groundingContextProvider: (suspend () -> String?)? = null
     private var selectedCalendarId: String = CalendarRepository.PRIMARY_CALENDAR_ID
     private var wakeHour: Int = 7
     private var sleepHour: Int = 23
@@ -278,7 +277,6 @@ class DayOrganizerCoordinator(
         wakeHour: Int = 7,
         sleepHour: Int = 23,
         focusedListTitle: String? = null,
-        groundingContextProvider: (suspend () -> String?)? = null,
         energyProfile: EnergyProfile = EnergyProfile.BALANCED
     ) {
         if (_state.value !is DayOrganizerState.Idle) return
@@ -289,7 +287,6 @@ class DayOrganizerCoordinator(
         this.eventsProvider = eventsProvider
         this.selectedCalendarId = selectedCalendarId
         this.weatherProvider = weatherProvider
-        this.groundingContextProvider = groundingContextProvider
         this.wakeHour = wakeHour
         this.sleepHour = sleepHour
         this.focusedListTitle = focusedListTitle
@@ -504,7 +501,6 @@ class DayOrganizerCoordinator(
         taskProvider = null
         eventsProvider = null
         weatherProvider = null
-        groundingContextProvider = null
         focusedListTitle = null
         energyProfile = EnergyProfile.BALANCED
         wakeHour = 7
@@ -602,7 +598,6 @@ class DayOrganizerCoordinator(
                     }
                     val tasks = taskProvider?.invoke() ?: emptyList()
                     val weather = weatherProvider?.invoke()
-                    val grounding = groundingContextProvider?.invoke()
                     val targetDate = LocalDate.now()
 
                     val prompt: ClaudePrompt = claudeCaptureRepository.buildDayPlanClaudePrompt(
@@ -615,7 +610,6 @@ class DayOrganizerCoordinator(
                         wakeHour = wakeHour,
                         sleepHour = sleepHour,
                         focusedListTitle = focusedListTitle,
-                        groundingContext = grounding,
                         energyProfile = energyProfile
                     )
 

@@ -39,12 +39,18 @@ interface CalendarRepository {
         calendarId: String = PRIMARY_CALENDAR_ID
     ): Result<CalendarEvent>
 
+    /**
+     * Creates a plain event. [recurrence] makes it repeat: a list of RFC 5545 lines, in practice
+     * one `RRULE:...` line (see [toCalendarRrule]). Lines that do not start with `RRULE:` are
+     * dropped, and null or an empty list makes a single event.
+     */
     suspend fun createEvent(
         title: String,
         startDateTime: LocalDateTime,
         endDateTime: LocalDateTime,
         calendarId: String = PRIMARY_CALENDAR_ID,
-        description: String? = null
+        description: String? = null,
+        recurrence: List<String>? = null
     ): Result<CalendarEvent>
 
     suspend fun deleteEvent(calendarId: String, eventId: String): Result<Unit>

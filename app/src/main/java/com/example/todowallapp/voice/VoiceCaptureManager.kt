@@ -33,7 +33,6 @@ sealed class VoiceInputState {
         val response: ParsedVoiceResponse
     ) : VoiceInputState() {
         // Convenience accessors for backwards compatibility
-        val transcribedText: String get() = response.tasks.firstOrNull()?.title ?: response.rawTranscript
         val dueDate: LocalDate? get() = response.tasks.firstOrNull()?.dueDate
         val targetListId: String? get() = response.tasks.firstOrNull()?.targetListId
         val clarification: String? get() = response.clarification

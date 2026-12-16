@@ -178,24 +178,6 @@ class ClaudeLiveTest {
         assertTrue(titles.any { it.contains("eggs", ignoreCase = true) })
     }
 
-    @Test
-    fun f_webLookupReturnsText() = runBlocking {
-        val text = timed("web lookup", { "chars=${it?.length}" }) {
-            runBlocking { repository.fetchGroundingContext(apiKey, "Victoria, BC", today) }
-        }
-        assertNotNull("web lookup returned null (it fails silently, so check the log line above)", text)
-        assertFalse(text!!.isBlank())
-
-        // Prove the search really ran on Anthropic's side, not just that some text came back.
-        val reply = com.google.gson.JsonParser.parseString(recordingClient.lastReply).asJsonObject
-        val types = reply.getAsJsonArray("content").map { it.asJsonObject.get("type").asString }
-        val searches = reply.getAsJsonObject("usage").getAsJsonObject("server_tool_use")?.get("web_search_requests")?.asInt ?: 0
-        record("web lookup detail", 0, "stop_reason=${reply.get("stop_reason").asString} blocks=${types.groupingBy { it }.eachCount()} searches=$searches")
-        assertTrue("no server_tool_use block: $types", "server_tool_use" in types)
-        assertTrue("no web_search_tool_result block: $types", "web_search_tool_result" in types)
-        assertTrue("searches=$searches", searches in 1..2)
-    }
-
     /** A small white JPEG with a heading and three items in black text. */
     private fun listJpeg(): ByteArray {
         System.setProperty("java.awt.headless", "true")

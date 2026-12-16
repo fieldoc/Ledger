@@ -92,6 +92,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskPriority
@@ -165,6 +166,7 @@ internal fun TaskWallScreen(
     onDismissVoiceError: () -> Unit = {},
     onToggleVoiceNewList: () -> Unit = {},
     onSaveAndPlanVoice: () -> Unit = {},
+    onRetryRescheduleVoice: () -> Unit = {},
     // Day organizer (routed from unified voice)
     dayOrganizerState: DayOrganizerState = DayOrganizerState.Idle,
     onAcceptDayPlan: () -> Unit = {},
@@ -228,13 +230,15 @@ internal fun TaskWallScreen(
     plannerNotice: String? = null,
     // Search, filter, reorder, priority, recurrence
     isSearchActive: Boolean = false,
-    searchQuery: String? = null,
     activeFilters: Set<TaskFilter> = emptySet(),
     filteredTasks: List<Pair<Task, String>> = emptyList(),
     reorderModeTaskId: String? = null,
     onToggleFilter: (TaskFilter) -> Unit = {},
-    onSetSearchQuery: (String) -> Unit = {},
     onClearSearch: () -> Unit = {},
+    // The calendar new events and day plans go to, chosen in Settings.
+    calendars: List<GoogleCalendar> = emptyList(),
+    selectedCalendarId: String? = null,
+    onSelectCalendar: (String) -> Unit = {},
     onSetPriority: (Task, TaskPriority) -> Unit = { _, _ -> },
     onEnterReorder: (String) -> Unit = {},
     onMoveReorder: (Int) -> Boolean = { false },
@@ -321,7 +325,6 @@ internal fun TaskWallScreen(
     // Screen, focused row, adjust mode and Custom field values; driven by both the
     // encoder (key handler below) and touch (the overlay's callbacks).
     val recurrencePickerState = remember { RecurrencePickerState() }
-    var isSearchFocused by remember { mutableStateOf(false) }
     val viewSwitcherOptions = remember {
         listOf(
             ViewSwitcherOption(key = "tasks", label = "Tasks"),
@@ -391,7 +394,6 @@ internal fun TaskWallScreen(
 
     // Focus breadcrumb state
     val breadcrumbVisible = remember { Animatable(0f) }
-    val breadcrumbScope = rememberCoroutineScope()
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -1127,7 +1129,8 @@ internal fun TaskWallScreen(
                                     hasNewListRow = voiceState.response.visibleNewListOffer() != null,
                                     canScrollDown = voiceDraftScrollState.canScrollForward,
                                     canScrollUp = voiceDraftScrollState.canScrollBackward,
-                                    hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope)
+                                    hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope),
+                                    hasRetryRow = showsRescheduleRetryRow(voiceState.response)
                                 )
                                 when (turn) {
                                     is VoicePreviewTurn.Focus -> if (turn.row != voicePreviewFocus) {
@@ -1144,11 +1147,12 @@ internal fun TaskWallScreen(
                                     }
                                 }
                             }
-                            Key.Enter, Key.NumPadEnter -> {
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
                                 when (voicePreviewFocus) {
                                     VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
                                     VOICE_FOCUS_SAVE_AND_PLAN -> onSaveAndPlanVoice()
                                     VOICE_FOCUS_CANCEL -> onCancelVoice()
+                                    VOICE_FOCUS_RETRY -> onRetryRescheduleVoice()
                                     else -> onConfirmVoice(null)
                                 }
                                 performAppHaptic(view, context, AppHapticPattern.CONFIRM)
@@ -1166,7 +1170,7 @@ internal fun TaskWallScreen(
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
                             }
-                            Key.Enter, Key.NumPadEnter -> {
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
                                 if (voiceState.canRetry && voiceErrorFocus == 0) {
                                     onRetryVoice()
                                 } else {
@@ -1320,7 +1324,7 @@ internal fun TaskWallScreen(
                 if (showSearchOverlay) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         val rows = SearchFilterRows.order(
-                            showClearAll = activeFilters.isNotEmpty() || searchQuery != null
+                            showClearAll = activeFilters.isNotEmpty()
                         )
                         val position = rows.indexOf(searchOverlayIndex)
                         when (keyEvent.key) {
@@ -1569,7 +1573,6 @@ internal fun TaskWallScreen(
             // on top of the header. It appears only while a search or filter is on.
             if (isSearchActive) {
                 val filterLabel = buildString {
-                    if (searchQuery != null) append("\"$searchQuery\" ")
                     if (activeFilters.isNotEmpty()) {
                         append(activeFilters.joinToString(" \u00B7 ") { filter ->
                             when (filter) {
@@ -1727,7 +1730,10 @@ internal fun TaskWallScreen(
                 onPlanDay = onPlanDay,
                 hasCalendarScope = hasCalendarScope,
                 energyProfile = energyProfile,
-                onEnergyProfileChange = onEnergyProfileChange
+                onEnergyProfileChange = onEnergyProfileChange,
+                calendars = calendars,
+                selectedCalendarId = selectedCalendarId,
+                onSelectCalendar = onSelectCalendar
             )
         }
 
@@ -1758,7 +1764,6 @@ internal fun TaskWallScreen(
             visible = showSearchOverlay,
             activeFilters = activeFilters,
             selectedIndex = searchOverlayIndex,
-            hasActiveSearch = searchQuery != null,
             onVoiceSearch = {
                 showSearchOverlay = false
                 startVoiceWithPermission()
@@ -1803,6 +1808,7 @@ internal fun TaskWallScreen(
             onToggleNewList = onToggleVoiceNewList,
             calendarAvailable = hasCalendarScope,
             onSaveAndPlan = onSaveAndPlanVoice,
+            onRetryReschedule = onRetryRescheduleVoice,
             draftScrollState = voiceDraftScrollState
         )
 

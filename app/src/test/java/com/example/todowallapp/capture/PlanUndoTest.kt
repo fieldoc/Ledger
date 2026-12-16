@@ -24,7 +24,7 @@ class PlanUndoTest {
             Result.success(emptyMap<LocalDate, List<CalendarEvent>>())
         override suspend fun createEvent(task: Task, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String) =
             Result.failure<CalendarEvent>(UnsupportedOperationException())
-        override suspend fun createEvent(title: String, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String, description: String?) =
+        override suspend fun createEvent(title: String, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String, description: String?, recurrence: List<String>?) =
             Result.failure<CalendarEvent>(UnsupportedOperationException())
         override suspend fun deleteEvent(calendarId: String, eventId: String): Result<Unit> {
             asked += eventId

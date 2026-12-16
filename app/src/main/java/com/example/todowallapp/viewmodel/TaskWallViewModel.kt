@@ -134,14 +134,13 @@ data class TaskWallUiState(
     val eventsForRange: Map<LocalDate, List<CalendarEvent>> = emptyMap(),
     val transientMessage: String? = null,
     // Search & filter
-    val searchQuery: String? = null,
     val activeFilters: Set<TaskFilter> = emptySet(),
     val isSearchActive: Boolean = false,
     // Reorder mode
     val reorderModeTaskId: String? = null
 )
 
-enum class UndoAction { COMPLETE, DELETE }
+enum class UndoAction { COMPLETE, DELETE, RESCHEDULE }
 
 data class UndoState(
     val task: Task,
@@ -217,13 +216,6 @@ class TaskWallViewModel(
     // Plan Day hint
     private val _hasSeenPlanDayHint = MutableStateFlow(true) // true until the stored value loads, so the hint never flashes
     val hasSeenPlanDayHint: StateFlow<Boolean> = _hasSeenPlanDayHint.asStateFlow()
-
-    // Claude grounding setting
-    private val _groundingEnabled = MutableStateFlow(false)
-    val groundingEnabled: StateFlow<Boolean> = _groundingEnabled.asStateFlow()
-
-    private val _lastGroundingLatencyMs = MutableStateFlow<Long?>(null)
-    val lastGroundingLatencyMs: StateFlow<Long?> = _lastGroundingLatencyMs.asStateFlow()
 
     // Claude key state (for wall-mode settings)
     private val _claudeKeyPresent = MutableStateFlow(claudeKeyStore.hasApiKey())
@@ -362,9 +354,6 @@ class TaskWallViewModel(
 
     init {
         claudeCaptureRepository.latencyCallback = { tag, ms ->
-            if (tag == "grounding") {
-                _lastGroundingLatencyMs.value = ms
-            }
             Log.d(TAG, "ClaudeLatency [$tag] ${ms}ms")
         }
         // Configure voice parsing — all voice input routes through Claude intent classification.
@@ -444,6 +433,17 @@ class TaskWallViewModel(
      * Load saved settings from DataStore
      */
     private fun loadSettings() {
+        // The sleep hours follow the saved values, so a change made in phone mode reaches the
+        // wall's screen-off window without a restart.
+        viewModelScope.launch {
+            settingsRepository.settingsFlow.collect { saved ->
+                if (_sleepStartHour.value != saved.sleepStartHour || _sleepEndHour.value != saved.sleepEndHour) {
+                    _sleepStartHour.value = saved.sleepStartHour
+                    _sleepEndHour.value = saved.sleepEndHour
+                    refreshDayPlanningContext()
+                }
+            }
+        }
         viewModelScope.launch {
             val settings = suspendRunCatching { settingsRepository.load() }
                 .getOrElse { error ->
@@ -460,14 +460,22 @@ class TaskWallViewModel(
             _lightStartHour.value = settings.lightStartHour
             _lightEndHour.value = settings.lightEndHour
             _hasSeenPlanDayHint.value = settings.hasSeenPlanDayHint
-            _groundingEnabled.value = settings.groundingEnabled
             _energyProfile.value = settings.energyProfile
 
-            val selectedCalendarDate = settings.selectedCalendarDate ?: LocalDate.now()
+            // The calendar chosen in Settings. Kept only if it is still writable once calendars load.
+            settings.selectedCalendarId?.let { savedId ->
+                val before = _uiState.value.selectedCalendarId
+                _uiState.update { state ->
+                    val usable = state.calendars.isEmpty() ||
+                        state.calendars.any { it.id == savedId && it.isWritable }
+                    if (usable) state.copy(selectedCalendarId = savedId) else state
+                }
+                if (_uiState.value.selectedCalendarId != before && _uiState.value.hasCalendarScope) {
+                    loadCalendarRange(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
+                }
+            }
 
-            _uiState.update { it.copy(
-                selectedCalendarDate = selectedCalendarDate
-            ) }
+            val selectedCalendarDate = _uiState.value.selectedCalendarDate
 
             // The saved calendar view is read once, here. A view the user picked before this read
             // finished wins. Nothing else (sync, rotation, a state rebuild) sets the view.
@@ -840,6 +848,11 @@ class TaskWallViewModel(
         }
     }
 
+    /** Drops the shown forecast (and so the weather tint) at once, e.g. when the key is cleared. */
+    fun clearWeather() {
+        _weatherForecast.value = emptyMap()
+    }
+
     /**
      * @param queueIfBusy when a sync is already running, remember the request and run one more
      *   pass when it ends. The re-sign-in retry runs inside the sync's own lock and passes false.
@@ -1021,6 +1034,17 @@ class TaskWallViewModel(
         _undoState.value = null
         when (undo.action) {
             UndoAction.COMPLETE -> undoCompletedTask(undo.task)
+            UndoAction.RESCHEDULE -> {
+                // Puts back the due date the task had before the voice reschedule (none included).
+                viewModelScope.launch {
+                    val target = VoiceTarget(undo.task.id, undo.taskListId)
+                    when (voiceCommandExecutor.reschedule(target, undo.task.dueDate)) {
+                        is VoiceOutcome.Failed ->
+                            reportActionFailure("Couldn't move \"${undo.task.title}\" back. It keeps the new date.")
+                        else -> refresh()
+                    }
+                }
+            }
             UndoAction.DELETE -> {
                 // Re-create the deleted task
                 viewModelScope.launch {
@@ -1227,6 +1251,9 @@ class TaskWallViewModel(
      * Runs the voice command the user is previewing. The Tasks API calls for ADD, COMPLETE, DELETE
      * and AMEND go through [VoiceCommandExecutor]; the messages, undo and refresh stay here.
      */
+    /** The one task the last voice add saved, for a follow-up amendment. */
+    private val lastSavedVoiceTask = LastSavedVoiceTask()
+
     fun confirmVoiceTasks(overrideListId: String? = null) {
         val currentState = voiceCaptureManager.state.value
         if (currentState !is VoiceInputState.Preview) return
@@ -1236,6 +1263,10 @@ class TaskWallViewModel(
         // saved every task twice.
         voiceCaptureManager.setProcessing()
 
+        // Only an amendment may change the task the last add saved; anything else forgets it.
+        if (response.intent != VoiceIntent.ADD && response.intent != VoiceIntent.AMEND) {
+            lastSavedVoiceTask.clear()
+        }
         viewModelScope.launch {
             when (response.intent) {
                 VoiceIntent.ADD -> addTasksFromVoice(response, overrideListId)
@@ -1297,6 +1328,9 @@ class TaskWallViewModel(
         val summary = VoiceAddSummary()
         val options = voiceAddOptions(overrideListId)
         val outcome = voiceCommandExecutor.add(response, options, summary)
+        lastSavedVoiceTask.set(
+            if (outcome == VoiceOutcome.Done) LastSavedVoiceTask.from(summary) else null
+        )
         val goOnToPlan = planAfter && plansAfterSave(outcome)
         when (outcome) {
             VoiceOutcome.Done -> try {
@@ -1409,11 +1443,14 @@ class TaskWallViewModel(
             voiceCaptureManager.setError("Couldn't find that task in your lists")
             return
         }
+        // The task as it was, so Undo can put its old date back.
+        val original = findTask(targetId)
         finishVoiceCommand()
         when (voiceCommandExecutor.reschedule(VoiceTarget(targetId, targetListId), task.dueDate)) {
             is VoiceOutcome.Failed -> voiceCaptureManager.setError("Failed to reschedule task")
             else -> {
                 setTransientMessage(voiceRescheduleMessage(task.dueDate))
+                if (original != null) showUndo(original, targetListId, UndoAction.RESCHEDULE)
                 refresh()
             }
         }
@@ -1442,9 +1479,18 @@ class TaskWallViewModel(
         setTransientMessage(summary)
     }
 
-    /** AMEND: treated as a new ADD with the corrected task. */
+    /**
+     * AMEND: changes the task the last voice add saved (within two minutes), or saves the
+     * corrected task as a new one when there is none.
+     */
     private suspend fun amendTaskFromVoice(response: ParsedVoiceResponse, overrideListId: String?) {
-        when (voiceCommandExecutor.amend(response, voiceAddOptions(overrideListId))) {
+        val outcome = voiceCommandExecutor.amend(
+            response,
+            voiceAddOptions(overrideListId),
+            lastSaved = lastSavedVoiceTask.current(),
+            onSaved = lastSavedVoiceTask::set
+        )
+        when (outcome) {
             VoiceOutcome.Done -> {
                 finishVoiceCommand()
                 refresh()
@@ -1551,11 +1597,6 @@ class TaskWallViewModel(
     /** Deletes the wall's saved copies of the photos. Google Photos is untouched. */
     fun removeWallPhotos() {
         viewModelScope.launch { wallPhotoStore.clear() }
-    }
-
-    fun clearTransientMessage() {
-        transientMessageJob?.cancel()
-        _uiState.update { it.copy(transientMessage = null) }
     }
 
     // ── Voice state observer: auto-confirm high-confidence RESCHEDULE ─────────
@@ -1956,7 +1997,6 @@ class TaskWallViewModel(
     fun selectCalendarDate(date: LocalDate) {
         viewModelScope.launch {
             _uiState.update { it.copy(selectedCalendarDate = date) }
-            settingsRepository.setSelectedCalendarDate(date)
             loadCalendarRangeInternal(_uiState.value.calendarViewMode, date)
         }
     }
@@ -1964,6 +2004,7 @@ class TaskWallViewModel(
     fun selectCalendar(calendarId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(selectedCalendarId = calendarId) }
+            settingsRepository.setSelectedCalendarId(calendarId)
             loadCalendarRangeInternal(_uiState.value.calendarViewMode, _uiState.value.selectedCalendarDate)
         }
     }
@@ -2153,23 +2194,21 @@ class TaskWallViewModel(
     }
 
     fun cyclePromotionCalendar(forward: Boolean) {
+        var chosenId: String? = null
         _uiState.update { state ->
+            chosenId = null
             val draft = state.promotionDraft ?: return@update state
             val nextCalendarId = cycleWritableCalendarId(state.calendars, draft.calendarId, forward)
                 ?: return@update state
+            chosenId = nextCalendarId
             state.copy(
                 selectedCalendarId = nextCalendarId,
                 promotionDraft = draft.copy(calendarId = nextCalendarId)
             )
         }
-    }
-
-    fun setPromotionStartTime(startDateTime: LocalDateTime) {
-        _uiState.update { state ->
-            val draft = state.promotionDraft ?: return@update state
-            state.copy(
-                promotionDraft = draft.copy(startDateTime = startDateTime)
-            )
+        // Saved like the Settings "Calendar" row, so the phone and the next launch use it too.
+        chosenId?.let { id ->
+            viewModelScope.launch { suspendRunCatching { settingsRepository.setSelectedCalendarId(id) } }
         }
     }
 
@@ -2313,11 +2352,6 @@ class TaskWallViewModel(
     fun dismissPlanDayHint() {
         _hasSeenPlanDayHint.value = true
         viewModelScope.launch { settingsRepository.markPlanDayHintSeen() }
-    }
-
-    fun setGroundingEnabled(enabled: Boolean) {
-        _groundingEnabled.value = enabled
-        viewModelScope.launch { settingsRepository.setGroundingEnabled(enabled) }
     }
 
     /**
@@ -2473,17 +2507,13 @@ class TaskWallViewModel(
             }
             state.copy(
                 activeFilters = newFilters,
-                isSearchActive = newFilters.isNotEmpty() || state.searchQuery != null
+                isSearchActive = newFilters.isNotEmpty()
             )
         }
     }
 
-    fun setSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query, isSearchActive = true) }
-    }
-
     fun clearSearch() {
-        _uiState.update { it.copy(searchQuery = null, activeFilters = emptySet(), isSearchActive = false) }
+        _uiState.update { it.copy(activeFilters = emptySet(), isSearchActive = false) }
     }
 
     /**
@@ -2495,7 +2525,7 @@ class TaskWallViewModel(
         if (!state.isSearchActive) return emptyList()
         return filterTasks(
             allTaskLists = state.allTaskLists,
-            searchQuery = state.searchQuery,
+            searchQuery = null,
             activeFilters = state.activeFilters,
             today = LocalDate.now()
         )
@@ -2713,6 +2743,11 @@ class TaskWallViewModel(
                 }
             )
         }
+    }
+
+    /** Re-reads the saved key, for when phone mode saved or cleared it. */
+    fun refreshClaudeKeyPresent() {
+        _claudeKeyPresent.value = claudeKeyStore.hasApiKey()
     }
 
     fun clearClaudeKey() {

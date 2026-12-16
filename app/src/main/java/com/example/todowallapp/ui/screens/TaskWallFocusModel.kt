@@ -1,11 +1,9 @@
 package com.example.todowallapp.ui.screens
 
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.sortTasksForDisplay
@@ -13,7 +11,6 @@ import com.example.todowallapp.data.model.TaskListWithTasks
 import java.time.LocalTime
 
 internal val CONFIRM_KEYS = setOf(Key.Enter, Key.NumPadEnter)
-internal val ViewSwitcherFocusShape = RoundedCornerShape(999.dp)
 
 internal data class PendingTaskGroup(
     val parent: Task,

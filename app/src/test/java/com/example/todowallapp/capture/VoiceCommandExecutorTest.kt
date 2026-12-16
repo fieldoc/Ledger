@@ -5,11 +5,15 @@ import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
+import com.example.todowallapp.capture.repository.PreferredTime
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.GoogleCalendar
+import com.example.todowallapp.data.model.RecurrenceFrequency
+import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
+import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
@@ -395,6 +399,230 @@ class VoiceCommandExecutorTest {
         assertEquals(VoiceOutcome.Failed(tasks.failCreateTask), outcome)
     }
 
+    // ── Amending the task the last capture saved ─────────────────────
+
+    private val friday = LocalDate.parse("2026-12-18")
+
+    private fun saved(id: String = "t1", listId: String = "work") =
+        ExistingTaskRef(id = id, title = "Dentist", listId = listId)
+
+    @Test
+    fun `amend with a saved task changes its due date in place and creates nothing`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist", dueDate = today))
+
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist").copy(dueDate = friday)),
+            options(),
+            lastSaved = saved()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf(Triple("work", "t1", friday)), tasks.dueDateUpdates)
+        assertTrue(tasks.createdTasks.isEmpty())
+        assertTrue(tasks.notesUpdates.isEmpty())
+    }
+
+    @Test
+    fun `amend leaves a due date that is unchanged or not given alone`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist", dueDate = friday))
+
+        executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist").copy(dueDate = friday)),
+            options(),
+            lastSaved = saved()
+        )
+        executor.amend(response(VoiceIntent.AMEND, item("Dentist")), options(), lastSaved = saved())
+
+        assertTrue(tasks.dueDateUpdates.isEmpty())
+    }
+
+    @Test
+    fun `amend writes recurrence, priority and preferred time into the notes and keeps the user's notes`() = runTest {
+        val weekly = RecurrenceRule(RecurrenceFrequency.WEEKLY, 1, "TUESDAY")
+        tasks.existing["work"] = listOf(
+            Task(
+                id = "t1",
+                title = "Dentist",
+                notes = TaskMetadata.encode("bring forms", null, TaskPriority.NORMAL),
+                cleanNotes = "bring forms"
+            )
+        )
+
+        val outcome = executor.amend(
+            response(
+                VoiceIntent.AMEND,
+                item("Dentist", priority = TaskPriority.HIGH)
+                    .copy(recurrenceRule = weekly, preferredTime = PreferredTime.MORNING)
+            ),
+            options(),
+            lastSaved = saved()
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(
+            listOf(
+                Triple(
+                    "work",
+                    "t1",
+                    "||RECUR:weekly:1:TUESDAY||||PRIORITY:high||||PREFERRED:morning||bring forms"
+                )
+            ),
+            tasks.notesUpdates
+        )
+    }
+
+    @Test
+    fun `amend keeps what the amendment does not carry`() = runTest {
+        val monthly = RecurrenceRule(RecurrenceFrequency.MONTHLY, 1, "15")
+        tasks.existing["work"] = listOf(
+            Task(
+                id = "t1",
+                title = "Rent",
+                notes = TaskMetadata.encode(null, monthly, TaskPriority.HIGH, "evening"),
+                recurrenceRule = monthly,
+                priority = TaskPriority.HIGH,
+                preferredTime = "evening"
+            )
+        )
+
+        executor.amend(
+            response(VoiceIntent.AMEND, item("Rent").copy(dueDate = friday)),
+            options(),
+            lastSaved = saved()
+        )
+
+        // The notes already say the same thing, so only the due date is written.
+        assertEquals(listOf(Triple("work", "t1", friday)), tasks.dueDateUpdates)
+        assertTrue(tasks.notesUpdates.isEmpty())
+    }
+
+    @Test
+    fun `amend creates a new task when the saved one is gone or already completed`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist", isCompleted = true))
+
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist")),
+            options(),
+            lastSaved = saved()
+        )
+        val missing = executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist")),
+            options(),
+            lastSaved = saved(id = "other")
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(VoiceOutcome.Done, missing)
+        assertEquals(listOf("default", "default"), tasks.createdTasks.map { it.listId })
+    }
+
+    @Test
+    fun `amend in place reports a failed read or write and creates nothing`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+        val amended = response(VoiceIntent.AMEND, item("Dentist").copy(dueDate = friday))
+
+        tasks.failGetTasks = IOException("offline")
+        assertEquals(
+            VoiceOutcome.Failed(tasks.failGetTasks),
+            executor.amend(amended, options(), lastSaved = saved())
+        )
+
+        tasks.failGetTasks = null
+        tasks.failUpdateDueDate = IOException("offline")
+        assertEquals(
+            VoiceOutcome.Failed(tasks.failUpdateDueDate),
+            executor.amend(amended, options(), lastSaved = saved())
+        )
+        assertTrue(tasks.createdTasks.isEmpty())
+    }
+
+    @Test
+    fun `amend renames the saved task when the title changed`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+        var kept: ExistingTaskRef? = null
+
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist checkup")),
+            options(),
+            lastSaved = saved(),
+            onSaved = { kept = it }
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf(Triple("work", "t1", "Dentist checkup")), tasks.titleUpdates)
+        assertTrue(tasks.createdTasks.isEmpty())
+        assertEquals("Dentist checkup", kept?.title)
+        assertEquals("t1", kept?.id)
+    }
+
+    @Test
+    fun `amend leaves an unchanged title alone`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+
+        executor.amend(response(VoiceIntent.AMEND, item(" Dentist ")), options(), lastSaved = saved())
+
+        assertTrue(tasks.titleUpdates.isEmpty())
+    }
+
+    @Test
+    fun `amend moves the saved task to a different known list and hands back its new id`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+        var kept: ExistingTaskRef? = null
+
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist", targetListId = "default")),
+            options(),
+            lastSaved = saved(),
+            onSaved = { kept = it }
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf(Triple("work", "t1", "default")), tasks.moves)
+        assertEquals("t1-moved", kept?.id)
+        assertEquals("default", kept?.listId)
+        assertTrue(tasks.createdTasks.isEmpty())
+    }
+
+    @Test
+    fun `amend does not move to the same list, an unknown list or a subtask`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+
+        executor.amend(response(VoiceIntent.AMEND, item("Dentist", targetListId = "work")), options(), lastSaved = saved())
+        executor.amend(response(VoiceIntent.AMEND, item("Dentist", targetListId = "nowhere")), options(), lastSaved = saved())
+        executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist", targetListId = "default")),
+            options(),
+            lastSaved = saved().copy(parentId = "p1")
+        )
+
+        assertTrue(tasks.moves.isEmpty())
+    }
+
+    @Test
+    fun `amend reports a failed move`() = runTest {
+        tasks.existing["work"] = listOf(Task(id = "t1", title = "Dentist"))
+        tasks.failMove = IOException("offline")
+
+        val outcome = executor.amend(
+            response(VoiceIntent.AMEND, item("Dentist", targetListId = "default")),
+            options(),
+            lastSaved = saved()
+        )
+
+        assertEquals(VoiceOutcome.Failed(tasks.failMove), outcome)
+        assertTrue(tasks.createdTasks.isEmpty())
+    }
+
+    @Test
+    fun `amend without a saved task hands back the new task`() = runTest {
+        var kept: ExistingTaskRef? = null
+
+        executor.amend(response(VoiceIntent.AMEND, item("Milk")), options(), onSaved = { kept = it })
+
+        assertEquals("task-1", kept?.id)
+        assertEquals("default", kept?.listId)
+    }
+
     // ── Items with a clock time ──────────────────────────────────────
 
     private val calendar = FakeCalendarRepository()
@@ -499,6 +727,38 @@ class VoiceCommandExecutorTest {
     }
 
     @Test
+    fun `a timed item with a repeat becomes a repeating event that starts on a day the rule allows`() = runTest {
+        val everyTuesday = RecurrenceRule(RecurrenceFrequency.WEEKLY, 1, "TUESDAY")
+
+        val outcome = calendarExecutor.add(
+            // 2026-12-13 is a Sunday, so the first Tuesday is the 15th.
+            response(VoiceIntent.ADD, timed("Dentist").copy(recurrenceRule = everyTuesday)),
+            options().copy(calendarAvailable = true)
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        val event = calendar.created.single()
+        assertEquals(LocalDate.parse("2026-12-15").atTime(16, 0), event.start)
+        assertEquals(LocalDate.parse("2026-12-15").atTime(17, 0), event.end)
+        assertEquals(listOf("RRULE:FREQ=WEEKLY;BYDAY=TU"), event.recurrence)
+    }
+
+    @Test
+    fun `a repeat that cannot be written safely gives a single event`() = runTest {
+        calendarExecutor.add(
+            response(
+                VoiceIntent.ADD,
+                timed("Dentist").copy(recurrenceRule = RecurrenceRule(RecurrenceFrequency.DAILY, 0, null))
+            ),
+            options().copy(calendarAvailable = true)
+        )
+
+        val event = calendar.created.single()
+        assertNull(event.recurrence)
+        assertEquals(today.atTime(16, 0), event.start)
+    }
+
+    @Test
     fun `without calendar access a timed item is saved as a task that keeps its time`() = runTest {
         val outcome = calendarExecutor.add(
             response(VoiceIntent.ADD, timed("Driftwood bar with Austin and Nathan")),
@@ -539,7 +799,8 @@ class VoiceCommandExecutorTest {
             val title: String,
             val start: LocalDateTime,
             val end: LocalDateTime,
-            val calendarId: String = "primary"
+            val calendarId: String = "primary",
+            val recurrence: List<String>? = null
         )
 
         val created = mutableListOf<Created>()
@@ -567,10 +828,11 @@ class VoiceCommandExecutorTest {
             startDateTime: LocalDateTime,
             endDateTime: LocalDateTime,
             calendarId: String,
-            description: String?
+            description: String?,
+            recurrence: List<String>?
         ): Result<CalendarEvent> {
             failCreate?.let { return Result.failure(it) }
-            created += Created(title, startDateTime, endDateTime, calendarId)
+            created += Created(title, startDateTime, endDateTime, calendarId, recurrence)
             return Result.success(CalendarEvent(id = "e${created.size}", title = title))
         }
 
@@ -645,13 +907,20 @@ class VoiceCommandExecutorTest {
         val dueDateUpdates = mutableListOf<Triple<String, String, LocalDate?>>()
         var failComplete: Throwable? = null
         var failDelete: Throwable? = null
+        /** What [getTasks] returns, by list id. */
+        val existing = mutableMapOf<String, List<Task>>()
+        var failGetTasks: Throwable? = null
+        var failUpdateNotes: Throwable? = null
+        val notesUpdates = mutableListOf<Triple<String, String, String>>()
 
         override fun initialize(account: Account?) = Unit
 
         override suspend fun getTaskLists(): Result<List<TaskList>> = Result.success(emptyList())
 
-        override suspend fun getTasks(taskListId: String): Result<List<Task>> =
-            Result.success(emptyList())
+        override suspend fun getTasks(taskListId: String): Result<List<Task>> {
+            failGetTasks?.let { return Result.failure(it) }
+            return Result.success(existing[taskListId].orEmpty())
+        }
 
         override suspend fun completeTask(taskListId: String, taskId: String): Result<Task> {
             failComplete?.let { return Result.failure(it) }
@@ -706,6 +975,33 @@ class VoiceCommandExecutorTest {
             taskListId: String,
             taskId: String,
             notes: String
-        ): Result<Task> = Result.success(Task(id = taskId, title = ""))
+        ): Result<Task> {
+            failUpdateNotes?.let { return Result.failure(it) }
+            notesUpdates += Triple(taskListId, taskId, notes)
+            return Result.success(Task(id = taskId, title = ""))
+        }
+
+        val titleUpdates = mutableListOf<Triple<String, String, String>>()
+        val moves = mutableListOf<Triple<String, String, String>>()
+        var failMove: Throwable? = null
+
+        override suspend fun updateTaskTitle(
+            taskListId: String,
+            taskId: String,
+            title: String
+        ): Result<Task> {
+            titleUpdates += Triple(taskListId, taskId, title)
+            return Result.success(Task(id = taskId, title = title))
+        }
+
+        override suspend fun moveTaskToList(
+            fromListId: String,
+            taskId: String,
+            toListId: String
+        ): Result<Task> {
+            failMove?.let { return Result.failure(it) }
+            moves += Triple(fromListId, taskId, toListId)
+            return Result.success(Task(id = "$taskId-moved", title = ""))
+        }
     }
 }

@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.ui.components.PhoneTaskEdits
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -91,6 +93,7 @@ fun PhoneListsScreen(
     onCloseList: () -> Unit,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     modifier: Modifier = Modifier,
 ) {
     val pages = rememberSaveableStateHolder()
@@ -101,6 +104,7 @@ fun PhoneListsScreen(
                 onBack = onCloseList,
                 onTaskToggle = onTaskToggle,
                 onDeleteTask = onDeleteTask,
+                taskEdits = taskEdits,
                 modifier = modifier,
             )
         } else {
@@ -194,6 +198,7 @@ private fun ListPage(
     onBack: () -> Unit,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -261,6 +266,7 @@ private fun ListPage(
                     task = row.task,
                     onToggle = onTaskToggle,
                     onDelete = onDeleteTask,
+                    edits = taskEdits,
                     depth = row.depth,
                     showNotes = true,
                 )
@@ -287,6 +293,7 @@ private fun ListPage(
                                     task = row.task,
                                     onToggle = onTaskToggle,
                                     onDelete = onDeleteTask,
+                                    edits = taskEdits,
                                     depth = row.depth,
                                 )
                                 if (index < completedRows.size - 1) GroupDivider(taskDividerInset(row.depth))

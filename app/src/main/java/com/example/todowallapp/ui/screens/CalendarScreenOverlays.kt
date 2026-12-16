@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
@@ -128,6 +129,9 @@ internal fun CalendarOverlayLayer(
     // Unified voice
     voiceState: VoiceInputState,
     voicePreviewFocus: Int,
+    calendars: List<GoogleCalendar> = emptyList(),
+    selectedCalendarId: String? = null,
+    onSelectCalendar: (String) -> Unit = {},
     voiceErrorFocus: Int,
     onStopVoice: () -> Unit,
     onConfirmVoice: (targetListId: String?) -> Unit,
@@ -201,7 +205,10 @@ internal fun CalendarOverlayLayer(
             onPlanDay = onPlanDay,
             hasCalendarScope = hasCalendarScope,
             energyProfile = energyProfile,
-            onEnergyProfileChange = onEnergyProfileChange
+            onEnergyProfileChange = onEnergyProfileChange,
+            calendars = calendars,
+            selectedCalendarId = selectedCalendarId,
+            onSelectCalendar = onSelectCalendar
         )
     }
 

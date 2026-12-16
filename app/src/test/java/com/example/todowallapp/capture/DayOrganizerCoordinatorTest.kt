@@ -75,7 +75,7 @@ class DayOrganizerCoordinatorTest {
             Result.success(emptyMap<LocalDate, List<CalendarEvent>>())
         override suspend fun createEvent(task: Task, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String) =
             Result.failure<CalendarEvent>(UnsupportedOperationException())
-        override suspend fun createEvent(title: String, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String, description: String?): Result<CalendarEvent> {
+        override suspend fun createEvent(title: String, startDateTime: LocalDateTime, endDateTime: LocalDateTime, calendarId: String, description: String?, recurrence: List<String>?): Result<CalendarEvent> {
             written++
             if (createDelayMs > 0) delay(createDelayMs)
             return if (writesWork && (failFrom == 0 || written < failFrom)) {
