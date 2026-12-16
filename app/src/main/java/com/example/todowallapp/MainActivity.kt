@@ -509,6 +509,9 @@ private fun WallModeContent(
     var promotionFocusRow by remember { mutableIntStateOf(0) }
     var promotionIsAdjusting by remember { mutableStateOf(false) }
     var calendarSlotAnchor by remember { mutableStateOf<LocalDateTime?>(null) }
+    // Set when a task's scheduled slot opens the calendar, so the snap to today on arrival
+    // leaves that day in place.
+    val keepCalendarDateOnArrival = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     // The wall's one idle state (quiet and sleep tiers), for both pages. It lives here, outside
     // the pager, because the pager only composes the page in front: it used to live inside the
     // tasks page, so its timer stopped whenever the calendar was in front and the calendar never
@@ -646,6 +649,7 @@ private fun WallModeContent(
                             scope.launch {
                                 if (scheduledAt != null) {
                                     calendarSlotAnchor = scheduledAt
+                                    keepCalendarDateOnArrival.set(true)
                                     viewModel.selectCalendarDate(scheduledAt.toLocalDate())
                                 }
                                 pagerState.animateScrollToPage(1)
@@ -914,15 +918,15 @@ private fun WallModeContent(
             // with the animation.
             snapshotFlow { pagerState.settledPage }.collect { page ->
                 if (page == 1) {
-                    // Always snap back to today every time the calendar tab is entered. The view is
-                    // not touched here: it only changes when the user changes it. (This used to force
-                    // Month whenever this composable started over, which undid a chosen Week.)
-                    // Already on today with nothing failed: nothing to reload.
-                    val state = viewModel.uiState.value
-                    val todayNow = LocalDate.now()
-                    if (state.selectedCalendarDate != todayNow || state.calendarError != null) {
-                        viewModel.selectCalendarDate(todayNow)
+                    // Snap back to today (and reload) every time the calendar tab is entered,
+                    // unless a task's scheduled slot opened it. The view is not touched here: it
+                    // only changes when the user changes it. (This used to force Month whenever
+                    // this composable started over, which undid a chosen Week.)
+                    if (!keepCalendarDateOnArrival.getAndSet(false)) {
+                        viewModel.selectCalendarDate(LocalDate.now())
                     }
+                } else {
+                    keepCalendarDateOnArrival.set(false)
                 }
             }
         }
