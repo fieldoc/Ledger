@@ -66,7 +66,10 @@ suspend fun TasksRepository.completeWithNextCopy(
                     task.cleanNotes,
                     rule,
                     task.priority,
-                    task.preferredTime
+                    task.preferredTime,
+                    // The next copy is a fresh purchase: it keeps the link, category and kind
+                    // but has not been ordered yet.
+                    task.purchase.copy(ordered = false)
                 ).ifEmpty { null }
             )
             CompletionResult(

@@ -1027,7 +1027,9 @@ class TaskWallViewModel(
                     val encodedNotes = TaskMetadata.encode(
                         undo.task.cleanNotes,
                         undo.task.recurrenceRule,
-                        undo.task.priority
+                        undo.task.priority,
+                        undo.task.preferredTime,
+                        undo.task.purchase
                     )
                     tasksRepository.createTask(
                         taskListId = undo.taskListId,
@@ -2513,7 +2515,8 @@ class TaskWallViewModel(
                 applyTaskUpdate(task.id) { it.copy(priority = newPriority) }
 
                 val encodedNotes = TaskMetadata.encode(
-                    task.cleanNotes, task.recurrenceRule, newPriority
+                    task.cleanNotes, task.recurrenceRule, newPriority,
+                    task.preferredTime, task.purchase
                 )
                 val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
                 result.onFailure { error ->
@@ -2635,7 +2638,9 @@ class TaskWallViewModel(
             try {
                 applyTaskUpdate(task.id) { it.copy(recurrenceRule = rule) }
 
-                val encodedNotes = TaskMetadata.encode(task.cleanNotes, rule, task.priority)
+                val encodedNotes = TaskMetadata.encode(
+                    task.cleanNotes, rule, task.priority, task.preferredTime, task.purchase
+                )
                 val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
                 result.onFailure { error ->
                     applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
@@ -2655,7 +2660,9 @@ class TaskWallViewModel(
             try {
                 applyTaskUpdate(task.id) { it.copy(recurrenceRule = null) }
 
-                val encodedNotes = TaskMetadata.encode(task.cleanNotes, null, task.priority)
+                val encodedNotes = TaskMetadata.encode(
+                    task.cleanNotes, null, task.priority, task.preferredTime, task.purchase
+                )
                 val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
                 result.onFailure { error ->
                     applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }

@@ -282,7 +282,8 @@ class GoogleTasksRepository(
             recurrenceRule = decoded.recurrenceRule,
             priority = decoded.priority,
             cleanNotes = decoded.cleanNotes,
-            preferredTime = decoded.preferredTime
+            preferredTime = decoded.preferredTime,
+            purchase = decoded.purchase
         )
     }
 
