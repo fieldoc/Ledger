@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: built differently, now uses Claude. Historical; see docs/claude/ for how it works now.
+
 # Phone/Wall UI Unification Implementation Plan
 
 **Date:** 2026-02-22  

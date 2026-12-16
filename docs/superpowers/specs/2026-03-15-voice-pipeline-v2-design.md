@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: built differently, now uses Claude. Historical; see docs/claude/ for how it works now.
+
 # Voice Pipeline V2: Conversational Intent Engine
 
 **Date**: 2026-03-15

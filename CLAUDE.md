@@ -35,7 +35,7 @@ Single Activity, MVVM, one ViewModel per mode (`TaskWallViewModel`, `PhoneCaptur
 - Voice commands (add, complete, delete, amend) run through `VoiceCommandExecutor`, shared by both ViewModels. Pure list logic is in `viewmodel/TaskListOps.kt`, wall settings in `WallSettingsRepository`.
 
 - `TaskWallUiState` is the single source of truth, with separate flows for voice input, the day organizer, undo, settings and online status.
-- Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion and 8 s for an accepted day plan. On the phone, undo is a snackbar.
+- Task completion updates the screen first and reverts if the API call fails. Undo lasts 5 s for a completion (on the phone also a delete or a spoken move) and 8 s for an accepted day plan. On the phone, undo is a snackbar.
 - Both modes get the same voice prompt and the same day planner (`DayOrganizerCoordinator`); the phone builds its own through `AppContainer` repositories.
 - Phone mode's screens are `PhoneTodayScreen`, `PhoneListsScreen` and `PhoneSettingsScreen` under `PhoneRoot`. They are built from the shared components in `ui/components/Shared.kt` (`AppCard`, `GroupedRow`, `SectionHeader` and so on).
 - Sync runs every 5 min. `getTasks` pages through every result, so there is no 100-task cap.

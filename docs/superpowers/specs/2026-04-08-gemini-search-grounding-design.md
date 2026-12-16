@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: removed. Historical; see docs/claude/ for how it works now.
+
 # Design: Gemini Search Grounding (Branch 9)
 
 **Date:** 2026-04-08  

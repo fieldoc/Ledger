@@ -1,4 +1,6 @@
-﻿# Dual-Mode App + Handwritten OCR Task Capture
+﻿> Status on 15 Dec 2026: built differently, now uses Claude. Historical; see docs/claude/ for how it works now.
+
+# Dual-Mode App + Handwritten OCR Task Capture
 
 **Date:** 2026-02-22  
 **Status:** Approved and expanded to implementation recipe

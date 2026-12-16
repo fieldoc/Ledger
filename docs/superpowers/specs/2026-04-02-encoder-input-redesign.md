@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: built. Historical; see docs/claude/ for how it works now.
+
 # Encoder Input Redesign: Double-Click + Header Voice Button
 
 **Date:** 2026-04-02
