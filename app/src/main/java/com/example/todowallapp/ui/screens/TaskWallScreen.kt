@@ -132,6 +132,7 @@ import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -159,6 +160,7 @@ internal fun TaskWallScreen(
     onOpenScheduledTask: (Task, LocalDateTime?) -> Unit = { _, _ -> },
     onSelectTaskList: (String) -> Unit = {},
     voiceState: VoiceInputState = VoiceInputState.Idle,
+    voiceAmplitude: StateFlow<Float> = SilentVoiceAmplitude,
     onStartUnifiedVoice: () -> Unit = {},
     onStopVoice: () -> Unit = {},
     onRetryVoice: () -> Unit = {},
@@ -1798,6 +1800,7 @@ internal fun TaskWallScreen(
         // Voice overlay — renders when voice state is not Idle
         TaskWallVoiceOverlay(
             voiceState = voiceState,
+            voiceAmplitude = voiceAmplitude,
             voicePreviewFocus = voicePreviewFocus,
             voiceErrorFocus = voiceErrorFocus,
             onStopVoice = onStopVoice,

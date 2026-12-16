@@ -46,6 +46,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.ScrollState
@@ -179,6 +180,7 @@ fun CalendarScreen(
     onDayOrganizerFocusChange: (Int) -> Unit = {},
     // Unified voice
     voiceState: VoiceInputState = VoiceInputState.Idle,
+    voiceAmplitude: StateFlow<Float> = SilentVoiceAmplitude,
     onStartUnifiedVoice: () -> Unit = {},
     onStopVoice: () -> Unit = {},
     onRetryVoice: () -> Unit = {},
@@ -1120,6 +1122,7 @@ fun CalendarScreen(
         taskNameById = taskNameById,
         plannerNotice = plannerNotice,
         voiceState = voiceState,
+        voiceAmplitude = voiceAmplitude,
         voicePreviewFocus = voicePreviewFocus,
         voiceErrorFocus = voiceErrorFocus,
         onStopVoice = onStopVoice,

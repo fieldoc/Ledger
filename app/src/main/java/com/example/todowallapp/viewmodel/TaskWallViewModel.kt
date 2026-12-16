@@ -179,6 +179,7 @@ class TaskWallViewModel(
     private val planViewTracker = PlanViewTracker()
     val uiState: StateFlow<TaskWallUiState> = _uiState.asStateFlow()
     val voiceState: StateFlow<VoiceInputState> = voiceCaptureManager.state
+    val voiceAmplitude: StateFlow<Float> = voiceCaptureManager.amplitude
 
     // Undo state
     private val _undoState = MutableStateFlow<UndoState?>(null)

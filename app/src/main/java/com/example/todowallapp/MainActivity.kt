@@ -116,6 +116,7 @@ import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -386,6 +387,7 @@ fun TaskWallApp(
                         WallModeContent(
                             viewModel = wallViewModel,
                             voiceState = wallVoiceState,
+                            voiceAmplitude = wallViewModel.voiceAmplitude,
                             weatherKeyStore = weatherKeyStore,
                             weatherRepository = weatherRepository,
                             onSwitchMode = { scope.launch { modeRepository.setModePreference(null) } },
@@ -438,6 +440,7 @@ fun TaskWallApp(
 private fun WallModeContent(
     viewModel: TaskWallViewModel,
     voiceState: VoiceInputState,
+    voiceAmplitude: StateFlow<Float>,
     weatherKeyStore: WeatherKeyStore,
     weatherRepository: WeatherRepository,
     onSwitchMode: () -> Unit,
@@ -658,6 +661,7 @@ private fun WallModeContent(
                         },
                         onSelectTaskList = viewModel::selectTaskList,
                         voiceState = voiceState,
+                        voiceAmplitude = voiceAmplitude,
                         onStartUnifiedVoice = viewModel::startUnifiedVoiceCapture,
                         onStopVoice = viewModel::stopVoiceInput,
                         onRetryVoice = viewModel::retryVoiceParse,
@@ -882,6 +886,7 @@ private fun WallModeContent(
                         onDayOrganizerFocusChange = { index -> viewModel.setDayOrganizerFocus(index) },
                         // Unified voice (task voice from calendar)
                         voiceState = voiceState,
+                        voiceAmplitude = voiceAmplitude,
                         onStartUnifiedVoice = viewModel::startUnifiedVoiceCapture,
                         onStopVoice = viewModel::stopVoiceInput,
                         onRetryVoice = viewModel::retryVoiceParse,
@@ -1185,6 +1190,8 @@ private fun PhoneModeContent(
         )
     }
 
+    // Read only inside the waveform's draw, so the level does not recompose this screen.
+    val phoneAmplitude = phoneViewModel.voiceAmplitude.collectAsStateWithLifecycle()
     PhoneVoiceBottomSheet(
         visible = phoneUiState.showVoiceSheet,
         voiceState = phoneVoiceState,
@@ -1197,7 +1204,7 @@ private fun PhoneModeContent(
         onDismissError = phoneViewModel::dismissVoiceError,
         calendarAvailable = calendarAvailable,
         onRequestCalendarAccess = onRequestCalendarAccess,
-        amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f,
+        amplitudeLevel = { phoneAmplitude.value },
         onToggleNewList = phoneViewModel::toggleVoiceNewListOffer,
         onConfirmAndPlan = { listId -> phoneViewModel.confirmVoiceTasksAndPlan(listId) },
         taskLists = phoneUiState.taskLists,
@@ -1225,7 +1232,7 @@ private fun PhoneModeContent(
         onPlanAnyway = phoneViewModel::planDayAnyway,
         onCancel = phoneViewModel::cancelDayPlan,
         onCancelListening = phoneViewModel::cancelDayPlanListening,
-        amplitudeLevel = (phoneVoiceState as? VoiceInputState.Listening)?.amplitudeLevel ?: 0f
+        amplitudeLevel = { phoneAmplitude.value }
     )
 }
 
