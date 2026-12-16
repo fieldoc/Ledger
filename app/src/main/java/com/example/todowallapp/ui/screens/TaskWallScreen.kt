@@ -96,6 +96,9 @@ import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.purchaseCountsByList
+import com.example.todowallapp.data.model.purchaseCountsByTask
 import com.example.todowallapp.ui.components.ClockHeader
 import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.wallFocusGlow
@@ -109,7 +112,10 @@ import com.example.todowallapp.ui.components.RecurrencePickerState
 import com.example.todowallapp.ui.components.SearchFilterOverlay
 import com.example.todowallapp.ui.components.SearchFilterRows
 import com.example.todowallapp.ui.components.TaskContextMenu
+import com.example.todowallapp.ui.components.MENU_PURCHASE_NOT_ORDERED
+import com.example.todowallapp.ui.components.MENU_PURCHASE_ORDERED
 import com.example.todowallapp.ui.components.TaskContextMenuAction
+import com.example.todowallapp.ui.components.purchaseOrderedMenuAction
 import com.example.todowallapp.ui.components.TaskDetailOverlay
 import com.example.todowallapp.ui.components.ViewSwitcherOption
 import com.example.todowallapp.ui.components.ViewSwitcherPill
@@ -127,7 +133,9 @@ import com.example.todowallapp.viewmodel.narrowTaskListsToMatches
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.planAddedMessage
+import com.example.todowallapp.capture.tasksIgnoringPurchaseSwitch
 import com.example.todowallapp.capture.visibleNewListOffer
+import com.example.todowallapp.capture.visiblePurchase
 import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.Job
@@ -165,6 +173,9 @@ internal fun TaskWallScreen(
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
     onToggleVoiceNewList: () -> Unit = {},
+    onToggleVoicePurchase: () -> Unit = {},
+    // The list a switched-off purchase would be saved in, named on the purchase row.
+    voiceDefaultListName: String? = null,
     onSaveAndPlanVoice: () -> Unit = {},
     onRetryRescheduleVoice: () -> Unit = {},
     // Day organizer (routed from unified voice)
@@ -240,6 +251,8 @@ internal fun TaskWallScreen(
     selectedCalendarId: String? = null,
     onSelectCalendar: (String) -> Unit = {},
     onSetPriority: (Task, TaskPriority) -> Unit = { _, _ -> },
+    // Marks a purchase ordered (true) or not ordered yet (false). Only the Purchases list offers it.
+    onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
     onEnterReorder: (String) -> Unit = {},
     onMoveReorder: (Int) -> Boolean = { false },
     onConfirmReorder: () -> Unit = {},
@@ -331,7 +344,13 @@ internal fun TaskWallScreen(
             ViewSwitcherOption(key = "calendar", label = "Calendar")
         )
     }
-    val contextMenuActions = remember(contextMenuTask) {
+    // Only an open item in the Purchases list gets the ordered row.
+    val contextMenuTaskInPurchases = contextMenuTask?.let { menuTask ->
+        !menuTask.isCompleted && taskLists.any { listWithTasks ->
+            listWithTasks.taskList.isPurchasesList() && listWithTasks.tasks.any { it.id == menuTask.id }
+        }
+    } == true
+    val contextMenuActions = remember(contextMenuTask, contextMenuTaskInPurchases) {
         val task = contextMenuTask ?: return@remember emptyList()
         if (task.isCompleted) {
             listOf(
@@ -342,6 +361,7 @@ internal fun TaskWallScreen(
         } else {
             buildList {
                 add(TaskContextMenuAction(id = "details", label = "View details"))
+                if (contextMenuTaskInPurchases) add(purchaseOrderedMenuAction(task))
                 add(TaskContextMenuAction(
                     id = "priority",
                     label = "Priority",
@@ -423,6 +443,9 @@ internal fun TaskWallScreen(
     // The folders as they are, for the dimmed wall; an active search or filter chip narrows the
     // list on an awake wall to the tasks it names.
     val allSectionModels = remember(taskLists) { buildFolderSectionModels(taskLists) }
+    // What waits on each task and each list, worked out once per change to the lists, not per row.
+    val purchaseCountsForTasks = remember(taskLists) { purchaseCountsByTask(taskLists) }
+    val purchaseCountsForLists = remember(taskLists) { purchaseCountsByList(taskLists) }
     val sectionModels = remember(taskLists, isSearchActive, filteredTasks, allSectionModels) {
         if (isSearchActive) {
             buildFolderSectionModels(narrowTaskListsToMatches(taskLists, filteredTasks))
@@ -843,6 +866,8 @@ internal fun TaskWallScreen(
                     ?.taskList?.title ?: "Unknown"
                 showDetailOverlay = true
             }
+            MENU_PURCHASE_ORDERED -> onSetPurchaseOrdered(task, true)
+            MENU_PURCHASE_NOT_ORDERED -> onSetPurchaseOrdered(task, false)
             "priority_high" -> onSetPriority(task, TaskPriority.HIGH)
             "priority_medium" -> onSetPriority(task, TaskPriority.MEDIUM)
             "priority_normal" -> onSetPriority(task, TaskPriority.NORMAL)
@@ -976,7 +1001,7 @@ internal fun TaskWallScreen(
 
     // Reset voice preview focus when a new draft appears. Keyed on the draft's tasks, not the
     // whole state, so switching the "New list" row on or off leaves focus on that row.
-    val previewTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasks
+    val previewTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasksIgnoringPurchaseSwitch()
     LaunchedEffect(voiceState is VoiceInputState.Preview, previewTasks) {
         if (voiceState is VoiceInputState.Preview) {
             voicePreviewFocus = VOICE_FOCUS_CONFIRM
@@ -1130,7 +1155,8 @@ internal fun TaskWallScreen(
                                     canScrollDown = voiceDraftScrollState.canScrollForward,
                                     canScrollUp = voiceDraftScrollState.canScrollBackward,
                                     hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope),
-                                    hasRetryRow = showsRescheduleRetryRow(voiceState.response)
+                                    hasRetryRow = showsRescheduleRetryRow(voiceState.response),
+                                    hasPurchaseRow = voiceState.response.visiblePurchase() != null
                                 )
                                 when (turn) {
                                     is VoicePreviewTurn.Focus -> if (turn.row != voicePreviewFocus) {
@@ -1150,6 +1176,7 @@ internal fun TaskWallScreen(
                             Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
                                 when (voicePreviewFocus) {
                                     VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
+                                    VOICE_FOCUS_PURCHASE -> onToggleVoicePurchase()
                                     VOICE_FOCUS_SAVE_AND_PLAN -> onSaveAndPlanVoice()
                                     VOICE_FOCUS_CANCEL -> onCancelVoice()
                                     VOICE_FOCUS_RETRY -> onRetryRescheduleVoice()
@@ -1659,6 +1686,8 @@ internal fun TaskWallScreen(
                                 scheduledTaskIds = scheduledTaskIds,
                                 scheduledTaskTimes = scheduledTaskTimes,
                                 today = today,
+                                purchaseCountsByTask = purchaseCountsForTasks,
+                                listPurchaseCount = purchaseCountsForLists[model.taskList.id],
                                 holdProgressFraction = 0f,
                                 onHeaderClick = {
                                     wakeUp()
@@ -1806,6 +1835,8 @@ internal fun TaskWallScreen(
             onRetryVoice = onRetryVoice,
             onDismissVoiceError = onDismissVoiceError,
             onToggleNewList = onToggleVoiceNewList,
+            onTogglePurchase = onToggleVoicePurchase,
+            defaultListName = voiceDefaultListName,
             calendarAvailable = hasCalendarScope,
             onSaveAndPlan = onSaveAndPlanVoice,
             onRetryReschedule = onRetryRescheduleVoice,

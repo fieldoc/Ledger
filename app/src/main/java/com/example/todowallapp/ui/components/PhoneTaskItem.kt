@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.purchaseSupportingText
+import com.example.todowallapp.data.model.purchaseTitleText
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
@@ -86,6 +89,12 @@ internal fun taskDividerInset(depth: Int = 0): Dp = Spacing.xs + TaskTouchTarget
  *
  * The supporting line shows [listName] (with a colour dot) and [parentTitle] on Today, or the notes
  * when [showNotes] is set on the list page.
+ *
+ * A task in the Purchases list is drawn with [isPurchase]: its title carries the quantity (" × 2"), and
+ * the supporting line gives its category, "Ordered" while it is ordered, then its spec. An open one also
+ * gets "Mark ordered" or "Not ordered yet" at the top of the ⋮ menu, which calls [onSetPurchaseOrdered].
+ * [linkedPurchaseLabel] (such as "2 things to buy") is a second quiet line for a task that purchases
+ * are waiting on.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -99,6 +108,9 @@ fun PhoneTaskItem(
     parentTitle: String? = null,
     showNotes: Boolean = false,
     edits: PhoneTaskEdits = PhoneTaskEdits.None,
+    isPurchase: Boolean = false,
+    onSetPurchaseOrdered: ((Task, Boolean) -> Unit)? = null,
+    linkedPurchaseLabel: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val urgency = remember(task.id, task.dueDate, task.isCompleted) { task.getUrgencyLevel() }
@@ -111,12 +123,18 @@ fun PhoneTaskItem(
     // A subtask stays with its parent, so only a top-level task can go to another list.
     val moveTargets = if (task.parentId == null) edits.otherListsFor(task) else emptyList()
     val menuActions = buildList {
+        // An open purchase can be marked ordered (or not ordered yet) from the same menu.
+        if (isPurchase && !task.isCompleted && onSetPurchaseOrdered != null) {
+            val label = if (task.purchase.ordered) "Not ordered yet" else "Mark ordered"
+            add(MenuAction(label, Icons.Outlined.LocalShipping) { onSetPurchaseOrdered(task, !task.purchase.ordered) })
+        }
         if (edits.canRename) add(MenuAction("Rename", Icons.Outlined.Edit) { renaming = true })
         if (moveTargets.isNotEmpty()) add(MenuAction("Move to list", Icons.Outlined.FolderOpen) { choosingList = true })
         add(MenuAction("Delete", Icons.Outlined.Delete, destructive = true) { confirmDelete = true })
     }
 
     val supporting: String? = when {
+        isPurchase -> purchaseSupportingText(task)
         listName != null -> listOfNotNull(listName, parentTitle?.let { "part of $it" }).joinToString(" · ")
         showNotes && !task.isCompleted -> task.cleanNotes?.takeIf { it.isNotBlank() }
         else -> null
@@ -166,7 +184,7 @@ fun PhoneTaskItem(
                     .padding(vertical = Spacing.s),
             ) {
                 Text(
-                    text = task.title,
+                    text = if (isPurchase) purchaseTitleText(task.title, task.purchase.quantity) else task.title,
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (task.isCompleted) scheme.onSurfaceVariant else scheme.onSurface,
                     textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
@@ -187,6 +205,15 @@ fun PhoneTaskItem(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                if (linkedPurchaseLabel != null && !task.isCompleted) {
+                    Text(
+                        text = linkedPurchaseLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             TaskMarkers(task = task, modifier = Modifier.alpha(contentAlpha))

@@ -108,6 +108,7 @@ import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.viewmodel.UndoAction
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.defaultVoiceListTitle
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.voice.VoiceInputState
@@ -644,6 +645,8 @@ private fun WallModeContent(
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
                         onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
+                        onToggleVoicePurchase = viewModel::toggleVoicePurchase,
+                        voiceDefaultListName = defaultVoiceListTitle(uiState.allTaskLists, uiState.selectedTaskListId),
                         onSaveAndPlanVoice = viewModel::confirmVoiceTasksAndPlan,
                         onRetryRescheduleVoice = viewModel::retryReschedule,
                         dayOrganizerState = dayOrganizerState,
@@ -722,6 +725,7 @@ private fun WallModeContent(
                         selectedCalendarId = uiState.selectedCalendarId,
                         onSelectCalendar = viewModel::selectCalendar,
                         onSetPriority = viewModel::setTaskPriority,
+                        onSetPurchaseOrdered = viewModel::setPurchaseOrdered,
                         onEnterReorder = viewModel::enterReorderMode,
                         onMoveReorder = viewModel::moveReorder,
                         onConfirmReorder = viewModel::confirmReorder,
@@ -868,6 +872,8 @@ private fun WallModeContent(
                         onConfirmVoice = { listId -> viewModel.confirmVoiceTasks(listId) },
                         onDismissVoiceError = viewModel::dismissVoiceError,
                         onToggleVoiceNewList = viewModel::toggleVoiceNewListOffer,
+                        onToggleVoicePurchase = viewModel::toggleVoicePurchase,
+                        voiceDefaultListName = defaultVoiceListTitle(uiState.allTaskLists, uiState.selectedTaskListId),
                         onSaveAndPlanVoice = viewModel::confirmVoiceTasksAndPlan,
                         voiceStateIdle = voiceState is VoiceInputState.Idle,
                         hasSeenPlanDayHint = hasSeenPlanDayHint,
@@ -1177,6 +1183,7 @@ private fun PhoneModeContent(
                     onMove = phoneViewModel::moveTaskToList,
                 )
             },
+            onSetPurchaseOrdered = phoneViewModel::setPurchaseOrdered,
             onUndoCompletion = phoneViewModel::undoCompletion,
             onUndoDayPlan = phoneViewModel::undoDayPlan,
             onRetryPendingCapture = phoneViewModel::retryPendingCapture,

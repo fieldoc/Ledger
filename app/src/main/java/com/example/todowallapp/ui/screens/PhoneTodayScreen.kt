@@ -52,7 +52,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
+import com.example.todowallapp.data.model.PurchaseCount
 import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.purchaseCountsByTask
+import com.example.todowallapp.data.model.purchaseLabel
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.TaskUrgency
@@ -167,6 +170,8 @@ fun PhoneTodayScreen(
             subtaskCounts = emptyMap(),
         )
     }
+    // Counted once per change to the lists, never per row.
+    val purchaseCounts = remember(uiState.taskLists) { purchaseCountsByTask(uiState.taskLists) }
     val hasNoTasks = uiState.taskLists.all { it.tasks.isEmpty() }
     // Today's remaining events. The list is empty without calendar access, so the section hides.
     val schedule = remember(uiState.todayEvents, now) { todayScheduleEntries(uiState.todayEvents, LocalDateTime.now()) }
@@ -300,6 +305,7 @@ fun PhoneTodayScreen(
                                 onDelete = onDeleteTask,
                                 edits = taskEdits,
                                 listName = nextUp.listName,
+                                linkedPurchaseLabel = purchaseCounts[nextUp.task.id]?.let(::purchaseLabel),
                             )
                         }
                     }
@@ -307,9 +313,9 @@ fun PhoneTodayScreen(
             }
 
             else -> {
-                taskSection("Overdue", sections.overdue, onTaskToggle, onDeleteTask, taskEdits)
-                taskSection("Due today", sections.dueToday, onTaskToggle, onDeleteTask, taskEdits)
-                taskSection("Coming up", sections.comingUp, onTaskToggle, onDeleteTask, taskEdits)
+                taskSection("Overdue", sections.overdue, purchaseCounts, onTaskToggle, onDeleteTask, taskEdits)
+                taskSection("Due today", sections.dueToday, purchaseCounts, onTaskToggle, onDeleteTask, taskEdits)
+                taskSection("Coming up", sections.comingUp, purchaseCounts, onTaskToggle, onDeleteTask, taskEdits)
             }
         }
     }
@@ -318,6 +324,7 @@ fun PhoneTodayScreen(
 private fun LazyListScope.taskSection(
     title: String,
     entries: List<TodayEntry>,
+    purchaseCounts: Map<String, PurchaseCount>,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
     taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
@@ -333,6 +340,7 @@ private fun LazyListScope.taskSection(
                 edits = taskEdits,
                 listName = entry.listTitle,
                 parentTitle = entry.parentTitle,
+                linkedPurchaseLabel = purchaseCounts[entry.task.id]?.let(::purchaseLabel),
             )
         }
     }

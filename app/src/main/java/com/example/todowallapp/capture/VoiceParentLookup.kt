@@ -5,6 +5,7 @@ import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.normalizeForMatching
 import com.example.todowallapp.data.model.TaskListWithTasks
+import com.example.todowallapp.data.repository.findPurchasesList
 
 /*
  * The voice rules that must be the same on the wall and the phone: which tasks Claude is told
@@ -82,8 +83,17 @@ fun buildVoiceAddOptions(
         openTasks = openTopLevelTasks(lists),
         calendarAvailable = calendarAvailable,
         calendarId = calendarId,
+        purchasesListId = findPurchasesList(lists.map { it.taskList })?.id,
     )
 }
+
+/**
+ * The title of the list a voice add falls back to: the one on screen when it still exists,
+ * otherwise the first list (the same choice [buildVoiceAddOptions] makes). Null with no lists.
+ * The wall's purchase row names it when the item is switched off.
+ */
+fun defaultVoiceListTitle(lists: List<TaskListWithTasks>, onScreenListId: String?): String? =
+    (lists.firstOrNull { it.taskList.id == onScreenListId } ?: lists.firstOrNull())?.taskList?.title
 
 /**
  * Finds the existing task a spoken subtask belongs under, or null when none is found and the

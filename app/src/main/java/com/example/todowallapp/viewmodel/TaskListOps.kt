@@ -7,6 +7,8 @@ import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.orderPurchasesForDisplay
 import com.example.todowallapp.data.model.sortTasksForDisplay
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -108,16 +110,19 @@ internal fun preserveLocalOrder(fresh: List<Task>, local: List<Task>): List<Task
  * The open tasks shown beside [task] in its folder, in the order the wall shows them: an open
  * subtask of an open parent among that parent's open subtasks (by position), anything else among
  * the top-level rows (open parents, sorted for display, then subtasks whose parent is not open).
- * Mirrors buildPendingTaskGroups in TaskWallFocusModel.
+ * The Purchases list ([isPurchasesList]) sorts in its own order. Mirrors buildPendingTaskGroups
+ * in TaskWallFocusModel.
  */
-private fun shownSiblings(open: List<Task>, task: Task, today: LocalDate): List<Task> {
+private fun shownSiblings(open: List<Task>, task: Task, today: LocalDate, isPurchasesList: Boolean): List<Task> {
+    fun order(list: List<Task>): List<Task> =
+        if (isPurchasesList) orderPurchasesForDisplay(list, today) else sortTasksForDisplay(list, today)
     val openIds = open.asSequence().map { it.id }.toSet()
     val parentId = task.parentId
     return if (parentId != null && parentId in openIds) {
         open.filter { it.parentId == parentId }.sortedBy { it.position }
     } else {
-        sortTasksForDisplay(open.filter { it.parentId == null }, today) +
-            sortTasksForDisplay(open.filter { it.parentId != null && it.parentId !in openIds }, today)
+        order(open.filter { it.parentId == null }) +
+            order(open.filter { it.parentId != null && it.parentId !in openIds })
     }
 }
 
@@ -128,17 +133,19 @@ private fun shownSiblings(open: List<Task>, task: Task, today: LocalDate): List<
  *
  * Returns [tasks] with the swap made, or null when the task cannot move that way: it is at the
  * end, or the neighbour is ahead of it for a reason a manual order cannot override (more urgent,
- * higher priority, an earlier due date), or the two have no positions to swap.
+ * higher priority, an earlier due date), or the two have no positions to swap. In the Purchases
+ * list ([isPurchasesList]) a need never passes a wish, nor a not-ordered item an ordered one.
  */
 internal fun moveTaskOneStep(
     tasks: List<Task>,
     taskId: String,
     direction: Int,
-    today: LocalDate
+    today: LocalDate,
+    isPurchasesList: Boolean = false
 ): List<Task>? {
     val task = tasks.firstOrNull { it.id == taskId && !it.isCompleted } ?: return null
     val open = tasks.filter { !it.isCompleted }
-    val before = shownSiblings(open, task, today)
+    val before = shownSiblings(open, task, today, isPurchasesList)
     val at = before.indexOfFirst { it.id == taskId }
     val neighbour = before.getOrNull(at + direction) ?: return null
     if (neighbour.position == task.position) return null
@@ -151,9 +158,9 @@ internal fun moveTaskOneStep(
         }
     }
     val movedTask = swapped.first { it.id == taskId }
-    val after = shownSiblings(swapped.filter { !it.isCompleted }, movedTask, today)
+    val after = shownSiblings(swapped.filter { !it.isCompleted }, movedTask, today, isPurchasesList)
     if (after.indexOfFirst { it.id == taskId } != at + direction) return null
-    return sortTasksForDisplay(swapped, today)
+    return if (isPurchasesList) orderPurchasesForDisplay(swapped, today) else sortTasksForDisplay(swapped, today)
 }
 
 /**
@@ -232,6 +239,17 @@ internal fun narrowTaskListsToMatches(
         .filter { it.tasks.isNotEmpty() }
 }
 
+/**
+ * The tasks of [list] in display order. The Purchases list has its own order (needs, then wishes,
+ * then bought); every other list uses the normal one.
+ */
+internal fun sortTasksForList(list: TaskListWithTasks, today: LocalDate): List<Task> =
+    if (list.taskList.isPurchasesList()) {
+        orderPurchasesForDisplay(list.tasks, today)
+    } else {
+        sortTasksForDisplay(list.tasks, today)
+    }
+
 /** Sorts the tasks inside every list for display, then orders the lists themselves. */
 internal fun normalizeTaskLists(
     taskLists: List<TaskListWithTasks>,
@@ -239,7 +257,7 @@ internal fun normalizeTaskLists(
 ): List<TaskListWithTasks> {
     return sortTaskListsByNearestDueDate(
         taskLists.map { listWithTasks ->
-            listWithTasks.copy(tasks = sortTasksForDisplay(listWithTasks.tasks, today))
+            listWithTasks.copy(tasks = sortTasksForList(listWithTasks, today))
         }
     )
 }
@@ -265,7 +283,8 @@ internal fun updateTaskAcrossLists(
             changed = true
             val updatedTasks = listWithTasks.tasks.toMutableList()
             updatedTasks[taskIndex] = update(updatedTasks[taskIndex])
-            listWithTasks.copy(tasks = sortTasksForDisplay(updatedTasks, today))
+            val updatedList = listWithTasks.copy(tasks = updatedTasks)
+            updatedList.copy(tasks = sortTasksForList(updatedList, today))
         }
     }
     return updatedLists.takeIf { changed }
@@ -296,7 +315,8 @@ internal fun removeTaskAcrossLists(
 /**
  * Orders folders for the wall (design spec #4): the list whose nearest pending due date is
  * soonest comes first, lists with no pending due date follow, ordered by most recently
- * updated, and the API order breaks any remaining tie.
+ * updated, and the API order breaks any remaining tie. The Purchases list always comes last,
+ * whatever its due dates: it is reached on purpose, by scrolling down.
  */
 internal fun sortTaskListsByNearestDueDate(
     taskLists: List<TaskListWithTasks>
@@ -304,7 +324,8 @@ internal fun sortTaskListsByNearestDueDate(
     data class IndexedList(
         val index: Int,
         val listWithTasks: TaskListWithTasks,
-        val nearestPendingDueDate: LocalDate?
+        val nearestPendingDueDate: LocalDate?,
+        val isPurchases: Boolean
     )
 
     return taskLists
@@ -317,10 +338,14 @@ internal fun sortTaskListsByNearestDueDate(
                     .asSequence()
                     .filter { !it.isCompleted }
                     .mapNotNull { it.dueDate }
-                    .minOrNull()
+                    .minOrNull(),
+                isPurchases = indexed.value.taskList.isPurchasesList()
             )
         }
         .sortedWith { first, second ->
+            if (first.isPurchases != second.isPurchases) {
+                return@sortedWith if (first.isPurchases) 1 else -1
+            }
             val firstDue = first.nearestPendingDueDate
             val secondDue = second.nearestPendingDueDate
 

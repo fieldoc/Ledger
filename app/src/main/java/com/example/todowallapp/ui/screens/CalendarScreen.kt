@@ -64,6 +64,7 @@ import com.example.todowallapp.ui.components.TransientMessageToast
 import com.example.todowallapp.ui.components.UndoToast
 import com.example.todowallapp.viewmodel.TaskWallViewModel
 import com.example.todowallapp.capture.visibleNewListOffer
+import com.example.todowallapp.capture.visiblePurchase
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.data.model.EnergyProfile
@@ -179,6 +180,8 @@ fun CalendarScreen(
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
     onToggleVoiceNewList: () -> Unit = {},
+    onToggleVoicePurchase: () -> Unit = {},
+    voiceDefaultListName: String? = null,
     onSaveAndPlanVoice: () -> Unit = {},
     voiceStateIdle: Boolean = true,
     hasSeenPlanDayHint: Boolean = true,
@@ -470,6 +473,7 @@ fun CalendarScreen(
                         is VoiceInputState.Preview -> {
                             val hasNewListRow = voiceState.response.visibleNewListOffer() != null
                             val hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope)
+                            val hasPurchaseRow = voiceState.response.visiblePurchase() != null
                             when (keyEvent.key) {
                                 Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
                                     val forward = keyEvent.key == Key.DirectionRight || keyEvent.key == Key.DirectionDown
@@ -479,7 +483,8 @@ fun CalendarScreen(
                                         hasNewListRow = hasNewListRow,
                                         canScrollDown = voiceDraftScrollState.canScrollForward,
                                         canScrollUp = voiceDraftScrollState.canScrollBackward,
-                                        hasPlanRow = hasPlanRow
+                                        hasPlanRow = hasPlanRow,
+                                        hasPurchaseRow = hasPurchaseRow
                                     )) {
                                         is VoicePreviewTurn.Focus -> voicePreviewFocus = turn.row
                                         VoicePreviewTurn.ScrollDown -> voiceScrollScope.launch {
@@ -494,6 +499,7 @@ fun CalendarScreen(
                                     when (voicePreviewFocus) {
                                         // Switching the row keeps focus on it.
                                         VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
+                                        VOICE_FOCUS_PURCHASE -> onToggleVoicePurchase()
                                         VOICE_FOCUS_SAVE_AND_PLAN -> {
                                             onSaveAndPlanVoice()
                                             voicePreviewFocus = VOICE_FOCUS_CONFIRM
@@ -1128,6 +1134,8 @@ fun CalendarScreen(
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
         onToggleVoiceNewList = onToggleVoiceNewList,
+        onToggleVoicePurchase = onToggleVoicePurchase,
+        voiceDefaultListName = voiceDefaultListName,
         onSaveAndPlanVoice = onSaveAndPlanVoice,
         voiceDraftScrollState = voiceDraftScrollState
     )

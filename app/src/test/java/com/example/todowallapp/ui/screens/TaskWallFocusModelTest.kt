@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.data.model.PurchaseInfo
+import com.example.todowallapp.data.model.PurchaseKind
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
@@ -122,6 +124,25 @@ class TaskWallFocusModelTest {
 
         assertEquals(listOf("c"), groups.map { it.parent.id })
         assertTrue(groups[0].children.isEmpty())
+    }
+
+    @Test
+    fun purchasesFolder_keepsPurchaseOrderAndEveryOpenItemIsAFocusStop() {
+        fun item(id: String, kind: PurchaseKind = PurchaseKind.NEED, ordered: Boolean = false) =
+            Task(id = id, title = "Item $id", position = id, purchase = PurchaseInfo(kind = kind, ordered = ordered))
+        val purchases = TaskListWithTasks(
+            TaskList(id = "purchases", title = "Purchases"),
+            listOf(item("w1", kind = PurchaseKind.WISH), item("o1", ordered = true), item("n1"), item("n2"))
+        )
+
+        val models = buildFolderSectionModels(listOf(purchases))
+        val order = buildFocusOrder(models, expandedFolderId = "purchases")
+
+        assertEquals(listOf("n1", "n2", "o1", "w1"), models[0].pendingGroups.map { it.parent.id })
+        assertEquals(
+            listOf("task-purchases-n1", "task-purchases-n2", "task-purchases-o1", "task-purchases-w1"),
+            order.drop(4).map { it.key }
+        )
     }
 
     @Test

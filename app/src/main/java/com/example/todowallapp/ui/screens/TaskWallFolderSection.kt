@@ -56,8 +56,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.data.model.PurchaseCount
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.purchaseLabel
 import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.TaskItem
 import com.example.todowallapp.ui.components.wallFocusGlow
@@ -85,6 +88,10 @@ internal fun FolderSection(
     today: LocalDate,
     modifier: Modifier = Modifier,
     holdProgressFraction: Float = 0f,
+    /** Open purchases waiting on each task, by task id. Worked out once by the caller. */
+    purchaseCountsByTask: Map<String, PurchaseCount> = emptyMap(),
+    /** Open purchases waiting on this whole list, if any. */
+    listPurchaseCount: PurchaseCount? = null,
     onHeaderClick: () -> Unit,
     onParentClick: (Task) -> Unit,
     onTaskToggle: (Task) -> Unit,
@@ -92,6 +99,8 @@ internal fun FolderSection(
     onOpenScheduledTask: (Task, LocalDateTime?) -> Unit = { _, _ -> }
 ) {
     val folderId = model.taskList.id
+    val isPurchasesFolder = model.taskList.isPurchasesList()
+    val listPurchaseLabel = remember(listPurchaseCount) { listPurchaseCount?.let(::purchaseLabel) }
     val colors = LocalWallColors.current
     val sectionShape = FolderSectionShape
     val isHeaderSelected = selectedFocusKey == folderHeaderKey(folderId)
@@ -203,6 +212,17 @@ internal fun FolderSection(
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textMuted
                     )
+                    // What is waiting to be bought for this list, quiet, and gone while the wall is dimmed.
+                    if (listPurchaseLabel != null && !isAmbientMode) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = listPurchaseLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     // (A small coral open/closed triangle chip used to sit here. It repeated what
                     // the chevron on the right already shows, so it was removed.)
                 }
@@ -291,7 +311,9 @@ internal fun FolderSection(
                                         onParentClick = onParentClick,
                                         onTaskToggle = onTaskToggle,
                                         onTaskLongClick = onTaskLongClick,
-                                        onOpenScheduledTask = onOpenScheduledTask
+                                        onOpenScheduledTask = onOpenScheduledTask,
+                                        isPurchasesFolder = isPurchasesFolder,
+                                        purchaseCountsByTask = purchaseCountsByTask
                                     )
                                 }
                             }
@@ -367,7 +389,9 @@ private fun FolderTaskRow(
     onParentClick: (Task) -> Unit,
     onTaskToggle: (Task) -> Unit,
     onTaskLongClick: (Task) -> Unit,
-    onOpenScheduledTask: (Task, LocalDateTime?) -> Unit
+    onOpenScheduledTask: (Task, LocalDateTime?) -> Unit,
+    isPurchasesFolder: Boolean,
+    purchaseCountsByTask: Map<String, PurchaseCount>
 ) {
     val task = row.task
     val focusKey = taskFocusKey(folderId, task.id)
@@ -384,6 +408,9 @@ private fun FolderTaskRow(
             scheduledStartTime = if (isOpen) scheduledTaskTimes[task.id] else null,
             isExpanded = row.showsChildren,
             holdProgressFraction = if (isOpen && isSelected) holdProgressFraction else 0f,
+            purchaseItem = isPurchasesFolder,
+            // "2 things to buy" on a task that open purchases wait on; completed rows never had it.
+            linkedPurchaseLabel = if (isOpen) purchaseCountsByTask[task.id]?.let(::purchaseLabel) else null,
             today = today,
             modifier = if (row.isChild) Modifier.padding(start = 32.dp) else Modifier,
             onClick = {

@@ -45,6 +45,12 @@ Scope (assumed): one-off items only. Groceries can go on the list under their ca
 - The full purchase list is on the wall, fully usable with rotate and click, but it is the very last thing in the list order. You have to scroll down to it on purpose.
 - A task waiting on unbought parts carries a small quiet mark (assumed).
 
+Built: the Purchases folder is always the last folder on the wall, ordered needs first (not ordered before ordered), then wishes, then bought. A click ticks an item bought through the normal completion path, and a double-click menu on an open item has one extra row, "Mark ordered" or "Not ordered yet". A task or folder with open purchases linked to it shows a quiet mark such as "2 things to buy" in muted text, hidden while the wall is dimmed.
+
+## The phone
+
+Built: the Purchases list is always the last row in the Lists overview. Its page shows open needs as grouped rows (not ordered first, then ordered ones with a quiet "Ordered" line), then a folded "Wishes" section, then a folded "Bought" section. A row shows the title with " × 2" when the quantity is above 1, and its category as quiet text when set. The ⋮ menu on an open item has "Mark ordered" or "Not ordered yet". A task with open purchases linked to it shows a quiet "2 things to buy" line on Today and on its list page, and a list with purchases linked to it shows the same on its row in the Lists overview. Ticking an item still uses the normal completion path, with its Undo snackbar; the offline queue is not built yet.
+
 ## Capture: plain code, no Claude
 
 Hearing "buy", "pick up" or "order" files the item on the Purchases list straight away, with no category and no project link, marked unsorted. The draft shows where it is going so it can be changed. This works offline. It will sometimes misfile something like "buy Mom a gift"; that is accepted.

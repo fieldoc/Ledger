@@ -39,7 +39,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.purchaseDraftTitle
+import com.example.todowallapp.capture.purchaseQuantityNote
 import com.example.todowallapp.capture.visibleNewListOffer
+import com.example.todowallapp.capture.visiblePurchase
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.CalendarEvent
@@ -140,6 +143,8 @@ internal fun CalendarOverlayLayer(
     onDismissVoiceError: () -> Unit,
     onToggleVoiceNewList: () -> Unit,
     voiceDraftScrollState: ScrollState,
+    onToggleVoicePurchase: () -> Unit = {},
+    voiceDefaultListName: String? = null,
     onSaveAndPlanVoice: () -> Unit = {}
 ) {
     val overlayColors = LocalWallColors.current
@@ -240,6 +245,8 @@ internal fun CalendarOverlayLayer(
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
         onToggleNewList = onToggleVoiceNewList,
+        onTogglePurchase = onToggleVoicePurchase,
+        defaultListName = voiceDefaultListName,
         draftScrollState = voiceDraftScrollState,
         calendarAvailable = hasCalendarScope,
         onSaveAndPlan = onSaveAndPlanVoice
@@ -258,6 +265,8 @@ private fun CalendarVoiceOverlay(
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
     onToggleNewList: () -> Unit,
+    onTogglePurchase: () -> Unit,
+    defaultListName: String?,
     draftScrollState: ScrollState,
     calendarAvailable: Boolean,
     onSaveAndPlan: () -> Unit
@@ -368,10 +377,17 @@ private fun CalendarVoiceOverlay(
                             ) {
                                 response.tasks.forEach { task ->
                                     Text(
-                                        task.title,
+                                        task.purchaseDraftTitle(),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = colors.textPrimary
                                     )
+                                    task.purchaseQuantityNote()?.let { note ->
+                                        Text(
+                                            note,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary
+                                        )
+                                    }
                                 }
                                 if (response.clarification != null) {
                                     Spacer(modifier = Modifier.height(Spacing.s))
@@ -388,6 +404,15 @@ private fun CalendarVoiceOverlay(
                                     offer = offer,
                                     focused = voicePreviewFocus == VOICE_FOCUS_NEW_LIST,
                                     onToggle = onToggleNewList
+                                )
+                            }
+                            response.visiblePurchase()?.let { purchase ->
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoicePurchaseRow(
+                                    purchase = purchase,
+                                    defaultListName = defaultListName,
+                                    focused = voicePreviewFocus == VOICE_FOCUS_PURCHASE,
+                                    onToggle = onTogglePurchase
                                 )
                             }
                             if (showsSaveAndPlanRow(response, calendarAvailable)) {

@@ -23,8 +23,20 @@ data class Task(
     /** User-visible notes with ||...|| metadata tags stripped. */
     val cleanNotes: String? = null,
     /** Preferred time-of-day decoded from ||PREFERRED:morning|| metadata tag. */
-    val preferredTime: String? = null
+    val preferredTime: String? = null,
+    /** Purchase fields decoded from the notes-field tags; [PurchaseInfo.EMPTY] for an ordinary task. */
+    val purchase: PurchaseInfo = PurchaseInfo.EMPTY
 ) {
+    /**
+     * Where this purchase stands: bought when Google has the task completed, ordered when the
+     * ordered tag is set on an open task, otherwise not bought.
+     */
+    fun purchaseState(): PurchaseState = when {
+        isCompleted -> PurchaseState.BOUGHT
+        purchase.ordered -> PurchaseState.ORDERED
+        else -> PurchaseState.NOT_BOUGHT
+    }
+
     /**
      * Determines the urgency level of the task based on due date
      */

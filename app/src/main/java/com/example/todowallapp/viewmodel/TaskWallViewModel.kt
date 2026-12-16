@@ -52,6 +52,7 @@ import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.isPurchasesList
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.data.model.RecurrenceRule
@@ -1062,7 +1063,9 @@ class TaskWallViewModel(
                     val encodedNotes = TaskMetadata.encode(
                         undo.task.cleanNotes,
                         undo.task.recurrenceRule,
-                        undo.task.priority
+                        undo.task.priority,
+                        undo.task.preferredTime,
+                        undo.task.purchase
                     )
                     tasksRepository.createTask(
                         taskListId = undo.taskListId,
@@ -1309,6 +1312,11 @@ class TaskWallViewModel(
     /** Switches the draft's suggested new list on or off. */
     fun toggleVoiceNewListOffer() {
         voiceCaptureManager.toggleNewListOffer()
+    }
+
+    /** Switches a spoken purchase between the Purchases list and an ordinary task. */
+    fun toggleVoicePurchase() {
+        voiceCaptureManager.togglePurchaseDestination()
     }
 
     /** Clears the parsed command and returns the voice overlay to idle, after a command succeeded. */
@@ -2554,13 +2562,49 @@ class TaskWallViewModel(
                 applyTaskUpdate(task.id) { it.copy(priority = newPriority) }
 
                 val encodedNotes = TaskMetadata.encode(
-                    task.cleanNotes, task.recurrenceRule, newPriority
+                    task.cleanNotes, task.recurrenceRule, newPriority,
+                    task.preferredTime, task.purchase
                 )
                 val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
                 result.onFailure { error ->
                     // Revert
                     applyTaskUpdate(task.id) { it.copy(priority = task.priority) }
                     reportActionFailure("Couldn't change the priority. Check the connection and try again.")
+                }
+            } finally {
+                inFlightChanges.end(task.id)
+            }
+        }
+    }
+
+    // ─── Purchases ───
+
+    /**
+     * Marks a purchase as ordered (or not ordered yet again). Only the ordered tag in the notes
+     * changes, so this does not set the "manually set" flag, which is for category, link or list
+     * changes. The screen updates first and goes back if the save fails.
+     */
+    fun setPurchaseOrdered(task: Task, ordered: Boolean) {
+        viewModelScope.launch {
+            val taskListId = findTaskListIdForTask(task.id) ?: return@launch
+            val inPurchasesList = _uiState.value.allTaskLists
+                .any { it.taskList.id == taskListId && it.taskList.isPurchasesList() }
+            if (!inPurchasesList) return@launch
+
+            // Optimistic update, kept safe from a sync until the save returns
+            inFlightChanges.begin(task.id)
+            try {
+                applyTaskUpdate(task.id) { it.copy(purchase = it.purchase.copy(ordered = ordered)) }
+
+                val encodedNotes = TaskMetadata.encode(
+                    task.cleanNotes, task.recurrenceRule, task.priority,
+                    task.preferredTime, task.purchase.copy(ordered = ordered)
+                )
+                val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
+                result.onFailure { _ ->
+                    // Revert
+                    applyTaskUpdate(task.id) { it.copy(purchase = it.purchase.copy(ordered = task.purchase.ordered)) }
+                    reportActionFailure("Couldn't change the order status. Check the connection and try again.")
                 }
             } finally {
                 inFlightChanges.end(task.id)
@@ -2592,8 +2636,10 @@ class TaskWallViewModel(
 
         // The wall sorts by Google position, so the move trades positions with the neighbour.
         // Swapping list slots alone never changed what was shown.
-        val movedTasks = moveTaskOneStep(listWithTasks.tasks, taskId, direction, LocalDate.now())
-            ?: return false
+        val movedTasks = moveTaskOneStep(
+            listWithTasks.tasks, taskId, direction, LocalDate.now(),
+            isPurchasesList = listWithTasks.taskList.isPurchasesList()
+        ) ?: return false
 
         val updatedLists = state.allTaskLists.map { lwt ->
             if (lwt.taskList.id == listWithTasks.taskList.id) {
@@ -2666,7 +2712,9 @@ class TaskWallViewModel(
             try {
                 applyTaskUpdate(task.id) { it.copy(recurrenceRule = rule) }
 
-                val encodedNotes = TaskMetadata.encode(task.cleanNotes, rule, task.priority)
+                val encodedNotes = TaskMetadata.encode(
+                    task.cleanNotes, rule, task.priority, task.preferredTime, task.purchase
+                )
                 val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
                 result.onFailure { error ->
                     applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }
@@ -2686,7 +2734,9 @@ class TaskWallViewModel(
             try {
                 applyTaskUpdate(task.id) { it.copy(recurrenceRule = null) }
 
-                val encodedNotes = TaskMetadata.encode(task.cleanNotes, null, task.priority)
+                val encodedNotes = TaskMetadata.encode(
+                    task.cleanNotes, null, task.priority, task.preferredTime, task.purchase
+                )
                 val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
                 result.onFailure { error ->
                     applyTaskUpdate(task.id) { it.copy(recurrenceRule = task.recurrenceRule) }

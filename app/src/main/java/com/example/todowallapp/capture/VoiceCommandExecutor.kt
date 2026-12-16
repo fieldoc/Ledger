@@ -4,9 +4,12 @@ import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.normalizeForMatching
+import com.example.todowallapp.data.model.PurchaseInfo
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.model.isPurchasesListTitle
+import com.example.todowallapp.data.repository.findPurchasesList
 import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.data.repository.firstOccurrenceOnOrAfter
@@ -58,6 +61,9 @@ data class VoiceTarget(val taskId: String, val taskListId: String)
  *   as a task with the time on the end of its title.
  * @property calendarId the calendar a voice-made event is written to: the one saved in Settings.
  *   Null means the primary calendar.
+ * @property purchasesListId the id of the Purchases list when the account has one. A spoken
+ *   purchase is saved as a purchase only when no list was picked, or the list picked is this one
+ *   (see [withPurchasesApplied]).
  */
 data class VoiceAddOptions(
     val overrideListId: String?,
@@ -66,6 +72,7 @@ data class VoiceAddOptions(
     val openTasks: List<ExistingTaskRef> = emptyList(),
     val calendarAvailable: Boolean = false,
     val calendarId: String? = null,
+    val purchasesListId: String? = null,
 )
 
 /** A reschedule's new day as it is written on screen, such as "Fri Dec 18". */
@@ -171,7 +178,10 @@ class VoiceCommandExecutor(
     /**
      * ADD: creates each task in turn, in an existing list or a new one, with its subtasks.
      *
-     * A suggested new list the user left on is applied first ([withNewListOfferApplied]).
+     * A suggested new list the user left on is applied first ([withNewListOfferApplied]), then
+     * the purchase rule ([withPurchasesApplied]): a spoken purchase is saved as a purchase in the
+     * Purchases list, or as an ordinary task with the full sentence when it was switched off or
+     * another list was picked.
      *
      * A list is chosen per task: the override, then the list Claude named, then a new list
      * (created once per name, even when several tasks share it), then the default. A task
@@ -188,6 +198,7 @@ class VoiceCommandExecutor(
         summary: VoiceAddSummary? = null,
     ): VoiceOutcome {
         val response = draft.withNewListOfferApplied()
+            .withPurchasesApplied(options.overrideListId, options.purchasesListId)
         var firstError: Throwable? = null
         var anyFailed = false
         fun recordFailure(error: Throwable) {
@@ -247,7 +258,8 @@ class VoiceCommandExecutor(
             val chosenListId = options.resolveKnownListId(options.overrideListId)
                 ?: options.resolveKnownListId(task.targetListId)
                 ?: task.newListName?.takeIf { it.isNotBlank() }?.let { name ->
-                    createdLists[name] ?: tasks.createTaskList(name).fold(
+                    createdLists[name] ?: existingPurchasesListId(name)?.also { createdLists[name] = it }
+                    ?: tasks.createTaskList(name).fold(
                         onSuccess = { created ->
                             createdLists[name] = created.id
                             summary?.createdListNames?.put(created.id, name)
@@ -420,14 +432,16 @@ class VoiceCommandExecutor(
                 .onFailure { return VoiceOutcome.Failed(it) }
         }
 
-        // The same notes encoding createTask uses, merged with what the task already has.
+        // The same notes encoding createTask uses, merged with what the task already has. A
+        // purchase keeps its purchase tags (quantity, link, category and so on).
         val priority = if (item.priority != TaskPriority.NORMAL) item.priority else current.priority
         val preferredTime = item.preferredTime?.name ?: current.preferredTime
         val notes = TaskMetadata.encode(
             current.cleanNotes,
             item.recurrenceRule ?: current.recurrenceRule,
             priority,
-            preferredTime
+            preferredTime,
+            current.purchase
         )
         if (notes != (current.notes ?: "")) {
             tasks.updateTaskNotes(ref.listId, ref.id, notes)
@@ -466,9 +480,12 @@ class VoiceCommandExecutor(
         parentId: String?,
     ): Result<Task> {
         // Recurrence, priority and preferred time ride in the notes, which both modes strip
-        // again when they read a task back.
+        // again when they read a task back. A spoken purchase (still set here only when it is
+        // going to the Purchases list) carries its quantity as a tag and nothing else: not
+        // processed, no category, no link, a need. That is what "unsorted" means.
         val notes = TaskMetadata.encode(
-            null, task.recurrenceRule, task.priority, task.preferredTime?.name
+            null, task.recurrenceRule, task.priority, task.preferredTime?.name,
+            task.purchase?.let { PurchaseInfo(quantity = it.quantity) }
         ).ifEmpty { null }
         return tasks.createTask(
             taskListId = listId,
@@ -495,6 +512,16 @@ class VoiceCommandExecutor(
                 normalizeForMatching(item.title) in parentNames
             if (isParent) 0 else 1
         }
+    }
+
+    /**
+     * The Purchases list that already exists in Google Tasks, when [name] is its name. A draft
+     * made before the lists had loaded asks for a new list called Purchases; this keeps that
+     * from making a second one. Null when [name] is another list or none exists.
+     */
+    private suspend fun existingPurchasesListId(name: String): String? {
+        if (!isPurchasesListTitle(name)) return null
+        return tasks.getTaskLists().getOrNull()?.let(::findPurchasesList)?.id
     }
 
     private companion object {

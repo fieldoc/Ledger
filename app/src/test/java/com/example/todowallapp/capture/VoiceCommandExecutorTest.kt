@@ -1,6 +1,7 @@
 package com.example.todowallapp.capture
 
 import android.accounts.Account
+import com.example.todowallapp.capture.repository.ExistingListRef
 import com.example.todowallapp.capture.repository.ExistingTaskRef
 import com.example.todowallapp.capture.repository.NewListOffer
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
@@ -9,11 +10,13 @@ import com.example.todowallapp.capture.repository.PreferredTime
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.GoogleCalendar
+import com.example.todowallapp.data.model.PurchaseInfo
 import com.example.todowallapp.data.model.RecurrenceFrequency
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.Task
-import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskMetadata
+import com.example.todowallapp.data.model.TaskList
+import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
@@ -889,6 +892,184 @@ class VoiceCommandExecutorTest {
         assertEquals(listOf("default", "default", "default"), tasks.createdTasks.map { it.listId })
     }
 
+    // ---- spoken purchases ----
+
+    private fun purchaseDraft(
+        sentence: String = "I need to buy 2 brake pads",
+        existingListId: String? = "purchases",
+        enabled: Boolean = true,
+    ): ParsedVoiceResponse {
+        val capture = detectPurchase(sentence)!!.copy(enabled = enabled)
+        val lists = listOfNotNull(existingListId?.let { ExistingListRef(it, "Purchases") })
+        return buildPurchaseDraft(capture, lists, sentence)
+    }
+
+    private fun purchaseOptions(
+        override: String? = null,
+        purchasesListId: String? = "purchases",
+        known: Set<String> = setOf("work", "default", "purchases"),
+    ) = VoiceAddOptions(
+        overrideListId = override,
+        defaultListId = "default",
+        resolveKnownListId = { id -> id?.takeIf { it in known } },
+        purchasesListId = purchasesListId
+    )
+
+    @Test
+    fun `a purchase on is saved in the Purchases list as an unsorted item with its quantity`() = runTest {
+        val summary = VoiceAddSummary()
+        val outcome = executor.add(purchaseDraft(), purchaseOptions(), summary)
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        val saved = tasks.createdTasks.single()
+        assertEquals("purchases", saved.listId)
+        assertEquals("Brake pads", saved.title)
+        // Unsorted: a quantity tag and nothing else, so no processed, category, link or wish mark.
+        assertEquals("||QTY:2||", saved.notes)
+        val info = TaskMetadata.decode(saved.notes).purchase
+        assertEquals(2, info.quantity)
+        assertEquals(PurchaseInfo(quantity = 2), info)
+        assertTrue(tasks.createdLists.isEmpty())
+        assertEquals("Added 1 to Purchases", voiceAddMessage(summary) { if (it == "purchases") "Purchases" else null })
+    }
+
+    @Test
+    fun `a purchase with no quantity has no notes at all`() = runTest {
+        executor.add(purchaseDraft("buy milk"), purchaseOptions())
+
+        val saved = tasks.createdTasks.single()
+        assertEquals("Milk", saved.title)
+        assertNull(saved.notes)
+        assertEquals("purchases", saved.listId)
+    }
+
+    @Test
+    fun `with no Purchases list the save makes it once and the item goes in it`() = runTest {
+        val summary = VoiceAddSummary()
+        val outcome = executor.add(
+            purchaseDraft(existingListId = null),
+            purchaseOptions(purchasesListId = null),
+            summary
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertEquals(listOf("Purchases"), tasks.createdLists)
+        val saved = tasks.createdTasks.single()
+        assertEquals("list-Purchases", saved.listId)
+        assertEquals("Brake pads", saved.title)
+        assertEquals("||QTY:2||", saved.notes)
+        assertEquals("Added 1 to Purchases", voiceAddMessage(summary) { null })
+    }
+
+    @Test
+    fun `a Purchases list that exists but had not loaded into the draft is not made twice`() = runTest {
+        tasks.existingLists = listOf(TaskList(id = "purchases", title = "purchases "))
+        val outcome = executor.add(
+            purchaseDraft(existingListId = null),
+            purchaseOptions(purchasesListId = null)
+        )
+
+        assertEquals(VoiceOutcome.Done, outcome)
+        assertTrue(tasks.createdLists.isEmpty())
+        assertEquals("purchases", tasks.createdTasks.single().listId)
+    }
+
+    @Test
+    fun `a purchase switched off is an ordinary task with the full sentence in the default list`() = runTest {
+        val summary = VoiceAddSummary()
+        executor.add(purchaseDraft(enabled = false), purchaseOptions(), summary)
+
+        val saved = tasks.createdTasks.single()
+        assertEquals("default", saved.listId)
+        assertEquals("I need to buy 2 brake pads", saved.title)
+        assertNull(saved.notes)
+        assertTrue(tasks.createdLists.isEmpty())
+        assertEquals("Added 1 to Home", voiceAddMessage(summary) { if (it == "default") "Home" else null })
+    }
+
+    @Test
+    fun `a purchase switched off with no Purchases list makes no list`() = runTest {
+        executor.add(
+            purchaseDraft(existingListId = null, enabled = false),
+            purchaseOptions(purchasesListId = null)
+        )
+
+        assertTrue(tasks.createdLists.isEmpty())
+        val saved = tasks.createdTasks.single()
+        assertEquals("default", saved.listId)
+        assertEquals("I need to buy 2 brake pads", saved.title)
+    }
+
+    @Test
+    fun `picking another list on the phone saves an ordinary task there`() = runTest {
+        executor.add(purchaseDraft(), purchaseOptions(override = "work"))
+
+        val saved = tasks.createdTasks.single()
+        assertEquals("work", saved.listId)
+        assertEquals("I need to buy 2 brake pads", saved.title)
+        assertNull(saved.notes)
+    }
+
+    @Test
+    fun `picking the Purchases list itself keeps it a purchase`() = runTest {
+        executor.add(purchaseDraft(), purchaseOptions(override = "purchases"))
+
+        val saved = tasks.createdTasks.single()
+        assertEquals("purchases", saved.listId)
+        assertEquals("Brake pads", saved.title)
+        assertEquals("||QTY:2||", saved.notes)
+    }
+
+    @Test
+    fun `picking another list when no Purchases list exists makes no list`() = runTest {
+        executor.add(
+            purchaseDraft(existingListId = null),
+            purchaseOptions(override = "work", purchasesListId = null)
+        )
+
+        assertTrue(tasks.createdLists.isEmpty())
+        assertEquals("work", tasks.createdTasks.single().listId)
+        assertEquals("I need to buy 2 brake pads", tasks.createdTasks.single().title)
+    }
+
+    @Test
+    fun `a failed purchase save comes back still a purchase for the retry`() = runTest {
+        tasks.failCreateTask = IOException("offline")
+        val outcome = executor.add(purchaseDraft(), purchaseOptions())
+
+        val unsaved = (outcome as VoiceOutcome.Failed).unsaved.single()
+        assertEquals("purchases", unsaved.targetListId)
+        assertEquals(2, unsaved.purchase?.quantity)
+
+        tasks.failCreateTask = null
+        executor.add(response(VoiceIntent.ADD, unsaved), purchaseOptions())
+        assertEquals("||QTY:2||", tasks.createdTasks.single().notes)
+    }
+
+    @Test
+    fun `the draft sheet and the executor agree on where a purchase goes`() = runTest {
+        val home = TaskListWithTasks(TaskList("home", "Home"))
+        val errands = TaskListWithTasks(TaskList("errands", "Errands"))
+        val purchases = TaskListWithTasks(TaskList("purchases", "Purchases"))
+        val lists = listOf(home, errands, purchases)
+        for (enabled in listOf(true, false)) {
+            for (override in listOf(null, "errands", "purchases")) {
+                val fresh = FakeTasksRepository()
+                val draft = purchaseDraft(enabled = enabled)
+                val shown = draftDestinations(draft, lists, calendarAvailable = false, overrideListId = override)
+                val options = buildVoiceAddOptions(
+                    lists = lists, onScreenListId = null, overrideListId = override, calendarAvailable = false
+                )
+                VoiceCommandExecutor(fresh).add(draft, options)
+                assertEquals(
+                    "enabled=$enabled override=$override",
+                    (shown.getValue(0) as DraftDestination.ExistingList).id,
+                    fresh.createdTasks.single().listId
+                )
+            }
+        }
+    }
+
     private class FakeTasksRepository : TasksRepository {
         data class Created(
             val listId: String,
@@ -915,7 +1096,9 @@ class VoiceCommandExecutorTest {
 
         override fun initialize(account: Account?) = Unit
 
-        override suspend fun getTaskLists(): Result<List<TaskList>> = Result.success(emptyList())
+        var existingLists: List<TaskList> = emptyList()
+
+        override suspend fun getTaskLists(): Result<List<TaskList>> = Result.success(existingLists)
 
         override suspend fun getTasks(taskListId: String): Result<List<Task>> {
             failGetTasks?.let { return Result.failure(it) }

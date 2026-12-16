@@ -112,6 +112,7 @@ fun PhoneRoot(
     onDismissMessage: () -> Unit,
     settingsContent: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
+    onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
 ) {
     var tab by rememberSaveable { mutableStateOf(PhoneTab.TODAY) }
     var openListId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -308,6 +309,7 @@ fun PhoneRoot(
                                     onTaskToggle = onTaskToggle,
                                     onDeleteTask = onDeleteTask,
                                     taskEdits = taskEdits,
+                                    onSetPurchaseOrdered = onSetPurchaseOrdered,
                                 )
 
                                 PhoneTab.SETTINGS -> settingsContent(Modifier.fillMaxSize())
