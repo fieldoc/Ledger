@@ -1,5 +1,6 @@
 package com.example.todowallapp.data.repository
 
+import android.util.Log
 import com.example.todowallapp.auth.AuthManager
 import com.example.todowallapp.auth.PhotosAccessException
 import com.example.todowallapp.capture.repository.runBlockingCancellable
@@ -85,13 +86,25 @@ internal fun mapPhotosHttpError(code: Int, body: String, whileCreatingSession: B
 }
 
 /** Maps anything a Photos call can throw to the error the screen shows. */
-internal fun Throwable.toPhotosError(whileCreatingSession: Boolean = false): PhotosPickerError = when (this) {
-    is PhotosPickerError -> this
-    is PhotosHttpFailure -> mapPhotosHttpError(code, body, whileCreatingSession)
-    is PhotosAccessException -> PhotosPickerError.PermissionMissing()
-    is IOException -> PhotosPickerError.Network(this)
-    else -> PhotosPickerError.Other("Something went wrong talking to Google Photos.", this)
+internal fun Throwable.toPhotosError(whileCreatingSession: Boolean = false): PhotosPickerError {
+    // One line per failure, so a failed pick on the wall can be read back over adb. The HTTP body
+    // is Google's error JSON and never holds the token; it is cut short in case it is large.
+    when (this) {
+        is PhotosPickerError -> Unit
+        is PhotosHttpFailure -> Log.w(PHOTOS_LOG_TAG, "Photos call failed: HTTP $code ${body.take(500)}")
+        else -> Log.w(PHOTOS_LOG_TAG, "Photos call failed: ${javaClass.name}: $message", this)
+    }
+    return when (this) {
+        is PhotosPickerError -> this
+        is PhotosHttpFailure -> mapPhotosHttpError(code, body, whileCreatingSession)
+        is PhotosAccessException -> PhotosPickerError.PermissionMissing()
+        is IOException -> PhotosPickerError.Network(this)
+        else -> PhotosPickerError.Other("Something went wrong talking to Google Photos.", this)
+    }
 }
+
+/** Logcat tag for failed Google Photos calls and picking runs. */
+internal const val PHOTOS_LOG_TAG = "WallPhotos"
 
 /**
  * Where a redirect with this `Location` header leads, or null when it should not be followed:
@@ -163,7 +176,10 @@ class HttpPhotosPickerRepository(
 
     override suspend fun createSession(): Result<PickingSession> =
         call(whileCreatingSession = true) { token ->
-            parsePickingSession(requestText("POST", "$BASE_URL/sessions", token, CREATE_SESSION_BODY))
+            parsePickingSession(requestText("POST", "$BASE_URL/sessions", token, CREATE_SESSION_BODY)).also {
+                // A new session is no use without the link the owner scans.
+                requireNotNull(it.pickerUri) { "New picking session has no pickerUri" }
+            }
         }
 
     override suspend fun getSession(id: String): Result<PickingSession> = call { token ->

@@ -1,5 +1,6 @@
 package com.example.todowallapp.data.repository
 
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -95,6 +96,7 @@ class PhotoPickingCoordinator(
             sessionId?.let { closeSession(it) }
             throw e
         } catch (e: Exception) {
+            Log.w(PHOTOS_LOG_TAG, "Picking run failed: ${e.javaClass.name}: ${e.message}", e)
             PhotoPickState.Failed("Something went wrong while saving photos. Start again to retry.")
         }
         // The screen hears the result first. Closing the session can take up to ten seconds on a
@@ -108,8 +110,10 @@ class PhotoPickingCoordinator(
         onSessionOpened(session.id)
         // Polling stops at timeoutIn, so that is the time the code is good for, counted from now
         // (the session was just made). Google's own expireTime can be much later.
+        val pickerUri = session.pickerUri
+            ?: return PhotoPickState.Failed("Google Photos didn't send a code to scan. Start again to retry.")
         _state.value = PhotoPickState.WaitingForPick(
-            session.pickerUri,
+            pickerUri,
             session.timeoutIn?.let { wallClock().plus(it) }
         )
 
@@ -196,7 +200,10 @@ class PhotoPickingCoordinator(
         // no, asking again would open the same consent screen for ever.
         is PhotosPickerError.PermissionMissing ->
             if (hasPermission()) PhotoPickState.Failed(REFUSED_MESSAGE) else PhotoPickState.NeedsPermission
-        is PhotosPickerError -> PhotoPickState.Failed(message.orEmpty())
+        is PhotosPickerError -> {
+            Log.w(PHOTOS_LOG_TAG, "Picking run stopped: ${javaClass.simpleName}: $message", cause)
+            PhotoPickState.Failed(message.orEmpty())
+        }
         else -> PhotoPickState.Failed("Something went wrong talking to Google Photos. Start again to retry.")
     }
 
