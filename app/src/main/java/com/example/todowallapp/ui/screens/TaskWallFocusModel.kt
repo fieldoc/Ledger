@@ -8,6 +8,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.orderPurchasesForDisplay
 import com.example.todowallapp.data.model.sortTasksForDisplay
 import com.example.todowallapp.data.model.TaskListWithTasks
 import java.time.LocalTime
@@ -292,12 +294,22 @@ internal fun buildFolderSectionModels(taskLists: List<TaskListWithTasks>): List<
             SubtaskProgress(total = subtasks.size, completed = subtasks.count { it.isCompleted })
         }
         val completedTasks = listWithTasks.tasks.filter { it.isCompleted }.sortedByDescending { it.completedAt }
-        FolderSectionModel(listWithTasks.taskList, buildPendingTaskGroups(pendingTasks, subtaskProgressByParentId), subtaskProgressByParentId, completedTasks.take(5), completedTasks.size)
+        FolderSectionModel(listWithTasks.taskList, buildPendingTaskGroups(pendingTasks, subtaskProgressByParentId, isPurchasesList = listWithTasks.taskList.isPurchasesList()), subtaskProgressByParentId, completedTasks.take(5), completedTasks.size)
     }
 }
 
-internal fun buildPendingTaskGroups(tasks: List<Task>, subtaskProgressByParentId: Map<String, SubtaskProgress>): List<PendingTaskGroup> {
-    val parents = sortTasksForDisplay(tasks.filter { it.parentId == null })
+/**
+ * Groups open tasks under their parents. [isPurchasesList] keeps the Purchases order (needs, then
+ * wishes, ordered after not ordered) instead of the normal task order.
+ */
+internal fun buildPendingTaskGroups(
+    tasks: List<Task>,
+    subtaskProgressByParentId: Map<String, SubtaskProgress>,
+    isPurchasesList: Boolean = false
+): List<PendingTaskGroup> {
+    fun order(list: List<Task>): List<Task> =
+        if (isPurchasesList) orderPurchasesForDisplay(list) else sortTasksForDisplay(list)
+    val parents = order(tasks.filter { it.parentId == null })
     val childrenByParent = tasks.filter { it.parentId != null }.groupBy { it.parentId }
     val groups = mutableListOf<PendingTaskGroup>()
     val addedTaskIds = mutableSetOf<String>()
@@ -307,7 +319,7 @@ internal fun buildPendingTaskGroups(tasks: List<Task>, subtaskProgressByParentId
         addedTaskIds += parent.id
         children.forEach { addedTaskIds += it.id }
     }
-    tasks.filter { it.id !in addedTaskIds }.let(::sortTasksForDisplay).forEach { orphan ->
+    order(tasks.filter { it.id !in addedTaskIds }).forEach { orphan ->
         groups += PendingTaskGroup(orphan, emptyList(), subtaskProgressByParentId[orphan.id] ?: SubtaskProgress())
     }
     return groups

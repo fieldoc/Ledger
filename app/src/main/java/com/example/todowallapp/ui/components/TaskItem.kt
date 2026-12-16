@@ -61,12 +61,16 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.MockData
+import com.example.todowallapp.data.model.PurchaseKind
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.TaskUrgency
@@ -122,6 +126,10 @@ fun TaskItem(
     isExpanded: Boolean = false,
     holdProgressFraction: Float = 0f,
     listNameBadge: String? = null,
+    /** True for an item in the Purchases list: shows its quantity, Wish and Ordered marks. */
+    purchaseItem: Boolean = false,
+    /** Quiet line for a task that purchases wait on, such as "2 things to buy". Null for none. */
+    linkedPurchaseLabel: String? = null,
     today: LocalDate = LocalDate.now(),
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
@@ -148,6 +156,8 @@ fun TaskItem(
             isExpanded = isExpanded,
             holdProgressFraction = holdProgressFraction,
             listNameBadge = listNameBadge,
+            purchaseItem = purchaseItem,
+            linkedPurchaseLabel = linkedPurchaseLabel,
             today = today,
             checkmarkAlpha = checkmarkAlpha,
             completionContentAlpha = completionContentAlpha,
@@ -229,6 +239,8 @@ private fun TaskItemContent(
     isExpanded: Boolean,
     holdProgressFraction: Float,
     listNameBadge: String?,
+    purchaseItem: Boolean,
+    linkedPurchaseLabel: String?,
     today: LocalDate,
     checkmarkAlpha: Float,
     completionContentAlpha: Float,
@@ -331,6 +343,26 @@ private fun TaskItemContent(
     )
     val connectingLineColor = remember(isChild, colors.textMuted) {
         if (isChild) colors.textMuted.copy(alpha = 0.3f) else Color.Transparent
+    }
+
+    // Purchases: a quantity after the title, and a quiet Wish / Ordered line. Wishes sit below
+    // needs, so their title is a step dimmer. None of this uses coral or amber.
+    val isWish = purchaseItem && !task.isCompleted && task.purchase.kind == PurchaseKind.WISH
+    val purchaseStatusLine = if (purchaseItem && !task.isCompleted && !isAmbientMode) {
+        listOfNotNull(
+            "Wish".takeIf { isWish },
+            "Ordered".takeIf { task.purchase.ordered }
+        ).joinToString(" \u00B7 ").ifEmpty { null }
+    } else null
+    val quantityMuted = if (isAmbientMode) colors.ambientText.copy(alpha = 0.7f) else colors.textMuted
+    val titleText = remember(task.title, task.purchase.quantity, purchaseItem, quantityMuted) {
+        val quantity = task.purchase.quantity?.takeIf { purchaseItem && it > 1 }
+        buildAnnotatedString {
+            append(task.title)
+            if (quantity != null) {
+                withStyle(SpanStyle(color = quantityMuted)) { append(" \u00D7 $quantity") }
+            }
+        }
     }
 
     val innerContent: @Composable () -> Unit = {
@@ -458,9 +490,13 @@ private fun TaskItemContent(
                         verticalAlignment = Alignment.Top
                     ) {
                         Text(
-                            text = task.title,
+                            text = titleText,
                             style = MaterialTheme.typography.titleLarge,
-                            color = if (isAmbientMode) LocalWallColors.current.ambientText else LocalWallColors.current.textPrimary,
+                            color = when {
+                                isAmbientMode -> LocalWallColors.current.ambientText
+                                isWish -> LocalWallColors.current.textSecondary
+                                else -> LocalWallColors.current.textPrimary
+                            },
                             textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -512,6 +548,16 @@ private fun TaskItemContent(
                         }
                     }
 
+                    if (purchaseStatusLine != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = purchaseStatusLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LocalWallColors.current.textMuted,
+                            maxLines = 1
+                        )
+                    }
+
                     // Says what a click does on a focused completed task, which is easy to forget.
                     if (focusedCompleted) {
                         Spacer(modifier = Modifier.height(4.dp))
@@ -540,6 +586,18 @@ private fun TaskItemContent(
                             dueDate = task.dueDate,
                             isAmbientMode = isAmbientMode,
                             today = today
+                        )
+                    }
+
+                    // What is still to be bought for this task. Quiet, and gone while the wall is dimmed.
+                    if (!linkedPurchaseLabel.isNullOrBlank() && !task.isCompleted && !isAmbientMode) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = linkedPurchaseLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LocalWallColors.current.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 

@@ -95,6 +95,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.purchaseCountsByList
+import com.example.todowallapp.data.model.purchaseCountsByTask
 import com.example.todowallapp.ui.components.ClockHeader
 import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.wallFocusGlow
@@ -108,7 +111,10 @@ import com.example.todowallapp.ui.components.RecurrencePickerState
 import com.example.todowallapp.ui.components.SearchFilterOverlay
 import com.example.todowallapp.ui.components.SearchFilterRows
 import com.example.todowallapp.ui.components.TaskContextMenu
+import com.example.todowallapp.ui.components.MENU_PURCHASE_NOT_ORDERED
+import com.example.todowallapp.ui.components.MENU_PURCHASE_ORDERED
 import com.example.todowallapp.ui.components.TaskContextMenuAction
+import com.example.todowallapp.ui.components.purchaseOrderedMenuAction
 import com.example.todowallapp.ui.components.TaskDetailOverlay
 import com.example.todowallapp.ui.components.ViewSwitcherOption
 import com.example.todowallapp.ui.components.ViewSwitcherPill
@@ -241,6 +247,8 @@ internal fun TaskWallScreen(
     onSetSearchQuery: (String) -> Unit = {},
     onClearSearch: () -> Unit = {},
     onSetPriority: (Task, TaskPriority) -> Unit = { _, _ -> },
+    // Marks a purchase ordered (true) or not ordered yet (false). Only the Purchases list offers it.
+    onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
     onEnterReorder: (String) -> Unit = {},
     onMoveReorder: (Int) -> Boolean = { false },
     onConfirmReorder: () -> Unit = {},
@@ -333,7 +341,13 @@ internal fun TaskWallScreen(
             ViewSwitcherOption(key = "calendar", label = "Calendar")
         )
     }
-    val contextMenuActions = remember(contextMenuTask) {
+    // Only an open item in the Purchases list gets the ordered row.
+    val contextMenuTaskInPurchases = contextMenuTask?.let { menuTask ->
+        !menuTask.isCompleted && taskLists.any { listWithTasks ->
+            listWithTasks.taskList.isPurchasesList() && listWithTasks.tasks.any { it.id == menuTask.id }
+        }
+    } == true
+    val contextMenuActions = remember(contextMenuTask, contextMenuTaskInPurchases) {
         val task = contextMenuTask ?: return@remember emptyList()
         if (task.isCompleted) {
             listOf(
@@ -344,6 +358,7 @@ internal fun TaskWallScreen(
         } else {
             buildList {
                 add(TaskContextMenuAction(id = "details", label = "View details"))
+                if (contextMenuTaskInPurchases) add(purchaseOrderedMenuAction(task))
                 add(TaskContextMenuAction(
                     id = "priority",
                     label = "Priority",
@@ -426,6 +441,9 @@ internal fun TaskWallScreen(
     // The folders as they are, for the dimmed wall; an active search or filter chip narrows the
     // list on an awake wall to the tasks it names.
     val allSectionModels = remember(taskLists) { buildFolderSectionModels(taskLists) }
+    // What waits on each task and each list, worked out once per change to the lists, not per row.
+    val purchaseCountsForTasks = remember(taskLists) { purchaseCountsByTask(taskLists) }
+    val purchaseCountsForLists = remember(taskLists) { purchaseCountsByList(taskLists) }
     val sectionModels = remember(taskLists, isSearchActive, filteredTasks, allSectionModels) {
         if (isSearchActive) {
             buildFolderSectionModels(narrowTaskListsToMatches(taskLists, filteredTasks))
@@ -846,6 +864,8 @@ internal fun TaskWallScreen(
                     ?.taskList?.title ?: "Unknown"
                 showDetailOverlay = true
             }
+            MENU_PURCHASE_ORDERED -> onSetPurchaseOrdered(task, true)
+            MENU_PURCHASE_NOT_ORDERED -> onSetPurchaseOrdered(task, false)
             "priority_high" -> onSetPriority(task, TaskPriority.HIGH)
             "priority_medium" -> onSetPriority(task, TaskPriority.MEDIUM)
             "priority_normal" -> onSetPriority(task, TaskPriority.NORMAL)
@@ -1663,6 +1683,8 @@ internal fun TaskWallScreen(
                                 scheduledTaskIds = scheduledTaskIds,
                                 scheduledTaskTimes = scheduledTaskTimes,
                                 today = today,
+                                purchaseCountsByTask = purchaseCountsForTasks,
+                                listPurchaseCount = purchaseCountsForLists[model.taskList.id],
                                 holdProgressFraction = 0f,
                                 onHeaderClick = {
                                     wakeUp()

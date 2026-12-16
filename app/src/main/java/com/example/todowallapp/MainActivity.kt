@@ -709,6 +709,7 @@ private fun WallModeContent(
                         onSetSearchQuery = viewModel::setSearchQuery,
                         onClearSearch = viewModel::clearSearch,
                         onSetPriority = viewModel::setTaskPriority,
+                        onSetPurchaseOrdered = viewModel::setPurchaseOrdered,
                         onEnterReorder = viewModel::enterReorderMode,
                         onMoveReorder = viewModel::moveReorder,
                         onConfirmReorder = viewModel::confirmReorder,

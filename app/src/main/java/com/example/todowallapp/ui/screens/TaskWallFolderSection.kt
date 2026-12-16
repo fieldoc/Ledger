@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,8 +46,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.data.model.PurchaseCount
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.purchaseLabel
 import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.TaskItem
 import com.example.todowallapp.ui.components.wallFocusGlow
@@ -74,6 +78,10 @@ internal fun FolderSection(
     today: LocalDate,
     modifier: Modifier = Modifier,
     holdProgressFraction: Float = 0f,
+    /** Open purchases waiting on each task, by task id. Worked out once by the caller. */
+    purchaseCountsByTask: Map<String, PurchaseCount> = emptyMap(),
+    /** Open purchases waiting on this whole list, if any. */
+    listPurchaseCount: PurchaseCount? = null,
     onHeaderClick: () -> Unit,
     onParentClick: (Task) -> Unit,
     onTaskToggle: (Task) -> Unit,
@@ -81,6 +89,8 @@ internal fun FolderSection(
     onOpenScheduledTask: (Task, LocalDateTime?) -> Unit = { _, _ -> }
 ) {
     val folderId = model.taskList.id
+    val isPurchasesFolder = model.taskList.isPurchasesList()
+    val listPurchaseLabel = remember(listPurchaseCount) { listPurchaseCount?.let(::purchaseLabel) }
     val colors = LocalWallColors.current
     val sectionShape = FolderSectionShape
     val isHeaderSelected = selectedFocusKey == folderHeaderKey(folderId)
@@ -192,6 +202,17 @@ internal fun FolderSection(
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textMuted
                     )
+                    // What is waiting to be bought for this list, quiet, and gone while the wall is dimmed.
+                    if (listPurchaseLabel != null && !isAmbientMode) {
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = listPurchaseLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     // (A small coral open/closed triangle chip used to sit here. It repeated what
                     // the chevron on the right already shows, so it was removed.)
                 }
@@ -250,7 +271,7 @@ internal fun FolderSection(
                     // above it completes, and a completed task's ripple plays on its own card.
                     model.pendingGroups.forEach { group ->
                         key(group.parent.id) {
-                            ParentChildGroup(group, folderId, selectedFocusKey, isAmbientMode, isExpanded, scheduledTaskIds, scheduledTaskTimes, today, holdProgressFraction, onParentClick, onTaskToggle, onTaskLongClick, onOpenScheduledTask)
+                            ParentChildGroup(group, folderId, selectedFocusKey, isAmbientMode, isExpanded, scheduledTaskIds, scheduledTaskTimes, today, holdProgressFraction, onParentClick, onTaskToggle, onTaskLongClick, onOpenScheduledTask, isPurchasesFolder = isPurchasesFolder, purchaseCountsByTask = purchaseCountsByTask)
                         }
                     }
 
@@ -290,6 +311,7 @@ internal fun FolderSection(
                                     isSelected = selectedFocusKey == completedKey,
                                     isChild = false,
                                     isAmbientMode = isAmbientMode,
+                                    purchaseItem = isPurchasesFolder,
                                     today = today,
                                     onClick = { onTaskToggle(completedTask) },
                                     onLongClick = { onTaskLongClick(completedTask) }
@@ -317,7 +339,9 @@ internal fun ParentChildGroup(
     onParentClick: (Task) -> Unit,
     onTaskToggle: (Task) -> Unit,
     onTaskLongClick: (Task) -> Unit = {},
-    onOpenScheduledTask: (Task, LocalDateTime?) -> Unit = { _, _ -> }
+    onOpenScheduledTask: (Task, LocalDateTime?) -> Unit = { _, _ -> },
+    isPurchasesFolder: Boolean = false,
+    purchaseCountsByTask: Map<String, PurchaseCount> = emptyMap()
 ) {
     val parentKey = taskFocusKey(folderId, group.parent.id)
     val shouldShowChildren = isExpanded && group.children.isNotEmpty()
@@ -332,6 +356,8 @@ internal fun ParentChildGroup(
             scheduledStartTime = scheduledTaskTimes[group.parent.id],
             isExpanded = shouldShowChildren,
             holdProgressFraction = if (selectedFocusKey == parentKey) holdProgressFraction else 0f,
+            purchaseItem = isPurchasesFolder,
+            linkedPurchaseLabel = purchaseCountsByTask[group.parent.id]?.let(::purchaseLabel),
             today = today,
             onClick = { onParentClick(group.parent) },
             onLongClick = { onTaskLongClick(group.parent) },
@@ -352,6 +378,8 @@ internal fun ParentChildGroup(
                         scheduledTaskIds = scheduledTaskIds,
                         scheduledStartTime = scheduledTaskTimes[child.id],
                         holdProgressFraction = if (selectedFocusKey == childKey) holdProgressFraction else 0f,
+                        purchaseItem = isPurchasesFolder,
+                        linkedPurchaseLabel = purchaseCountsByTask[child.id]?.let(::purchaseLabel),
                         today = today,
                         modifier = Modifier.padding(start = 32.dp),
                         onClick = { onTaskToggle(child) },

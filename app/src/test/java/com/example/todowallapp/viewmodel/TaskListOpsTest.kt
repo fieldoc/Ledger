@@ -1,6 +1,8 @@
 package com.example.todowallapp.viewmodel
 
 import com.example.todowallapp.data.model.GoogleCalendar
+import com.example.todowallapp.data.model.PurchaseInfo
+import com.example.todowallapp.data.model.PurchaseKind
 import com.example.todowallapp.data.model.RecurrenceFrequency
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.Task
@@ -595,5 +597,102 @@ class TaskListOpsTest {
         val result = narrowTaskListsToMatches(lists, matches)
         assertEquals(listOf("a"), ids(result))
         assertEquals(listOf("1"), result[0].tasks.map { it.id })
+    }
+
+    // ── The Purchases list sorts last and keeps its own order ────────────────
+
+    private fun purchasesList(
+        vararg tasks: Task,
+        updatedAt: LocalDateTime = noon.plusDays(30)
+    ) = TaskListWithTasks(
+        taskList = TaskList(id = "purchases", title = "Purchases", updatedAt = updatedAt),
+        tasks = tasks.toList()
+    )
+
+    private fun purchase(
+        id: String,
+        ordered: Boolean = false,
+        kind: PurchaseKind = PurchaseKind.NEED,
+        isCompleted: Boolean = false,
+        dueDate: LocalDate? = null
+    ) = task(id, dueDate = dueDate, isCompleted = isCompleted)
+        .copy(position = id, purchase = PurchaseInfo(ordered = ordered, kind = kind))
+
+    @Test
+    fun `the Purchases list sorts after every other list whatever its due dates`() {
+        val purchases = purchasesList(purchase("p1", dueDate = today.minusDays(10)))
+        val dated = list("dated", task("a", dueDate = today.plusDays(30)))
+        val undated = list("undated", task("b"))
+
+        assertEquals(
+            listOf("dated", "undated", "purchases"),
+            ids(sortTaskListsByNearestDueDate(listOf(purchases, dated, undated)))
+        )
+    }
+
+    @Test
+    fun `the Purchases list sorts last even when it was updated most recently`() {
+        val purchases = purchasesList(purchase("p1"), updatedAt = noon.plusDays(90))
+        val other = list("other", task("a"))
+
+        assertEquals(
+            listOf("other", "purchases"),
+            ids(normalizeTaskLists(listOf(purchases, other), today))
+        )
+    }
+
+    @Test
+    fun `other lists keep their due date order ahead of Purchases`() {
+        val late = list("late", task("a", dueDate = today.plusDays(9)))
+        val soon = list("soon", task("b", dueDate = today.plusDays(1)))
+        val purchases = purchasesList(purchase("p1"))
+
+        assertEquals(
+            listOf("soon", "late", "purchases"),
+            ids(normalizeTaskLists(listOf(purchases, late, soon), today))
+        )
+    }
+
+    @Test
+    fun `tasks in the Purchases list use the purchase order`() {
+        val purchases = purchasesList(
+            purchase("bought", isCompleted = true),
+            purchase("wish", kind = PurchaseKind.WISH),
+            purchase("ordered", ordered = true),
+            purchase("need")
+        )
+
+        val sorted = normalizeTaskLists(listOf(purchases), today).single()
+
+        assertEquals(listOf("need", "ordered", "wish", "bought"), sorted.tasks.map { it.id })
+    }
+
+    @Test
+    fun `ticking a purchase keeps the Purchases order`() {
+        val purchases = purchasesList(purchase("need1"), purchase("need2"), purchase("wish", kind = PurchaseKind.WISH))
+
+        val updated = updateTaskAcrossLists(listOf(purchases), "need1", today) { it.copy(isCompleted = true) }!!
+
+        assertEquals(listOf("need2", "wish", "need1"), updated.single().tasks.map { it.id })
+    }
+
+    @Test
+    fun `marking a purchase ordered moves it behind the ones not ordered`() {
+        val purchases = purchasesList(purchase("need1"), purchase("need2"))
+
+        val updated = updateTaskAcrossLists(listOf(purchases), "need1", today) {
+            it.copy(purchase = it.purchase.copy(ordered = true))
+        }!!
+
+        assertEquals(listOf("need2", "need1"), updated.single().tasks.map { it.id })
+    }
+
+    @Test
+    fun `an ordinary list is not given the purchase order`() {
+        val plain = list("plain", task("a", priority = TaskPriority.NORMAL), task("b", priority = TaskPriority.HIGH))
+
+        val sorted = normalizeTaskLists(listOf(plain), today).single()
+
+        assertEquals(listOf("b", "a"), sorted.tasks.map { it.id })
     }
 }

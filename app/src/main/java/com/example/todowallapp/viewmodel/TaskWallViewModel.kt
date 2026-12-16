@@ -52,6 +52,7 @@ import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.data.model.TaskMetadata
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.isPurchasesList
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.data.model.RecurrenceRule
@@ -2528,6 +2529,41 @@ class TaskWallViewModel(
                     // Revert
                     applyTaskUpdate(task.id) { it.copy(priority = task.priority) }
                     reportActionFailure("Couldn't change the priority. Check the connection and try again.")
+                }
+            } finally {
+                inFlightChanges.end(task.id)
+            }
+        }
+    }
+
+    // ─── Purchases ───
+
+    /**
+     * Marks a purchase as ordered (or not ordered yet again). Only the ordered tag in the notes
+     * changes, so this does not set the "manually set" flag, which is for category, link or list
+     * changes. The screen updates first and goes back if the save fails.
+     */
+    fun setPurchaseOrdered(task: Task, ordered: Boolean) {
+        viewModelScope.launch {
+            val taskListId = findTaskListIdForTask(task.id) ?: return@launch
+            val inPurchasesList = _uiState.value.allTaskLists
+                .any { it.taskList.id == taskListId && it.taskList.isPurchasesList() }
+            if (!inPurchasesList) return@launch
+
+            // Optimistic update, kept safe from a sync until the save returns
+            inFlightChanges.begin(task.id)
+            try {
+                applyTaskUpdate(task.id) { it.copy(purchase = it.purchase.copy(ordered = ordered)) }
+
+                val encodedNotes = TaskMetadata.encode(
+                    task.cleanNotes, task.recurrenceRule, task.priority,
+                    task.preferredTime, task.purchase.copy(ordered = ordered)
+                )
+                val result = tasksRepository.updateTaskNotes(taskListId, task.id, encodedNotes)
+                result.onFailure { _ ->
+                    // Revert
+                    applyTaskUpdate(task.id) { it.copy(purchase = it.purchase.copy(ordered = task.purchase.ordered)) }
+                    reportActionFailure("Couldn't change the order status. Check the connection and try again.")
                 }
             } finally {
                 inFlightChanges.end(task.id)
