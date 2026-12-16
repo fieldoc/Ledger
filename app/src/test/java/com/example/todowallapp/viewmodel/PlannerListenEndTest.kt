@@ -16,7 +16,7 @@ class PlannerListenEndTest {
 
     @Test
     fun `listening and processing leave the planner holding the recognizer`() {
-        assertEquals(PlannerListenEnd.KEEP_WAITING, plannerListenEnd(VoiceInputState.Listening(), planWaiting = true))
+        assertEquals(PlannerListenEnd.KEEP_WAITING, plannerListenEnd(VoiceInputState.Listening, planWaiting = true))
         assertEquals(PlannerListenEnd.KEEP_WAITING, plannerListenEnd(VoiceInputState.Processing, planWaiting = false))
     }
 

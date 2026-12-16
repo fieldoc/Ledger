@@ -83,7 +83,7 @@ fun PhoneDayPlanSheet(
     onPlanAnyway: () -> Unit,
     onCancel: () -> Unit,
     onCancelListening: () -> Unit,
-    amplitudeLevel: Float = 0f,
+    amplitudeLevel: () -> Float = { 0f },
     /** Try again on an error that keeps the plan (a failed write or request). */
     onRetry: () -> Unit = onStartOver,
     /** Task titles by id, to name the task a planned block came from. */

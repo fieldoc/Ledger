@@ -36,11 +36,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -113,7 +116,10 @@ fun PhoneTaskItem(
     linkedPurchaseLabel: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val urgency = remember(task.id, task.dueDate, task.isCompleted) { task.getUrgencyLevel() }
+    // Rows are skipped when their task hasn't changed, so the date they compare against has to
+    // move on at midnight by itself.
+    val today by rememberTodayDate()
+    val urgency = remember(task.id, task.dueDate, task.isCompleted, today) { task.getUrgencyLevel(today) }
     var confirmDelete by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -216,7 +222,7 @@ fun PhoneTaskItem(
                     )
                 }
             }
-            TaskMarkers(task = task, modifier = Modifier.alpha(contentAlpha))
+            TaskMarkers(task = task, today = today, modifier = Modifier.alpha(contentAlpha))
             CardMenu(open = menuOpen, onOpenChange = { menuOpen = it }, actions = menuActions)
         }
     }
@@ -353,7 +359,7 @@ private fun StatusCircle(isCompleted: Boolean, urgency: TaskUrgency, checkmarkAl
 
 /** The small things on the right: a flag for high priority, a repeat mark, and the due label. */
 @Composable
-private fun TaskMarkers(task: Task, modifier: Modifier = Modifier) {
+private fun TaskMarkers(task: Task, today: LocalDate, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val showFlag = task.priority == TaskPriority.HIGH && !task.isCompleted
     val showRepeat = task.recurrenceRule != null
@@ -380,13 +386,13 @@ private fun TaskMarkers(task: Task, modifier: Modifier = Modifier) {
                 modifier = Modifier.size(MarkerIconSize),
             )
         }
-        if (due != null) DueLabel(due)
+        if (due != null) DueLabel(due, today)
     }
 }
 
 /** "Overdue" and "Today" as pills; other dates in the same words the wall uses (Tomorrow, 3d, Dec 18). */
 @Composable
-private fun DueLabel(dueDate: LocalDate, today: LocalDate = LocalDate.now()) {
+private fun DueLabel(dueDate: LocalDate, today: LocalDate) {
     val days = ChronoUnit.DAYS.between(today, dueDate)
     when {
         days < 0 -> Pill("Overdue")
@@ -400,5 +406,16 @@ private fun DueLabel(dueDate: LocalDate, today: LocalDate = LocalDate.now()) {
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Today's date, updated just after each midnight while the composable is shown. */
+@Composable
+private fun rememberTodayDate(): State<LocalDate> = produceState(LocalDate.now()) {
+    while (true) {
+        val now = java.time.LocalDateTime.now()
+        val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay()
+        delay(java.time.Duration.between(now, nextMidnight).toMillis() + 1_000L)
+        value = LocalDate.now()
     }
 }

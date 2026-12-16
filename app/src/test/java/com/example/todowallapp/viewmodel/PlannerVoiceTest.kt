@@ -22,7 +22,7 @@ class PlannerVoiceTest {
 
     @Test
     fun `listening and processing are still going`() {
-        assertEquals(false, plannerReplyNotHeard(VoiceInputState.Listening(0f, null), wasListening = true))
+        assertEquals(false, plannerReplyNotHeard(VoiceInputState.Listening, wasListening = true))
         assertEquals(false, plannerReplyNotHeard(VoiceInputState.Processing, wasListening = true))
     }
 }

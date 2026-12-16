@@ -1,6 +1,7 @@
 package com.example.todowallapp.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,11 +30,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Placeable
@@ -163,6 +174,10 @@ fun CalendarMonthView(
         }
     }
 
+    // One stable callback for every cell, so a new lambda from the caller on each detent does not
+    // recompose all 35 cells.
+    val latestOnDaySelected = rememberUpdatedState(onDaySelected)
+    val stableOnDaySelected = remember { { date: LocalDate -> latestOnDaySelected.value(date) } }
     val dims = rememberLayoutDimensions()
     val weekdayLabels = listOf("S", "M", "T", "W", "T", "F", "S")
     val month = firstDayOfMonth.month
@@ -210,7 +225,7 @@ fun CalendarMonthView(
                             isToday = date == today,
                             events = eventsForRange[date].orEmpty(),
                             weatherTint = weatherForecast[date]?.tintColor(colors.isDark) ?: Color.Transparent,
-                            onDaySelected = onDaySelected,
+                            onDaySelected = stableOnDaySelected,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -240,7 +255,7 @@ private fun CalendarDayCell(
     // Today no longer fills or outlines the cell; it is marked by TodayDateBadge on the number.
     // The coral border is for the encoder-selected day only, and only while the encoder is in
     // the grid. With focus in the header the selected day keeps a quiet neutral outline.
-    val backgroundColor by animateColorAsState(
+    val backgroundColor = animateColorAsState(
         targetValue = if (weatherTint != Color.Transparent) weatherTint else colors.surfaceCard.copy(alpha = 0f),
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
         label = "calendarDayBackground"
@@ -254,6 +269,11 @@ private fun CalendarDayCell(
         animationSpec = tween(durationMillis = WallAnimations.SHORT),
         label = "calendarDayBorder"
     )
+    val glowProgress = animateFloatAsState(
+        targetValue = if (isSelected && showFocus) 1f else 0f,
+        animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
+        label = "focusGlow"
+    )
     val dayNumberColor by animateColorAsState(
         targetValue = if (isCurrentMonth) colors.textPrimary else colors.calendarTextMuted,
         animationSpec = tween(durationMillis = WallAnimations.SHORT),
@@ -264,8 +284,22 @@ private fun CalendarDayCell(
         modifier = modifier
             .padding(2.dp)
             // The same coral glow and 2 dp coral edge as a focused task card or header button.
-            .wallFocusGlow(focused = isSelected && showFocus, cornerRadius = 8.dp, spread = 8.dp)
-            .background(backgroundColor, shape)
+            .monthCellFocusGlow(progress = glowProgress, color = colors.accentPrimary, isDark = colors.isDark)
+            // The fill colour is read when drawn, so a weather tint fading in does not recompose
+            // the cell on every frame.
+            .drawWithCache {
+                val outlinePath = Path().apply {
+                    when (val outline = shape.createOutline(size, layoutDirection, this@drawWithCache)) {
+                        is Outline.Rectangle -> addRect(outline.rect)
+                        is Outline.Rounded -> addRoundRect(outline.roundRect)
+                        is Outline.Generic -> addPath(outline.path)
+                    }
+                }
+                onDrawBehind {
+                    val fill = backgroundColor.value
+                    if (fill.alpha > 0f) drawPath(outlinePath, fill)
+                }
+            }
             .border(if (isSelected && showFocus) 2.dp else 1.dp, borderColor, shape)
             .clickable { onDaySelected(date) }
             .padding(horizontal = 4.dp, vertical = 4.dp)
@@ -323,6 +357,39 @@ private fun CalendarDayCell(
                 )
             }
         }
+    }
+}
+
+/** Rings in the focus glow. Keep the same as the glow in SharedTaskPrimitives.kt. */
+private const val MONTH_GLOW_RINGS = 8
+
+/**
+ * The same coral glow as wallFocusGlow (8 dp reach, 8 dp corners), without `composed`, with its
+ * fade read when drawn. The cell owns the animation, so there is no per-modifier composition scope.
+ */
+private fun Modifier.monthCellFocusGlow(
+    progress: State<Float>,
+    color: Color,
+    isDark: Boolean
+): Modifier = drawBehind {
+    val value = progress.value
+    if (value <= 0f) return@drawBehind
+    val peakAlpha = if (isDark) 0.26f else 0.45f
+    val spreadPx = 8.dp.toPx()
+    val ringWidth = spreadPx / MONTH_GLOW_RINGS
+    val baseRadius = 8.dp.toPx()
+    val ringStroke = Stroke(width = ringWidth)
+    for (ring in 0 until MONTH_GLOW_RINGS) {
+        val outset = ringWidth * (ring + 0.5f)
+        val falloff = 1f - ring.toFloat() / MONTH_GLOW_RINGS
+        val radius = baseRadius + outset
+        drawRoundRect(
+            color = color.copy(alpha = peakAlpha * value * falloff * falloff),
+            topLeft = Offset(-outset, -outset),
+            size = Size(size.width + outset * 2f, size.height + outset * 2f),
+            cornerRadius = CornerRadius(radius, radius),
+            style = ringStroke
+        )
     }
 }
 

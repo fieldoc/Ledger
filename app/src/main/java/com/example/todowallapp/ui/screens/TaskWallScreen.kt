@@ -9,12 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,7 +20,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.clickable
@@ -54,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -65,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -78,6 +76,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -140,6 +139,8 @@ import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -166,6 +167,10 @@ internal fun TaskWallScreen(
     onOpenScheduledTask: (Task, LocalDateTime?) -> Unit = { _, _ -> },
     onSelectTaskList: (String) -> Unit = {},
     voiceState: VoiceInputState = VoiceInputState.Idle,
+    voiceAmplitude: StateFlow<Float> = SilentVoiceAmplitude,
+    // True when the host already paints the page colour behind this screen, so the screen skips
+    // its own full-screen fill (it still paints black for the sleep tier).
+    hostPaintsPageColour: Boolean = false,
     onStartUnifiedVoice: () -> Unit = {},
     onStopVoice: () -> Unit = {},
     onRetryVoice: () -> Unit = {},
@@ -299,6 +304,8 @@ internal fun TaskWallScreen(
         if (undoVisible) taskUndoToastId else null
     )
     val focusedUndoToast = undoFocus.focusedAmong(undoToastIds)
+    // For the derived focus states below, which must not be rebuilt when the toast changes.
+    val currentFocusedUndoToast by rememberUpdatedState(focusedUndoToast)
     val ownIdleState = rememberAmbientTierState()
     val ambient = wallIdle ?: ownIdleState
     val ownsIdleState = wallIdle == null
@@ -311,6 +318,17 @@ internal fun TaskWallScreen(
     var ambientPromptOffsetYDp by remember { mutableIntStateOf(0) }
     val clickScope = rememberCoroutineScope()
     var isViewSwitcherFocused by remember { mutableStateOf(false) }
+    // Each header button reads its own flag, which flips only when focus reaches or leaves it, so a
+    // detent among the tasks does not recompose this screen.
+    val voiceButtonFocused = remember {
+        derivedStateOf { !isViewSwitcherFocused && currentFocusedUndoToast == null && selectedFocusKey == VoiceButtonKey }
+    }
+    val searchButtonFocused = remember {
+        derivedStateOf { !isViewSwitcherFocused && currentFocusedUndoToast == null && selectedFocusKey == SearchButtonKey }
+    }
+    val settingsButtonFocused = remember {
+        derivedStateOf { !isViewSwitcherFocused && currentFocusedUndoToast == null && selectedFocusKey == SettingsButtonKey }
+    }
     var contextMenuTask by remember { mutableStateOf<Task?>(null) }
     var contextMenuSelectedIndex by remember { mutableIntStateOf(0) }
     // Priority sub-menu opened by the encoder. Keyed on the task so every opening starts
@@ -454,20 +472,6 @@ internal fun TaskWallScreen(
         }
     }
     var expandedFolderId by remember { mutableStateOf<String?>(null) }
-    val ambientPromptAlpha by if (isAmbientMode) {
-        val ambientPromptTransition = rememberInfiniteTransition(label = "ambientPromptTransition")
-        ambientPromptTransition.animateFloat(
-            initialValue = if (ambient.tier == AmbientTier.SLEEP) 0.62f else 0.68f,
-            targetValue = if (ambient.tier == AmbientTier.SLEEP) 0.88f else 0.95f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4000),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "ambientPromptAlpha"
-        )
-    } else {
-        rememberUpdatedState(1f)
-    }
 
     // The "Completed" divider is a plain label, so it is not an encoder stop: a detent there
     // showed nothing on screen. Every remaining stop has a visible focused look.
@@ -519,7 +523,7 @@ internal fun TaskWallScreen(
     // Breadcrumb: derive current folder name and task title from focus state
     // Segments, outermost first: list, then the parent task when the focused task is a subtask,
     // then the focused task. Null when focus is not on a task (header buttons, folder headers).
-    val breadcrumbInfo by remember(focusOrder, focusIndexByKey, sectionModels, focusedUndoToast) {
+    val breadcrumbInfoState = remember(focusOrder, focusIndexByKey, sectionModels, focusedUndoToast) {
         derivedStateOf {
             val node = selectedFocusKey
                 ?.let { key -> focusIndexByKey[key] }
@@ -546,14 +550,16 @@ internal fun TaskWallScreen(
     // Breadcrumb: stays visible for as long as a task has focus, and fades out only when focus
     // moves off the tasks. Its line is always laid out, so showing or hiding it never moves the
     // rest of the screen. The last text is kept so it can fade out instead of vanishing.
-    var lastBreadcrumb by remember { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(breadcrumbInfo) {
-        val info = breadcrumbInfo
-        if (info != null) {
-            lastBreadcrumb = info
-            breadcrumbVisible.animateTo(1f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
-        } else {
-            breadcrumbVisible.animateTo(0f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
+    val lastBreadcrumb = remember { mutableStateOf<List<String>?>(null) }
+    // Collected rather than read in the body, so a detent does not recompose the whole screen.
+    LaunchedEffect(breadcrumbInfoState) {
+        snapshotFlow { breadcrumbInfoState.value }.collectLatest { info ->
+            if (info != null) {
+                lastBreadcrumb.value = info
+                breadcrumbVisible.animateTo(1f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
+            } else {
+                breadcrumbVisible.animateTo(0f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
+            }
         }
     }
 
@@ -613,13 +619,15 @@ internal fun TaskWallScreen(
         }
     }
 
-    LaunchedEffect(selectedFocusKey, focusOrder, focusIndexByKey, expandedFolderId) {
-        val selectedNode = selectedFocusKey
-            ?.let { key -> focusIndexByKey[key] }
-            ?.let(focusOrder::getOrNull)
-            ?: return@LaunchedEffect
-        if (selectedNode.type != FocusNodeType.SETTINGS_BUTTON && selectedNode.type != FocusNodeType.VOICE_BUTTON && selectedNode.type != FocusNodeType.SEARCH_BUTTON && selectedNode.folderId != expandedFolderId) {
-            expandedFolderId = selectedNode.folderId
+    LaunchedEffect(focusOrder, focusIndexByKey, expandedFolderId) {
+        snapshotFlow { selectedFocusKey }.collect { focusKey ->
+            val selectedNode = focusKey
+                ?.let { key -> focusIndexByKey[key] }
+                ?.let(focusOrder::getOrNull)
+                ?: return@collect
+            if (selectedNode.type != FocusNodeType.SETTINGS_BUTTON && selectedNode.type != FocusNodeType.VOICE_BUTTON && selectedNode.type != FocusNodeType.SEARCH_BUTTON && selectedNode.folderId != expandedFolderId) {
+                expandedFolderId = selectedNode.folderId
+            }
         }
     }
 
@@ -690,9 +698,18 @@ internal fun TaskWallScreen(
     }
 
     // Every call comes from a key or a touch on this page. Restarts the wall's idle timer.
+    // The last brightness this screen sent, so a turn of the encoder does not rewrite the window
+    // attributes (a relayout) when the screen is already at full brightness. A dimmed tier always
+    // sends, whatever was sent last, because the activity dimmed it.
+    val lastBrightnessSent = remember { floatArrayOf(Float.NaN) }
+    fun sendBrightness(value: Float) {
+        lastBrightnessSent[0] = value
+        onSetBrightness(value)
+    }
     fun wakeUp() {
+        val wasDimmed = ambient.tier != AmbientTier.ACTIVE
         ambient.reset(WallIdleReset.TASKS_INPUT, System.currentTimeMillis())
-        onSetBrightness(-1f)
+        if (wasDimmed || lastBrightnessSent[0] != -1f) sendBrightness(-1f)
     }
 
     // Overlays on this page hold the whole wall awake, but only while this page is in front, and
@@ -955,7 +972,6 @@ internal fun TaskWallScreen(
     // The delayed single click reads these when it fires, not when the click arrived, so a sync
     // inside the 350 ms cannot redirect it to another task (see taskForDeferredClick).
     val latestFocusOrder by rememberUpdatedState(focusOrder)
-    val latestSelectedFocusKey by rememberUpdatedState(selectedFocusKey)
     val latestOnTaskToggle by rememberUpdatedState(onTaskToggle)
     val plannerHandlers = PlannerHandlers(
         onMoveFocus = onDayOrganizerFocusChange,
@@ -993,9 +1009,9 @@ internal fun TaskWallScreen(
     LaunchedEffect(ambient.tier, ownsIdleState) {
         if (!ownsIdleState) return@LaunchedEffect
         when (ambient.tier) {
-            AmbientTier.SLEEP -> onSetBrightness(0.01f)
-            AmbientTier.QUIET -> onSetBrightness(0.15f)
-            AmbientTier.ACTIVE -> onSetBrightness(-1f)
+            AmbientTier.SLEEP -> sendBrightness(0.01f)
+            AmbientTier.QUIET -> sendBrightness(0.15f)
+            AmbientTier.ACTIVE -> sendBrightness(-1f)
         }
     }
 
@@ -1025,7 +1041,13 @@ internal fun TaskWallScreen(
             .fillMaxSize()
             // Warm page background while active. True black only for the sleep tier (design
             // decision 9). The background sits outside the alpha layer below, so it never fades.
-            .background(if (ambient.tier == AmbientTier.SLEEP) Color.Black else colors.surfaceBackground)
+            .then(
+                when {
+                    ambient.tier == AmbientTier.SLEEP -> Modifier.background(Color.Black)
+                    hostPaintsPageColour -> Modifier
+                    else -> Modifier.background(colors.surfaceBackground)
+                }
+            )
             .focusRequester(focusRequester)
             .focusable()
             .onKeyEvent { keyEvent ->
@@ -1437,7 +1459,7 @@ internal fun TaskWallScreen(
                                                 ) {
                                                     val task = taskForDeferredClick(
                                                         clickedKey = clickedKey,
-                                                        selectedKey = latestSelectedFocusKey,
+                                                        selectedKey = selectedFocusKey,
                                                         latestOrder = latestFocusOrder
                                                     )
                                                     if (task != null) {
@@ -1508,15 +1530,17 @@ internal fun TaskWallScreen(
                     modifier = Modifier.wallPillFocus(focused = isViewSwitcherFocused && !isAmbientMode && focusedUndoToast == null)
                 )
                 if (!isAmbientMode && voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
-                    VoiceShortcutButton(
-                        isFocused = !isViewSwitcherFocused && focusedUndoToast == null && selectedFocusKey == VoiceButtonKey,
-                        onClick = {
-                            wakeUp()
-                            isViewSwitcherFocused = false
-                            selectedFocusKey = VoiceButtonKey
-                            startVoiceWithPermission()
-                        }
-                    )
+                    FocusFlagReader(voiceButtonFocused) { focused ->
+                        VoiceShortcutButton(
+                            isFocused = focused,
+                            onClick = {
+                                wakeUp()
+                                isViewSwitcherFocused = false
+                                selectedFocusKey = VoiceButtonKey
+                                startVoiceWithPermission()
+                            }
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier.weight(1f),
@@ -1536,25 +1560,29 @@ internal fun TaskWallScreen(
                 if (isSyncing && !isAmbientMode) SyncIndicator()
                 if (error != null && !isAmbientMode) ErrorBadge(error = error, onDismiss = onDismissError)
                 if (!isAmbientMode) {
-                    SearchShortcutButton(
-                        isFocused = !isViewSwitcherFocused && focusedUndoToast == null && selectedFocusKey == SearchButtonKey,
-                        onClick = {
-                            wakeUp()
-                            isViewSwitcherFocused = false
-                            selectedFocusKey = SearchButtonKey
-                            showSearchOverlay = true
-                            searchOverlayIndex = 0
-                        }
-                    )
-                    SettingsShortcutButton(
-                        isFocused = !isViewSwitcherFocused && focusedUndoToast == null && selectedFocusKey == SettingsButtonKey,
-                        onClick = {
-                            wakeUp()
-                            isViewSwitcherFocused = false
-                            selectedFocusKey = SettingsButtonKey
-                            showSettings = true
-                        }
-                    )
+                    FocusFlagReader(searchButtonFocused) { focused ->
+                        SearchShortcutButton(
+                            isFocused = focused,
+                            onClick = {
+                                wakeUp()
+                                isViewSwitcherFocused = false
+                                selectedFocusKey = SearchButtonKey
+                                showSearchOverlay = true
+                                searchOverlayIndex = 0
+                            }
+                        )
+                    }
+                    FocusFlagReader(settingsButtonFocused) { focused ->
+                        SettingsShortcutButton(
+                            isFocused = focused,
+                            onClick = {
+                                wakeUp()
+                                isViewSwitcherFocused = false
+                                selectedFocusKey = SettingsButtonKey
+                                showSettings = true
+                            }
+                        )
+                    }
                 }
             }
 
@@ -1563,38 +1591,12 @@ internal fun TaskWallScreen(
             // It is a band of its own above the list, not drawn over it: the list starts at the
             // band's bottom edge and clips there (see the LazyColumn below), so a row scrolled up
             // is cut cleanly at that edge and never sits half under the crumb text.
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = dims.headerContentGap),
-                contentAlignment = Alignment.Center
-            ) {
-                val crumb = lastBreadcrumb
-                val crumbStyle = MaterialTheme.typography.labelSmall
-                val textMeasurer = rememberTextMeasurer()
-                val availableWidthPx = constraints.maxWidth
-                // Uses the whole width, and only shortens names when the full text truly does not
-                // fit, measured in the real font. The focused task's own title is cut last.
-                val crumbText = remember(crumb, availableWidthPx, crumbStyle) {
-                    if (crumb == null) "" else fitBreadcrumb(crumb, availableWidthPx) { candidate ->
-                        textMeasurer.measure(
-                            text = candidate,
-                            style = crumbStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        ).size.width
-                    }
-                }
-                Text(
-                    text = crumbText,
-                    style = crumbStyle,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.graphicsLayer { alpha = breadcrumbVisible.value }
-                )
-            }
+            FocusBreadcrumb(
+                crumb = lastBreadcrumb,
+                visible = breadcrumbVisible,
+                minHeight = dims.headerContentGap,
+                color = colors.textSecondary
+            )
 
             // Active search and filters, as a row in the column (not an overlay), so it can never sit
             // on top of the header. It appears only while a search or filter is on.
@@ -1677,11 +1679,18 @@ internal fun TaskWallScreen(
                             items = sectionModels,
                             key = { model -> model.taskList.id }
                         ) { model ->
+                            // No task shows focus while the view switcher holds it. Read lazily by
+                            // the rows, so a detent recomposes only the rows whose answer changes.
+                            val folderId = model.taskList.id
+                            val folderFocusKey = remember(folderId, focusOrder, focusIndexByKey) {
+                                derivedStateOf {
+                                    if (!isViewSwitcherFocused && currentFocusedUndoToast == null && selectedFolderId == folderId) selectedFocusKey else null
+                                }
+                            }
                             FolderSection(
                                 model = model,
                                 isExpanded = model.taskList.id == expandedFolderId,
-                                // No task shows focus while the view switcher holds it.
-                                selectedFocusKey = if (!isViewSwitcherFocused && focusedUndoToast == null && selectedFolderId == model.taskList.id) selectedFocusKey else null,
+                                selectedFocusKey = folderFocusKey,
                                 isAmbientMode = isAmbientMode,
                                 scheduledTaskIds = scheduledTaskIds,
                                 scheduledTaskTimes = scheduledTaskTimes,
@@ -1827,6 +1836,7 @@ internal fun TaskWallScreen(
         // Voice overlay — renders when voice state is not Idle
         TaskWallVoiceOverlay(
             voiceState = voiceState,
+            voiceAmplitude = voiceAmplitude,
             voicePreviewFocus = voicePreviewFocus,
             voiceErrorFocus = voiceErrorFocus,
             onStopVoice = onStopVoice,
@@ -1963,6 +1973,68 @@ internal fun fitBreadcrumb(parts: List<String>, maxWidthPx: Int, widthOf: (Strin
         }
     }
     return best
+}
+
+/** Reads a focus flag in its own scope, so only the button it wraps recomposes when the flag flips. */
+@Composable
+private fun FocusFlagReader(flag: State<Boolean>, content: @Composable (Boolean) -> Unit) {
+    content(flag.value)
+}
+
+/**
+ * The focus breadcrumb band. Its own composable so a new crumb recomposes only this band. The
+ * available width comes from the band's laid-out size, and fitted text is cached per (crumb, width)
+ * so a revisited task needs no text measuring.
+ */
+@Composable
+private fun FocusBreadcrumb(
+    crumb: State<List<String>?>,
+    visible: Animatable<Float, AnimationVector1D>,
+    minHeight: Dp,
+    color: Color
+) {
+    val crumbStyle = MaterialTheme.typography.labelSmall
+    val textMeasurer = rememberTextMeasurer()
+    var availableWidthPx by remember { mutableIntStateOf(0) }
+    val fitCache = remember(crumbStyle) { HashMap<Pair<List<String>, Int>, String>() }
+    val currentCrumb = crumb.value
+    // Uses the whole width, and only shortens names when the full text truly does not
+    // fit, measured in the real font. The focused task's own title is cut last.
+    val crumbText = remember(currentCrumb, availableWidthPx, crumbStyle) {
+        if (currentCrumb == null || availableWidthPx <= 0) {
+            ""
+        } else {
+            val cacheKey = currentCrumb to availableWidthPx
+            fitCache[cacheKey] ?: fitBreadcrumb(currentCrumb, availableWidthPx) { candidate ->
+                textMeasurer.measure(
+                    text = candidate,
+                    style = crumbStyle,
+                    maxLines = 1,
+                    softWrap = false
+                ).size.width
+            }.also {
+                if (fitCache.size >= 24) fitCache.clear()
+                fitCache[cacheKey] = it
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .onSizeChanged { availableWidthPx = it.width },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = crumbText,
+            style = crumbStyle,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.graphicsLayer { alpha = visible.value }
+        )
+    }
 }
 
 /** Space kept free at the bottom of the task list for the page dots: 8 dp margin, 14 dp dots, 14 dp air. */

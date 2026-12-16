@@ -81,7 +81,7 @@ fun PhoneVoiceBottomSheet(
     onRetryParse: () -> Unit = {},
     calendarAvailable: Boolean = true,
     onRequestCalendarAccess: () -> Unit = {},
-    amplitudeLevel: Float = 0f,
+    amplitudeLevel: () -> Float = { 0f },
     onToggleNewList: () -> Unit = {},
     // "Save and plan my day": saves the draft, then opens the day planner for it.
     onConfirmAndPlan: (String?) -> Unit = {},

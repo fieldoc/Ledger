@@ -806,4 +806,46 @@ class TaskListOpsTest {
 
         assertEquals(listOf("b", "a"), sorted.tasks.map { it.id })
     }
+
+    @Test
+    fun `mergeFetchedLists reuses the wall's task object when the fetched one is equal`() {
+        val onWall = task("a", dueDate = today)
+        val changed = task("b", dueDate = today)
+        val local = listOf(list("L", onWall, changed))
+        val fetched = listOf(
+            FetchedList(
+                TaskList("L", "List L", noon),
+                listOf(onWall.copy(), changed.copy(title = "renamed"))
+            )
+        )
+        val merged = mergeFetchedLists(fetched, local).single().tasks
+        assertTrue(merged[0] === onWall)
+        assertEquals("renamed", merged[1].title)
+    }
+
+    @Test
+    fun `buildSyncedLists hands back the wall's own list when a sync changed nothing`() {
+        val local = listOf(
+            list("L", task("a", dueDate = today), task("b", dueDate = today.plusDays(1)))
+        )
+        val fetched = listOf(
+            FetchedList(local[0].taskList.copy(), local[0].tasks.map { it.copy() })
+        )
+        val built = buildSyncedLists(fetched, local, emptySet(), null, today)
+        assertTrue(built[0] === local[0])
+    }
+
+    @Test
+    fun `a reorder step holds through a sync that still has the old positions`() {
+        val server = listOf(at("a", "01"), at("b", "02"), at("c", "03"))
+        val moved = moveTaskOneStep(server, "a", 1, today)!!
+        val local = listOf(list("L", *moved.toTypedArray()))
+        val fetched = listOf(FetchedList(local[0].taskList.copy(), server.map { it.copy() }))
+
+        // Reorder mode still open, and then the move still saving.
+        val whileReordering = buildSyncedLists(fetched, local, emptySet(), "a", today)
+        assertEquals(listOf("b", "a", "c"), shownTopLevel(whileReordering.single().tasks))
+        val whileSaving = buildSyncedLists(fetched, local, setOf(orderKey("L")), null, today)
+        assertEquals(listOf("b", "a", "c"), shownTopLevel(whileSaving.single().tasks))
+    }
 }

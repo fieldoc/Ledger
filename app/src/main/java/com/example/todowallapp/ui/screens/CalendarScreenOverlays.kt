@@ -31,6 +31,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,6 +133,7 @@ internal fun CalendarOverlayLayer(
     plannerNotice: String?,
     // Unified voice
     voiceState: VoiceInputState,
+    voiceAmplitude: StateFlow<Float>,
     voicePreviewFocus: Int,
     calendars: List<GoogleCalendar> = emptyList(),
     selectedCalendarId: String? = null,
@@ -237,6 +240,7 @@ internal fun CalendarOverlayLayer(
 
     CalendarVoiceOverlay(
         voiceState = voiceState,
+        voiceAmplitude = voiceAmplitude,
         voicePreviewFocus = voicePreviewFocus,
         voiceErrorFocus = voiceErrorFocus,
         onStopVoice = onStopVoice,
@@ -257,6 +261,7 @@ internal fun CalendarOverlayLayer(
 @Composable
 private fun CalendarVoiceOverlay(
     voiceState: VoiceInputState,
+    voiceAmplitude: StateFlow<Float>,
     voicePreviewFocus: Int,
     voiceErrorFocus: Int,
     onStopVoice: () -> Unit,
@@ -295,8 +300,9 @@ private fun CalendarVoiceOverlay(
             when (val state = voiceState) {
                 is VoiceInputState.Listening -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val amplitude = voiceAmplitude.collectAsStateWithLifecycle()
                         WaveformVisualizer(
-                            amplitudeLevel = state.amplitudeLevel,
+                            amplitudeLevel = { amplitude.value },
                             isActive = true,
                             modifier = Modifier.size(200.dp),
                             color = colors.onScrim

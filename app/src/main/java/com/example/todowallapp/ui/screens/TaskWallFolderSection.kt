@@ -5,6 +5,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector2D
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,8 +22,6 @@ import kotlinx.coroutines.launch
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,7 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -42,16 +45,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +79,8 @@ import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.theme.WallShapes
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 private val FolderSectionShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp * 2)
 private val FolderHeaderShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp)
@@ -77,11 +89,29 @@ private val ProgressBarShape = RoundedCornerShape(1.dp)
 /** Folder bloom (design decision 4): about 300 ms ease-in-out, tasks fading rather than popping. */
 private const val FOLDER_BLOOM_MS = WallAnimations.MEDIUM
 
+private val BloomFadeSpec = tween<Float>(durationMillis = FOLDER_BLOOM_MS, easing = FocusGlowEasing)
+
+/**
+ * The fade that fadeIn/fadeOut gave the bloom, driven from the AnimatedVisibility's own transition
+ * with the same duration and easing. Applied with [bloomFade] it modulates each draw's alpha
+ * instead of rendering the whole folder into an offscreen layer that is resized every frame.
+ */
+@Composable
+private fun AnimatedVisibilityScope.bloomFadeAlpha(): State<Float> =
+    transition.animateFloat(transitionSpec = { BloomFadeSpec }, label = "folderBloomAlpha") { state ->
+        if (state == EnterExitState.Visible) 1f else 0f
+    }
+
+private fun Modifier.bloomFade(alpha: State<Float>): Modifier = graphicsLayer {
+    this.alpha = alpha.value
+    compositingStrategy = CompositingStrategy.ModulateAlpha
+}
+
 @Composable
 internal fun FolderSection(
     model: FolderSectionModel,
     isExpanded: Boolean,
-    selectedFocusKey: String?,
+    selectedFocusKey: State<String?>,
     isAmbientMode: Boolean,
     scheduledTaskIds: Set<String>,
     scheduledTaskTimes: Map<String, LocalDateTime>,
@@ -103,7 +133,12 @@ internal fun FolderSection(
     val listPurchaseLabel = remember(listPurchaseCount) { listPurchaseCount?.let(::purchaseLabel) }
     val colors = LocalWallColors.current
     val sectionShape = FolderSectionShape
-    val isHeaderSelected = selectedFocusKey == folderHeaderKey(folderId)
+    val headerKey = remember(folderId) { folderHeaderKey(folderId) }
+    // Only flips when focus lands on or leaves this header, so a detent inside the folder does not
+    // recompose it.
+    val isHeaderSelected by remember(headerKey, selectedFocusKey) {
+        derivedStateOf { selectedFocusKey.value == headerKey }
+    }
     // Scroll the header back into view when the encoder lands on it (mostly when turning upward).
     val headerFocusFollowModifier = rememberFocusFollowModifier(isFocused = isHeaderSelected)
 
@@ -118,7 +153,7 @@ internal fun FolderSection(
         label = "folderSectionBackground"
     )
 
-    val chevronRotation by animateFloatAsState(
+    val chevronRotation = animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
         animationSpec = tween(durationMillis = FOLDER_BLOOM_MS, easing = FocusGlowEasing),
         label = "folderChevronRotation"
@@ -133,22 +168,27 @@ internal fun FolderSection(
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
         label = "folderHeaderFocusFill"
     )
-    val headerFocusBorder by animateColorAsState(
+    val headerFocusBorder = animateColorAsState(
         targetValue = if (isHeaderSelected && !isAmbientMode) colors.accentPrimary else Color.Transparent,
         animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
         label = "folderHeaderFocusBorder"
     )
 
     // Folder urgency edge: collapsed folder with overdue tasks
-    val hasOverdue = !isExpanded && model.pendingGroups.any { group ->
-        group.parent.getUrgencyLevel(today) == TaskUrgency.OVERDUE ||
-            group.children.any { it.getUrgencyLevel(today) == TaskUrgency.OVERDUE }
+    val hasOverdue = remember(model, today, isExpanded) {
+        !isExpanded && model.pendingGroups.any { group ->
+            group.parent.getUrgencyLevel(today) == TaskUrgency.OVERDUE ||
+                group.children.any { it.getUrgencyLevel(today) == TaskUrgency.OVERDUE }
+        }
     }
+    val titleText = remember(model.taskList.title) { model.taskList.title.uppercase() }
+    val pendingCountText = remember(model.pendingCount) { model.pendingCount.toString() }
+    val progressColor = remember(colors.accentSubtle) { colors.accentSubtle.copy(alpha = 0.3f) }
 
     // Progress bar: completion ratio
     val totalCount = model.pendingCount + model.completedCount
     val progressFraction = if (totalCount > 0) model.completedCount.toFloat() / totalCount else 0f
-    val animatedProgress by animateFloatAsState(
+    val animatedProgress = animateFloatAsState(
         targetValue = progressFraction,
         animationSpec = tween(WallAnimations.MEDIUM),
         label = "folderProgress"
@@ -185,7 +225,21 @@ internal fun FolderSection(
                     )
                     .clip(FolderHeaderShape)
                     .drawBehind { drawRect(headerFocusFill) }
-                    .border(2.dp, headerFocusBorder, FolderHeaderShape)
+                    // The 2 dp header border, drawn the way Modifier.border draws a simple rounded
+                    // shape, but with the animated colour read in the draw phase.
+                    .drawWithContent {
+                        drawContent()
+                        val strokeWidth = minOf(ceil(2.dp.toPx()), ceil(size.minDimension / 2f))
+                        val half = strokeWidth / 2f
+                        val radius = minOf(WallShapes.LargeCornerRadius.dp.toPx(), size.minDimension / 2f)
+                        drawRoundRect(
+                            color = headerFocusBorder.value,
+                            topLeft = Offset(half, half),
+                            size = Size(size.width - strokeWidth, size.height - strokeWidth),
+                            cornerRadius = CornerRadius(maxOf(0f, radius - half)),
+                            style = Stroke(strokeWidth)
+                        )
+                    }
                     .clickable(onClick = onHeaderClick)
                     .padding(horizontal = 16.dp, vertical = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -193,7 +247,7 @@ internal fun FolderSection(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     Text(
-                        text = model.taskList.title.uppercase(),
+                        text = titleText,
                         style = MaterialTheme.typography.labelLarge,
                         // Weight, not coral, marks the open folder. Coral is for focus only.
                         color = when {
@@ -208,7 +262,7 @@ internal fun FolderSection(
                     Spacer(modifier = Modifier.width(12.dp))
                     // Task count (10sp, textMuted)
                     Text(
-                        text = "${model.pendingCount}",
+                        text = pendingCountText,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.textMuted
                     )
@@ -227,7 +281,7 @@ internal fun FolderSection(
                     // the chevron on the right already shows, so it was removed.)
                 }
                 if (!isAmbientMode) {
-                    Icon(imageVector = Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = if (isHeaderSelected) colors.accentPrimary else colors.textSecondary, modifier = Modifier.size(28.dp).rotate(chevronRotation))
+                    Icon(imageVector = Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = if (isHeaderSelected) colors.accentPrimary else colors.textSecondary, modifier = Modifier.size(28.dp).graphicsLayer { rotationZ = chevronRotation.value })
                 }
             }
 
@@ -240,11 +294,14 @@ internal fun FolderSection(
                     .clip(ProgressBarShape)
                     .background(colors.borderColor)
             ) {
+                // Width read in the draw phase, so the fill animates without recomposing the folder.
                 Box(
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(fraction = animatedProgress)
-                        .background(colors.accentSubtle.copy(alpha = 0.3f))
+                        .fillMaxSize()
+                        .drawBehind {
+                            val fillWidth = (size.width * animatedProgress.value.coerceIn(0f, 1f)).roundToInt().toFloat()
+                            drawRect(progressColor, size = Size(fillWidth, size.height))
+                        }
                 )
             }
 
@@ -252,9 +309,10 @@ internal fun FolderSection(
             // without the encoder having to land on it.
             AnimatedVisibility(
                 visible = !isExpanded && !isAmbientMode && model.collapsedPreview != null,
-                enter = fadeIn(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)),
-                exit = fadeOut(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
+                enter = EnterTransition.None,
+                exit = ExitTransition.None
             ) {
+                val previewFade = bloomFadeAlpha()
                 Text(
                     text = model.collapsedPreview.orEmpty(),
                     style = MaterialTheme.typography.bodyMedium,
@@ -262,6 +320,7 @@ internal fun FolderSection(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
+                        .bloomFade(previewFade)
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
                 )
@@ -271,17 +330,17 @@ internal fun FolderSection(
 
             AnimatedVisibility(
                 visible = isExpanded,
-                enter = expandVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)) +
-                    fadeIn(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)),
-                exit = shrinkVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)) +
-                    fadeOut(tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
+                enter = expandVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)),
+                exit = shrinkVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
             ) {
                 // Every row (open parent, open subtask, the Completed label, completed task) is a
                 // sibling in one keyed loop, in focus order. A task keeps its key, and so its row and
                 // its animation state, when it moves from the open rows to the completed ones, and
                 // driftPlacement glides it there instead of it jumping (drift to bottom).
                 val rows = folderRows(model, isExpanded)
-                Column(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
+                // The bloom's fade, applied per draw rather than through an offscreen layer (as fadeIn did).
+                val bloomFade = bloomFadeAlpha()
+                Column(modifier = Modifier.bloomFade(bloomFade).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
                     rows.forEachIndexed { index, row ->
                         key(row.key) {
                             // The gaps the old nested layout had: 10 dp from a parent to its
@@ -374,13 +433,15 @@ private fun folderRows(model: FolderSectionModel, isExpanded: Boolean): List<Fol
  * The card itself starts fresh when the task completes or is restored, as it did before the
  * drift: on the wall tablet (Android 6) a restored card that was not focused kept drawing with
  * no border until the next full redraw when the same card faded from its completed look. A fresh
- * card starts in its finished look, and its completion ripple still plays.
+ * card starts in its finished look, and its completion ripple still plays. TaskItem still adds
+ * its fade layer (an offscreen one) while a card eases to or from the completed look and drops
+ * it when the card is back at full strength, so the fresh card is still needed.
  */
 @Composable
 private fun FolderTaskRow(
     row: FolderRow.TaskRow,
     folderId: String,
-    selectedFocusKey: String?,
+    selectedFocusKey: State<String?>,
     isAmbientMode: Boolean,
     scheduledTaskIds: Set<String>,
     scheduledTaskTimes: Map<String, LocalDateTime>,
@@ -394,8 +455,9 @@ private fun FolderTaskRow(
     purchaseCountsByTask: Map<String, PurchaseCount>
 ) {
     val task = row.task
-    val focusKey = taskFocusKey(folderId, task.id)
-    val isSelected = selectedFocusKey == focusKey
+    val focusKey = remember(folderId, task.id) { taskFocusKey(folderId, task.id) }
+    // Only flips when focus lands on or leaves this row, so a detent elsewhere does not recompose it.
+    val isSelected by remember(focusKey, selectedFocusKey) { derivedStateOf { selectedFocusKey.value == focusKey } }
     val isOpen = row.kind != FolderRow.TaskRow.Kind.COMPLETED
     key(task.isCompleted) {
         TaskItem(

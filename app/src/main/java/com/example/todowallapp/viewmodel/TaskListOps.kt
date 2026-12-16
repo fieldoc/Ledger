@@ -65,10 +65,17 @@ internal fun mergeFetchedLists(
     local: List<TaskListWithTasks>
 ): List<TaskListWithTasks> {
     val localById = local.associateBy { it.taskList.id }
+    // A fetched task equal to the one already on the wall is replaced by that same object, so the
+    // screen can tell nothing changed by identity as well as by value.
+    val localTaskById = HashMap<String, Task>()
+    for (list in local) for (task in list.tasks) localTaskById[task.id] = task
     return fetched.mapNotNull { list ->
         val tasks = list.tasks
         if (tasks != null) {
-            TaskListWithTasks(taskList = list.taskList, tasks = tasks)
+            TaskListWithTasks(
+                taskList = list.taskList,
+                tasks = tasks.map { task -> localTaskById[task.id]?.takeIf { it == task } ?: task }
+            )
         } else {
             localById[list.taskList.id]?.copy(taskList = list.taskList)
         }
@@ -260,6 +267,78 @@ internal fun normalizeTaskLists(
             listWithTasks.copy(tasks = sortTasksForList(listWithTasks, today))
         }
     )
+}
+
+/**
+ * For a list whose order the user is changing (reorder mode open, or the move still saving or
+ * just saved), keeps the order it has on the wall instead of the sorted one.
+ */
+internal fun keepReorderedLists(
+    sorted: List<TaskListWithTasks>,
+    local: List<TaskListWithTasks>,
+    protectedIds: Set<String>,
+    reorderingTaskId: String?
+): List<TaskListWithTasks> {
+    val keepOrderIds = local.asSequence()
+        .filter { list ->
+            orderKey(list.taskList.id) in protectedIds ||
+                (reorderingTaskId != null && list.tasks.any { it.id == reorderingTaskId })
+        }
+        .map { it.taskList.id }
+        .toSet()
+    if (keepOrderIds.isEmpty()) return sorted
+    val localById = local.associateBy { it.taskList.id }
+    return sorted.map { list ->
+        val localList = localById[list.taskList.id]
+        if (list.taskList.id in keepOrderIds && localList != null) {
+            list.copy(tasks = preserveLocalOrder(list.tasks, localList.tasks))
+        } else {
+            list
+        }
+    }
+}
+
+/**
+ * Everything a sync does to what it fetched, in order: merge with the wall, keep changes still
+ * saving, drop deletions still saving, sort, keep a list being reordered in its order, and reuse
+ * the wall's own objects wherever nothing changed. Pure, so it can run on a background thread.
+ */
+internal fun buildSyncedLists(
+    fetched: List<FetchedList>,
+    local: List<TaskListWithTasks>,
+    protectedIds: Set<String>,
+    reorderingTaskId: String?,
+    today: LocalDate
+): List<TaskListWithTasks> {
+    val withLocalChanges = dropRemovedTasks(
+        fresh = keepInFlightTasks(
+            fresh = mergeFetchedLists(fetched, local),
+            local = local,
+            inFlightIds = protectedIds
+        ),
+        local = local,
+        protectedIds = protectedIds
+    )
+    val sorted = keepReorderedLists(
+        normalizeTaskLists(withLocalChanges, today),
+        local,
+        protectedIds,
+        reorderingTaskId
+    )
+    return reuseUnchangedLists(sorted, local)
+}
+
+/**
+ * Swaps each list in [fresh] for the equal list already in [local], so a sync that changed nothing
+ * in a list hands the screen the very same object.
+ */
+internal fun reuseUnchangedLists(
+    fresh: List<TaskListWithTasks>,
+    local: List<TaskListWithTasks>
+): List<TaskListWithTasks> {
+    if (local.isEmpty()) return fresh
+    val localById = local.associateBy { it.taskList.id }
+    return fresh.map { list -> localById[list.taskList.id]?.takeIf { it == list } ?: list }
 }
 
 /**

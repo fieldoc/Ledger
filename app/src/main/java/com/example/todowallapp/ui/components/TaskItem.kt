@@ -3,8 +3,7 @@ package com.example.todowallapp.ui.components
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.urgencyColor
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -37,17 +36,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -55,8 +62,11 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -81,7 +91,8 @@ import com.example.todowallapp.ui.theme.WallShapes
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
+import kotlin.math.ceil
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -92,26 +103,6 @@ private val BadgeTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern(
 private val CardShape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
 private val EmptyScheduledIds: Set<String> = emptySet()
 private const val PROMOTE_THRESHOLD = 0.4375f
-
-private fun Task.accessibilityDescription(today: LocalDate = LocalDate.now()): String {
-    val status = if (isCompleted) "Completed" else "Pending"
-    val dueDescription = when (val due = dueDate) {
-        null -> "No due date"
-        else -> {
-            val daysUntilDue = ChronoUnit.DAYS.between(today, due)
-            when {
-                daysUntilDue < 0 -> "${-daysUntilDue} days overdue"
-                daysUntilDue == 0L -> "Due today"
-                daysUntilDue == 1L -> "Due tomorrow"
-                daysUntilDue <= 7 -> "Due in $daysUntilDue days"
-                else -> "Due ${due.format(MonthDayFormatter)}"
-            }
-        }
-    }
-
-    val notesDescription = cleanNotes?.takeIf { it.isNotBlank() }?.let { ", Note: $it" }.orEmpty()
-    return "$status task. $title. $dueDescription$notesDescription"
-}
 
 @Composable
 fun TaskItem(
@@ -143,7 +134,7 @@ fun TaskItem(
     // Keeps the encoder-focused task on screen, including inside a tall open folder.
     val focusFollowModifier = rememberFocusFollowModifier(isFocused = isSelected)
 
-    AnimatedTaskCompletion(task = task, modifier = modifier.then(focusFollowModifier)) { checkmarkAlpha, completionContentAlpha ->
+    Box(modifier = modifier.then(focusFollowModifier)) {
         TaskItemContent(
             task = task,
             urgency = urgency,
@@ -159,8 +150,6 @@ fun TaskItem(
             purchaseItem = purchaseItem,
             linkedPurchaseLabel = linkedPurchaseLabel,
             today = today,
-            checkmarkAlpha = checkmarkAlpha,
-            completionContentAlpha = completionContentAlpha,
             onClick = onClick,
             onLongClick = onLongClick,
             onScheduleTask = onScheduleTask,
@@ -184,28 +173,37 @@ private const val FOCUS_FOLLOW_SETTLE_MS = 450L
  * screen nothing moves, so the list stays still while the encoder walks through visible items.
  * The scroll uses the list's own bring-into-view animation, which settles without bouncing.
  */
+private class ItemSizeHolder {
+    // State, so the focus effect can wait for the first layout without asking for frames.
+    var size: IntSize by mutableStateOf(IntSize.Zero)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun rememberFocusFollowModifier(isFocused: Boolean): Modifier {
     val requester = remember { BringIntoViewRequester() }
-    var itemSize by remember { mutableStateOf(IntSize.Zero) }
-    val marginPx = with(LocalDensity.current) { FocusFollowMargin.toPx() }
-    // A rotation or size change re-runs the follow, so the focused item comes back into view.
-    val windowSize = LocalWindowInfo.current.containerSize
+    // Only the focused item ever reads the size, and only from its effect.
+    val sizeHolder = remember { ItemSizeHolder() }
 
-    LaunchedEffect(isFocused, windowSize) {
-        if (!isFocused) return@LaunchedEffect
-        // A freshly composed item has no size until its first layout pass.
-        val measured = snapshotFlow { itemSize }.first { it.height > 0 }
-        requester.bringIntoViewQuietly(measured.withVerticalMargin(marginPx))
-        delay(FOCUS_FOLLOW_SETTLE_MS)
-        requester.bringIntoViewQuietly(itemSize.withVerticalMargin(marginPx))
+    // Only the focused item runs any effect or reads the window size.
+    if (isFocused) {
+        val density = LocalDensity.current
+        // A rotation or size change re-runs the follow, so the focused item comes back into view.
+        val windowSize = LocalWindowInfo.current.containerSize
+        LaunchedEffect(windowSize) {
+            val marginPx = with(density) { FocusFollowMargin.toPx() }
+            // A freshly composed item has no size until its first layout pass.
+            snapshotFlow { sizeHolder.size.height }.first { it > 0 }
+            requester.bringIntoViewQuietly(sizeHolder.size.withVerticalMargin(marginPx))
+            delay(FOCUS_FOLLOW_SETTLE_MS)
+            requester.bringIntoViewQuietly(sizeHolder.size.withVerticalMargin(marginPx))
+        }
     }
 
     return remember(requester) {
         Modifier
             .bringIntoViewRequester(requester)
-            .onSizeChanged { itemSize = it }
+            .onSizeChanged { sizeHolder.size = it }
     }
 }
 
@@ -225,6 +223,38 @@ private suspend fun BringIntoViewRequester.bringIntoViewQuietly(rect: Rect) {
     }
 }
 
+/**
+ * Every animated value on a row. Each one costs nothing until its target first changes, and is
+ * read only in draw or graphicsLayer lambdas, so an animating row does not recompose per frame.
+ */
+@Stable
+private class TaskRowEases(
+    ambientAlpha: Float,
+    cardBackground: Color,
+    borderColor: Color,
+    completedAlpha: Float,
+    urgencyAlpha: Float,
+    urgencyColor: Color,
+    completion: Float,
+    glow: Float
+) {
+    val ambientAlpha = FloatEase(ambientAlpha)
+    val cardBackground = ColorEase(cardBackground)
+    val borderColor = ColorEase(borderColor)
+    val completedAlpha = FloatEase(completedAlpha)
+    val urgencyAlpha = FloatEase(urgencyAlpha)
+    val urgencyColor = ColorEase(urgencyColor)
+
+    /** Content alpha from completion, 1 to 0.5. The checkmark alpha is (1 - this) * 2. */
+    val completion = FloatEase(completion)
+    val glow = FloatEase(glow, WallAnimations.MEDIUM, FocusGlowEasing)
+}
+
+@Stable
+private class RippleState {
+    var progress by mutableFloatStateOf(0f)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TaskItemContent(
@@ -242,33 +272,11 @@ private fun TaskItemContent(
     purchaseItem: Boolean,
     linkedPurchaseLabel: String?,
     today: LocalDate,
-    checkmarkAlpha: Float,
-    completionContentAlpha: Float,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     onScheduleTask: (() -> Unit)? = null,
     onOpenScheduledSlot: (() -> Unit)? = null
 ) {
-    val accessibilityDescription = remember(
-        task.id,
-        task.title,
-        task.notes,
-        task.isCompleted,
-        task.dueDate,
-        today
-    ) {
-        task.accessibilityDescription(today)
-    }
-    val ambientContentAlpha by animateFloatAsState(
-        targetValue = when {
-            isAmbientMode && isSelected -> 0.9f
-            isAmbientMode -> 0.42f
-            else -> 1f
-        },
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "ambientContentAlpha"
-    )
-
     val cardShape = CardShape
     val showUrgencyAccent = !task.isCompleted && urgency != TaskUrgency.NORMAL && !isAmbientMode
     val colors = LocalWallColors.current
@@ -281,69 +289,91 @@ private fun TaskItemContent(
     // A focused completed task is read in full: its title must be legible from across the room,
     // and a click there restores it, so it is not faded while it has focus.
     val focusedCompleted = task.isCompleted && isSelected && !isAmbientMode
-    val contentAlpha = when {
-        isAmbientMode -> ambientContentAlpha
-        focusedCompleted -> 1f
-        else -> completionContentAlpha
-    }
 
-    // --- Hybrid surface treatment ---
-    val cardBackground by animateColorAsState(
-        targetValue = when {
-            isAmbientMode -> Color.Transparent
-            // The focused card keeps a subtle coral fill under its glow.
-            // Light theme needs a firmer fill to read from across the room; dark is unchanged.
-            isSelected -> lerp(colors.surfaceCard, colors.accentPrimary, if (colors.isDark) 0.06f else 0.10f)
-            else -> Color.Transparent // borderline resting: transparent
-        },
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "taskBackground"
-    )
+    // --- Targets. The values ease to these in draw, not in composition. ---
+    val ambientAlphaTarget = when {
+        isAmbientMode && isSelected -> 0.9f
+        isAmbientMode -> 0.42f
+        else -> 1f
+    }
+    val cardBackgroundTarget = when {
+        isAmbientMode -> Color.Transparent
+        // The focused card keeps a subtle coral fill under its glow.
+        // Light theme needs a firmer fill to read from across the room; dark is unchanged.
+        isSelected -> lerp(colors.surfaceCard, colors.accentPrimary, if (colors.isDark) 0.06f else 0.10f)
+        else -> Color.Transparent // borderline resting: transparent
+    }
     // Focus is checked before completion, so a focused completed task still shows its edge.
-    val cardBorderColor by animateColorAsState(
-        targetValue = when {
-            isAmbientMode && isSelected -> colors.ambientText.copy(alpha = 0.55f)
-            isSelected -> if (colors.isDark) colors.borderFocused else colors.accentPrimary
-            task.isCompleted -> colors.dividerColor
-            else -> colors.borderColor
-        },
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "taskBorderColor"
-    )
+    val borderColorTarget = when {
+        isAmbientMode && isSelected -> colors.ambientText.copy(alpha = 0.55f)
+        isSelected -> if (colors.isDark) colors.borderFocused else colors.accentPrimary
+        task.isCompleted -> colors.dividerColor
+        else -> colors.borderColor
+    }
     // An unfocused completed task recedes but stays readable. Its content is already at the
     // completion fade (0.5). Dark theme fades the card further, to 0.35. In light theme that left
     // the title near 1.4:1 on the page, so the card is not faded again there: the title sits at
     // about 3.3:1 on F4EEEB.
-    val completedAlpha by animateFloatAsState(
-        targetValue = if (task.isCompleted && !isAmbientMode && !isSelected) {
-            if (colors.isDark) 0.35f else 1f
-        } else 1f,
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "completedAlpha"
-    )
+    val completedAlphaTarget = if (task.isCompleted && !isAmbientMode && !isSelected) {
+        if (colors.isDark) 0.35f else 1f
+    } else 1f
+    val urgencyAlphaTarget = if (showUrgencyAccent) 1f else 0f
+    val completionTarget = if (task.isCompleted) 0.5f else 1f
+    val glowTarget = if (isSelected && !isAmbientMode) 1f else 0f
+
+    val scope = rememberCoroutineScope()
+    val eases = remember {
+        TaskRowEases(
+            ambientAlpha = ambientAlphaTarget,
+            cardBackground = cardBackgroundTarget,
+            borderColor = borderColorTarget,
+            completedAlpha = completedAlphaTarget,
+            urgencyAlpha = urgencyAlphaTarget,
+            urgencyColor = urgencyAccentColor,
+            completion = completionTarget,
+            glow = glowTarget
+        )
+    }
+    SideEffect {
+        eases.ambientAlpha.setTarget(ambientAlphaTarget, scope)
+        eases.cardBackground.setTarget(cardBackgroundTarget, scope)
+        eases.borderColor.setTarget(borderColorTarget, scope)
+        eases.completedAlpha.setTarget(completedAlphaTarget, scope)
+        eases.urgencyAlpha.setTarget(urgencyAlphaTarget, scope)
+        eases.urgencyColor.setTarget(urgencyAccentColor, scope)
+        eases.completion.setTarget(completionTarget, scope)
+        eases.glow.setTarget(glowTarget, scope)
+    }
+    val checkmarkAlphaProvider = remember(eases) { { (1f - eases.completion.value) * 2f } }
+
+    // A layer only exists while its alpha is, or is heading to or from, a value below 1. The old
+    // target counts too: in the first composition after a target changes the ease has not been
+    // told yet, and dropping the layer then would draw one frame at full strength.
+    val completedLayer = eases.completedAlpha.needsLayer(completedAlphaTarget, 1f)
+    val contentLayer = when {
+        isAmbientMode -> true
+        focusedCompleted -> false
+        else -> eases.completion.needsLayer(completionTarget, 1f)
+    }
+    val glowLayer = eases.glow.needsLayer(glowTarget, 0f)
 
     // --- Completion ripple ---
-    val rippleProgress = remember { Animatable(0f) }
-    LaunchedEffect(task.isCompleted) {
-        if (task.isCompleted) {
-            rippleProgress.snapTo(0f)
-            rippleProgress.animateTo(1f, tween(WallAnimations.SHORT))
+    val ripple = remember { RippleState() }
+    if (task.isCompleted) {
+        LaunchedEffect(Unit) {
+            ripple.progress = 0f
+            animate(0f, 1f, animationSpec = tween(WallAnimations.SHORT)) { v, _ -> ripple.progress = v }
         }
     }
 
-    val animatedUrgencyAlpha by animateFloatAsState(
-        targetValue = if (showUrgencyAccent) 1f else 0f,
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "urgencyBarAlpha"
-    )
-    val animatedUrgencyColor by animateColorAsState(
-        targetValue = urgencyAccentColor,
-        animationSpec = tween(durationMillis = WallAnimations.MEDIUM),
-        label = "urgencyBarColor"
-    )
     val connectingLineColor = remember(isChild, colors.textMuted) {
         if (isChild) colors.textMuted.copy(alpha = 0.3f) else Color.Transparent
     }
+    val rimGlossColor = colors.rimGlossStrong
+    val rippleStart = colors.accentPrimary
+    val rippleEnd = colors.accentWarm
+    // A clear 2 dp coral edge marks light-theme focus; dark keeps its 1 dp edge.
+    val borderWidth = if (isSelected && !isAmbientMode && !colors.isDark) 2.dp else 1.dp
 
     // Purchases: a quantity after the title, and a quiet Wish / Ordered line. Wishes sit below
     // needs, so their title is a step dimmer. None of this uses coral or amber.
@@ -369,19 +399,51 @@ private fun TaskItemContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(completedAlpha)
                 .then(
-                    if (isChild) {
-                        Modifier.drawBehind {
-                            val lineX = -(8.dp.toPx())
-                            val strokeWidth = 1.5.dp.toPx()
-                            drawLine(
-                                color = connectingLineColor,
-                                start = Offset(lineX, 0f),
-                                end = Offset(lineX, size.height),
-                                strokeWidth = strokeWidth,
-                                cap = StrokeCap.Round
-                            )
+                    if (completedLayer) {
+                        Modifier.graphicsLayer {
+                            alpha = eases.completedAlpha.value
+                            // Offscreen keeps the row's strike-through, checkbox and badge
+                            // fading as one picture. It is a cached layer, so it costs little
+                            // while the alpha is not changing.
+                            compositingStrategy = CompositingStrategy.Offscreen
+                            clip = true
+                        }
+                    } else Modifier
+                )
+                .then(
+                    if (isChild || task.isCompleted) {
+                        Modifier.drawWithContent {
+                            if (isChild) {
+                                val lineX = -(8.dp.toPx())
+                                val strokeWidth = 1.5.dp.toPx()
+                                drawLine(
+                                    color = connectingLineColor,
+                                    start = Offset(lineX, 0f),
+                                    end = Offset(lineX, size.height),
+                                    strokeWidth = strokeWidth,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            drawContent()
+                            // Completion ripple overlay, clipped to the card.
+                            val rippleProgress = ripple.progress
+                            if (rippleProgress > 0f && rippleProgress < 1f) {
+                                val radius = min(WallShapes.CardCornerRadius.dp.toPx(), size.minDimension / 2f)
+                                val rippleClip = Path().apply {
+                                    addRoundRect(
+                                        RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))
+                                    )
+                                }
+                                clipPath(rippleClip) {
+                                    drawCircle(
+                                        color = lerp(rippleStart, rippleEnd, rippleProgress)
+                                            .copy(alpha = (1f - rippleProgress) * 0.15f),
+                                        radius = size.width * rippleProgress,
+                                        center = Offset(24.dp.toPx(), size.height / 2)
+                                    )
+                                }
+                            }
                         }
                     } else Modifier
                 )
@@ -400,14 +462,39 @@ private fun TaskItemContent(
                         onLongClick = onLongClick,
                         onLongClickLabel = if (onLongClick != null) "Show task options" else null
                     )
-                    .background(cardBackground)
-                    // A clear 2 dp coral edge marks light-theme focus; dark keeps its 1 dp edge.
-                    .border(
-                        if (isSelected && !isAmbientMode && !colors.isDark) 2.dp else 1.dp,
-                        cardBorderColor,
-                        cardShape
+                    // Card fill underneath, 1 or 2 dp edge on top of the content. The edge sits
+                    // inside the bounds, inset by half its width, as Modifier.border draws it.
+                    .drawWithCache {
+                        val edgePx = min(ceil(borderWidth.toPx()), ceil(size.minDimension / 2f))
+                        val edgeStroke = Stroke(width = edgePx)
+                        val cornerPx = min(WallShapes.CardCornerRadius.dp.toPx(), size.minDimension / 2f)
+                        val edgeRadius = (cornerPx - edgePx / 2f).coerceAtLeast(0f)
+                        val edgeSize = Size(size.width - edgePx, size.height - edgePx)
+                        onDrawWithContent {
+                            val fill = eases.cardBackground.value
+                            if (fill.alpha > 0f) drawRect(fill)
+                            drawContent()
+                            drawRoundRect(
+                                color = eases.borderColor.value,
+                                topLeft = Offset(edgePx / 2f, edgePx / 2f),
+                                size = edgeSize,
+                                cornerRadius = CornerRadius(edgeRadius),
+                                style = edgeStroke
+                            )
+                        }
+                    }
+                    .then(
+                        if (contentLayer) {
+                            Modifier.graphicsLayer {
+                                alpha = when {
+                                    isAmbientMode -> eases.ambientAlpha.value
+                                    focusedCompleted -> 1f
+                                    else -> eases.completion.value
+                                }
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                        } else Modifier
                     )
-                    .alpha(contentAlpha)
             ) {
                 // Rim Gloss (1dp highlight)
                 if (!isAmbientMode) {
@@ -416,15 +503,28 @@ private fun TaskItemContent(
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
                             .height(1.5.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        if (showUrgencyAccent) animatedUrgencyColor.copy(alpha = 0.4f) else colors.rimGlossStrong,
-                                        Color.Transparent
-                                    )
-                                )
-                            )
+                            .drawWithCache {
+                                var cachedMiddle = Color.Unspecified
+                                var cachedBrush: Brush? = null
+                                onDrawBehind {
+                                    val middle = if (showUrgencyAccent) {
+                                        eases.urgencyColor.value.copy(alpha = 0.4f)
+                                    } else {
+                                        rimGlossColor
+                                    }
+                                    var brush = cachedBrush
+                                    if (brush == null || middle != cachedMiddle) {
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(Color.Transparent, middle, Color.Transparent),
+                                            startX = 0f,
+                                            endX = size.width
+                                        )
+                                        cachedBrush = brush
+                                        cachedMiddle = middle
+                                    }
+                                    drawRect(brush)
+                                }
+                            }
                     )
                 }
 
@@ -434,12 +534,26 @@ private fun TaskItemContent(
                         .fillMaxHeight()
                         .width(8.dp)
                         .align(Alignment.CenterStart)
-                        .alpha(animatedUrgencyAlpha)
-                        .background(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(animatedUrgencyColor, animatedUrgencyColor.copy(alpha = 0.2f))
-                            )
-                        )
+                        .drawWithCache {
+                            var cachedColor = Color.Unspecified
+                            var cachedBrush: Brush? = null
+                            onDrawBehind {
+                                val barAlpha = eases.urgencyAlpha.value
+                                if (barAlpha <= 0f) return@onDrawBehind
+                                val barColor = eases.urgencyColor.value
+                                var brush = cachedBrush
+                                if (brush == null || barColor != cachedColor) {
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(barColor, barColor.copy(alpha = 0.2f)),
+                                        startY = 0f,
+                                        endY = size.height
+                                    )
+                                    cachedBrush = brush
+                                    cachedColor = barColor
+                                }
+                                drawRect(brush, alpha = barAlpha)
+                            }
+                        }
                 )
 
                 Row(
@@ -477,7 +591,7 @@ private fun TaskItemContent(
                     isAmbientMode = isAmbientMode,
                     isSelected = isSelected,
                     subtaskProgress = subtaskProgress,
-                    checkmarkAlpha = checkmarkAlpha
+                    checkmarkAlpha = checkmarkAlphaProvider
                 )
 
                 Spacer(modifier = Modifier.width(14.dp))
@@ -625,32 +739,14 @@ private fun TaskItemContent(
             }
         }
 
-        // Completion ripple overlay
-        if (rippleProgress.value > 0f && rippleProgress.value < 1f) {
-            Canvas(modifier = Modifier.matchParentSize().clip(cardShape)) {
-                val checkboxCenter = Offset(24.dp.toPx(), size.height / 2)
-                val maxRadius = size.width
-                val currentRadius = maxRadius * rippleProgress.value
-                val rippleAlpha = (1f - rippleProgress.value) * 0.15f
-                val rippleColor = lerp(
-                    colors.accentPrimary,
-                    colors.accentWarm,
-                    rippleProgress.value
-                )
-                drawCircle(
-                    color = rippleColor.copy(alpha = rippleAlpha),
-                    radius = currentRadius,
-                    center = checkboxCenter
-                )
-            }
-        }
     }
     }
 
     // Always composed, so the glow can fade out as well as in when focus moves on.
     FocusedTaskDecorations(
+        glow = eases.glow,
+        glowLayer = glowLayer,
         isSelected = isSelected,
-        isAmbientMode = isAmbientMode,
         holdProgressFraction = holdProgressFraction,
         content = innerContent
     )
@@ -658,36 +754,32 @@ private fun TaskItemContent(
 
 @Composable
 private fun FocusedTaskDecorations(
+    glow: FloatEase,
+    glowLayer: Boolean,
     isSelected: Boolean,
-    isAmbientMode: Boolean,
     holdProgressFraction: Float,
     content: @Composable () -> Unit
 ) {
     val colors = LocalWallColors.current
-    val holdProgressArcColor by animateColorAsState(
-        targetValue = if (holdProgressFraction < PROMOTE_THRESHOLD) {
-            colors.accentPrimary
-        } else {
-            colors.urgencyDueToday
-        },
-        animationSpec = tween(durationMillis = WallAnimations.SHORT),
-        label = "holdProgressArcColor"
-    )
 
     // Coral glow behind the focused card (design decision 2), never in ambient mode.
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .wallFocusGlow(
-                focused = isSelected && !isAmbientMode,
-                cornerRadius = WallShapes.CardCornerRadius.dp
+            .wallFocusGlowFrom(
+                ease = glow,
+                glowColor = colors.accentPrimary,
+                peakAlpha = glowPeakAlpha(colors.isDark),
+                cornerRadius = WallShapes.CardCornerRadius.dp,
+                ownLayer = glowLayer
             )
     ) {
         content()
         if (isSelected && holdProgressFraction > 0f) {
             HoldProgressArc(
                 progress = holdProgressFraction,
-                color = holdProgressArcColor,
+                lowColor = colors.accentPrimary,
+                highColor = colors.urgencyDueToday,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 12.dp, end = 12.dp)
@@ -754,15 +846,20 @@ private fun ScheduledCalendarBadge(
 @Composable
 private fun HoldProgressArc(
     progress: Float,
-    color: Color,
+    lowColor: Color,
+    highColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val colorTarget = if (progress < PROMOTE_THRESHOLD) lowColor else highColor
+    val scope = rememberCoroutineScope()
+    val colorEase = remember { ColorEase(colorTarget, WallAnimations.SHORT) }
+    SideEffect { colorEase.setTarget(colorTarget, scope) }
     Canvas(
         modifier = modifier.size(24.dp)
     ) {
         val strokeWidth = 2.5.dp.toPx()
         drawArc(
-            color = color,
+            color = colorEase.value,
             startAngle = -90f,
             sweepAngle = 360f * progress.coerceIn(0f, 1f),
             useCenter = false,
