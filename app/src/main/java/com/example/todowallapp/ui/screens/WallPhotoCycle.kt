@@ -29,11 +29,43 @@ internal const val WALL_PHOTO_STOP_FADE_MS = 1_000
 /** How long it takes to fade away when the owner wakes the wall, so the tasks are back quickly. */
 internal const val WALL_PHOTO_WAKE_FADE_MS = 400
 
-/** How bright a photo is drawn in the dark theme: 1 is full strength, lower is dimmer. */
+/**
+ * How strongly a photo is drawn over the page colour in the dark theme: 1 is full strength, lower
+ * lets more of the page through.
+ */
 internal const val WALL_PHOTO_OPACITY_DARK = 0.85f
 
+/**
+ * The same for the light theme. Lower than the dark theme, because letting the light page through
+ * softens the photo's contrast, which matters more there than darkening it.
+ */
+internal const val WALL_PHOTO_OPACITY_LIGHT = 0.8f
+
+/**
+ * How strongly the blurred copy of the photo that fills the bands above and below (or beside) it
+ * is drawn over the page colour. Lower than the photo itself, so the bands stay quieter.
+ */
+internal const val WALL_PHOTO_BACKDROP_OPACITY = 0.5f
+
+/** Width in pixels of the tiny copy the backdrop is blurred from; its height follows the screen. */
+internal const val WALL_PHOTO_BACKDROP_WIDTH = 40
+
+/** Box-blur radius in backdrop pixels, run [WALL_PHOTO_BACKDROP_PASSES] times (close to a Gaussian). */
+internal const val WALL_PHOTO_BACKDROP_RADIUS = 3
+internal const val WALL_PHOTO_BACKDROP_PASSES = 3
+
+/** How much of a photo's colour is kept: 1 is untouched, 0 is grey. */
+internal const val WALL_PHOTO_SATURATION = 0.55f
+
+/** How bright a photo is drawn in the dark theme, before the page shows through. */
+internal const val WALL_PHOTO_BRIGHTNESS_DARK = 0.85f
+
 /** How bright a photo is drawn in the light theme. */
-internal const val WALL_PHOTO_OPACITY_LIGHT = 0.9f
+internal const val WALL_PHOTO_BRIGHTNESS_LIGHT = 1.0f
+
+/** A slight warm shift, so photos sit in the page's palette: green and blue are pulled down a touch. */
+internal const val WALL_PHOTO_WARM_GREEN = 0.97f
+internal const val WALL_PHOTO_WARM_BLUE = 0.9f
 
 // -----------------------------------------------------------------------------------------------
 
@@ -68,6 +100,30 @@ internal object WallPhotoRules {
 
     fun photoOpacity(isDarkTheme: Boolean): Float =
         if (isDarkTheme) WALL_PHOTO_OPACITY_DARK else WALL_PHOTO_OPACITY_LIGHT
+
+    /**
+     * The colour treatment for a photo, as a 4x5 colour matrix (row by row: red, green, blue,
+     * alpha out; columns red, green, blue, alpha in, then an offset in 0..255). It mutes the colour
+     * to [WALL_PHOTO_SATURATION], scales the brightness for the theme and adds a slight warm
+     * shift, so a photo is no louder than the dim task list it replaces. Alpha is left alone.
+     */
+    fun photoColourMatrix(isDarkTheme: Boolean): FloatArray {
+        val s = WALL_PHOTO_SATURATION
+        val brightness = if (isDarkTheme) WALL_PHOTO_BRIGHTNESS_DARK else WALL_PHOTO_BRIGHTNESS_LIGHT
+        // Rec. 709 luma weights: the grey a colour fades towards as saturation drops.
+        val luma = floatArrayOf(0.2126f, 0.7152f, 0.0722f)
+        val warm = floatArrayOf(1f, WALL_PHOTO_WARM_GREEN, WALL_PHOTO_WARM_BLUE)
+        val m = FloatArray(20)
+        for (row in 0..2) {
+            val gain = brightness * warm[row]
+            for (col in 0..2) {
+                val keep = if (row == col) s else 0f
+                m[row * 5 + col] = gain * (keep + (1f - s) * luma[col])
+            }
+        }
+        m[18] = 1f
+        return m
+    }
 }
 
 /**
@@ -159,6 +215,29 @@ internal suspend fun <T : Any> runPhotoCycle(
 internal object PhotoSizing {
 
     /**
+     * The centre part of a [w] by [h] photo that has the screen's shape ([targetW] by [targetH]),
+     * as left, top, width, height: what a zoom-to-fill would show. The backdrop is blurred from it.
+     */
+    fun coverCrop(w: Int, h: Int, targetW: Int, targetH: Int): IntArray {
+        if (w <= 0 || h <= 0 || targetW <= 0 || targetH <= 0) return intArrayOf(0, 0, maxOf(w, 0), maxOf(h, 0))
+        val photoWide = w.toLong() * targetH > h.toLong() * targetW
+        return if (photoWide) {
+            val cw = maxOf(1, (h.toLong() * targetW / targetH).toInt())
+            intArrayOf((w - cw) / 2, 0, cw, h)
+        } else {
+            val ch = maxOf(1, (w.toLong() * targetH / targetW).toInt())
+            intArrayOf(0, (h - ch) / 2, w, ch)
+        }
+    }
+
+    /** The backdrop's size in pixels: [WALL_PHOTO_BACKDROP_WIDTH] wide, the screen's shape. */
+    fun backdropSize(screenW: Int, screenH: Int): Pair<Int, Int> {
+        val w = WALL_PHOTO_BACKDROP_WIDTH
+        if (screenW <= 0 || screenH <= 0) return w to w
+        return w to maxOf(1, (w.toLong() * screenH / screenW).toInt())
+    }
+
+    /**
      * The largest power-of-two `inSampleSize` that still leaves the decoded photo at least as big
      * as it will be drawn when fitted inside [maxW] by [maxH]. 1 when the photo is already small.
      */
@@ -177,4 +256,43 @@ internal object PhotoSizing {
         if (scale >= 1f) return w to h
         return maxOf(1, (w * scale).toInt()) to maxOf(1, (h * scale).toInt())
     }
+}
+
+/**
+ * A soft blur for the backdrop, on packed ARGB pixels (as Bitmap.getPixels gives them). Runs a
+ * horizontal then vertical box blur of [radius], [passes] times, which comes out close to a
+ * Gaussian. Edges repeat the nearest pixel, so the borders do not darken. Alpha is set opaque.
+ */
+internal fun blurArgb(pixels: IntArray, w: Int, h: Int, radius: Int, passes: Int): IntArray {
+    if (w <= 0 || h <= 0 || pixels.size < w * h || radius <= 0) return pixels.copyOf()
+    var r = IntArray(w * h) { (pixels[it] shr 16) and 0xFF }
+    var g = IntArray(w * h) { (pixels[it] shr 8) and 0xFF }
+    var b = IntArray(w * h) { pixels[it] and 0xFF }
+    repeat(passes) {
+        r = boxPass(boxPass(r, w, h, radius, horizontal = true), w, h, radius, horizontal = false)
+        g = boxPass(boxPass(g, w, h, radius, horizontal = true), w, h, radius, horizontal = false)
+        b = boxPass(boxPass(b, w, h, radius, horizontal = true), w, h, radius, horizontal = false)
+    }
+    return IntArray(w * h) { (0xFF shl 24) or (r[it] shl 16) or (g[it] shl 8) or b[it] }
+}
+
+private fun boxPass(src: IntArray, w: Int, h: Int, radius: Int, horizontal: Boolean): IntArray {
+    val out = IntArray(src.size)
+    val lines = if (horizontal) h else w
+    val len = if (horizontal) w else h
+    val span = 2 * radius + 1
+    for (line in 0 until lines) {
+        fun at(i: Int): Int {
+            val c = i.coerceIn(0, len - 1)
+            return if (horizontal) src[line * w + c] else src[c * w + line]
+        }
+        var sum = 0
+        for (i in -radius..radius) sum += at(i)
+        for (i in 0 until len) {
+            val v = (sum + span / 2) / span
+            if (horizontal) out[line * w + i] = v else out[i * w + line] = v
+            sum += at(i + radius + 1) - at(i - radius)
+        }
+    }
+    return out
 }

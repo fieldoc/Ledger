@@ -81,3 +81,4 @@ Read the matching file before working in that area:
 - `docs/claude/design-decisions.md`: the nine settled design specs (drift-to-bottom, glow focus, accordion folders, ambient tiers and so on). Departing from them is a bug.
 - `docs/claude/voice-pipeline.md`: `voice/`, `capture/`, the Claude calls and the voice overlay.
 - `docs/claude/day-organizer.md`: the day planner and plan undo.
+- `docs/claude/purchase-list.md`: the purchase list design (not built yet), including the nightly sorting job.

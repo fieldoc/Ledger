@@ -96,7 +96,7 @@ class WallPhotoCycleTest {
         assertEquals(60_000L, WALL_PHOTO_HOLD_MS)
         assertEquals(5_000, WALL_PHOTO_FADE_OUT_MS)
         assertEquals(0.85f, WallPhotoRules.photoOpacity(isDarkTheme = true))
-        assertEquals(0.9f, WallPhotoRules.photoOpacity(isDarkTheme = false))
+        assertEquals(0.8f, WallPhotoRules.photoOpacity(isDarkTheme = false))
     }
 
     // ---- Order -----------------------------------------------------------------------------
@@ -294,5 +294,85 @@ class WallPhotoCycleTest {
         // Exactly the screen, and smaller than the screen.
         assertEquals(1280 to 800, PhotoSizing.fitWithin(1280, 800, 1280, 800))
         assertEquals(640 to 480, PhotoSizing.fitWithin(640, 480, 1280, 800))
+    }
+
+    // ---- Colour treatment ------------------------------------------------------------------
+
+    private fun apply(m: FloatArray, r: Float, g: Float, b: Float): FloatArray =
+        FloatArray(3) { row -> m[row * 5] * r + m[row * 5 + 1] * g + m[row * 5 + 2] * b + m[row * 5 + 4] }
+
+    @Test
+    fun `white stays bright and only warms slightly`() {
+        val out = apply(WallPhotoRules.photoColourMatrix(isDarkTheme = false), 255f, 255f, 255f)
+        assertEquals(255f, out[0], 0.5f)
+        assertTrue(out[1] < out[0] && out[2] < out[1])
+        assertTrue(out[2] > 255f * 0.85f)
+    }
+
+    @Test
+    fun `the dark theme draws photos dimmer than the light theme`() {
+        val dark = apply(WallPhotoRules.photoColourMatrix(isDarkTheme = true), 255f, 255f, 255f)
+        val light = apply(WallPhotoRules.photoColourMatrix(isDarkTheme = false), 255f, 255f, 255f)
+        assertTrue(dark[0] < light[0])
+    }
+
+    @Test
+    fun `a strong colour is muted towards grey`() {
+        val out = apply(WallPhotoRules.photoColourMatrix(isDarkTheme = false), 255f, 0f, 0f)
+        // Pure red keeps most of its red but gains some green and blue, so it reads softer.
+        assertTrue(out[0] < 255f && out[0] > 150f)
+        assertTrue(out[1] > 20f && out[2] > 5f)
+    }
+
+    @Test
+    fun `alpha passes through and nothing is added as an offset`() {
+        val m = WallPhotoRules.photoColourMatrix(isDarkTheme = true)
+        assertEquals(1f, m[18])
+        for (i in listOf(4, 9, 14, 19, 15, 16, 17)) assertEquals(0f, m[i])
+    }
+
+    // ---- Blurred backdrop -----------------------------------------------------------------
+
+    @Test
+    fun `a landscape photo on the upright wall is cropped to its centre for the backdrop`() {
+        val crop = PhotoSizing.coverCrop(1200, 800, 800, 1280)
+        // 800 * 800 / 1280 = 500 wide, centred in 1200.
+        assertEquals(listOf(350, 0, 500, 800), crop.toList())
+    }
+
+    @Test
+    fun `a tall photo is cropped top and bottom instead`() {
+        val crop = PhotoSizing.coverCrop(800, 2000, 800, 1280)
+        assertEquals(listOf(0, 360, 800, 1280), crop.toList())
+    }
+
+    @Test
+    fun `the backdrop keeps the screen's shape`() {
+        assertEquals(WALL_PHOTO_BACKDROP_WIDTH to 64, PhotoSizing.backdropSize(800, 1280))
+    }
+
+    @Test
+    fun `a flat colour stays the same colour after blurring`() {
+        val colour = 0xFF336699.toInt()
+        val out = blurArgb(IntArray(12 * 9) { colour }, 12, 9, radius = 3, passes = 3)
+        assertTrue(out.all { it == colour })
+    }
+
+    @Test
+    fun `blurring softens a hard edge and keeps the overall brightness`() {
+        val w = 20
+        val h = 4
+        val px = IntArray(w * h) { if (it % w < w / 2) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+        val out = blurArgb(px, w, h, radius = 2, passes = 2)
+        val red = { v: Int -> (v shr 16) and 0xFF }
+        // Next to the edge the values are now in between, and the far ends are untouched.
+        assertTrue(red(out[w / 2 - 1]) in 1..254)
+        assertTrue(red(out[w / 2]) in 1..254)
+        assertEquals(0, red(out[0]))
+        assertEquals(255, red(out[w - 1]))
+        // Each row's left half got darker as much as its right half got lighter (within rounding).
+        val total = (0 until w).sumOf { red(out[it]) }
+        assertTrue(total in (255 * w / 2 - w)..(255 * w / 2 + w))
+        assertTrue(out.all { (it ushr 24) == 0xFF })
     }
 }

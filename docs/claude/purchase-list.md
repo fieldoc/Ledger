@@ -1,0 +1,85 @@
+# Purchase list (design, not built)
+
+Decisions from the design conversation on 16 Dec 2026. Nothing here is implemented yet. Items marked "assumed" were my recommendation and were not explicitly confirmed.
+
+## What it is for
+
+One place for everything that has to be bought, so a single store trip covers every project. It removes the "did I forget something for the brake job" worry. It is mainly a phone feature, used on the go.
+
+## How a purchase differs from a task
+
+- It is only actionable at a store or online. It has no due date of its own; its urgency comes from the task it holds up.
+- It carries a quantity, a free-text spec ("M8 x 1.25, 30 mm long"), a broad category, and a need or wish mark. It has no time or duration.
+- It is ticked off in bursts, in an aisle, on the phone. A tick toggles back in place; there is no undo snackbar per item.
+- It has three states: not bought, ordered and waiting, bought.
+- It can hold up a task. "Replace front pads" is not doable until the pads are bought.
+
+## Where items live
+
+Google Tasks keeps a task in one list, has no tags, and allows subtasks one level deep. So:
+
+- Every purchase lives in one Google Tasks list called Purchases.
+- The link to a project is a small "for:" line in the item's notes, which the app reads and writes. It can point at a whole list (Car repair) or at one task (Replace front pads). The line is visible in Google's own Tasks app; that is accepted.
+- The category, the need or wish mark, the state and the "processed" and "manually set" flags ride in the notes the same way, so wall and phone both see them with no new backend.
+- The project side looks the links up and shows "3 things to buy" on the linked task.
+
+## Needs and wishes
+
+One list. Each item is marked need or wish. Wishes fold at the bottom and stay out of store trips unless opened.
+
+## Categories
+
+Broad categories only, such as "Hardware" or "Groceries/Health", not individual stores. The category is set by the nightly job (below), and can be changed by hand.
+
+Scope (assumed): one-off items only. Groceries can go on the list under their category, but there are no repeating staples.
+
+## The store trip (phone)
+
+- Pick a category and see only its items, across all projects.
+- Grouped by project within the category, identical items merged with quantities added up (assumed).
+- Items not yet sorted by the nightly job show under "unsorted" at the top of every trip, so nothing is missed.
+- It must work with no signal. Ticks are saved on the phone and sent later. Today a completion reverts when the API call fails, so this is new plumbing and the largest single piece of the feature.
+
+## The wall
+
+- The full purchase list is on the wall, fully usable with rotate and click, but it is the very last thing in the list order. You have to scroll down to it on purpose.
+- A task waiting on unbought parts carries a small quiet mark (assumed).
+
+## Capture: plain code, no Claude
+
+Hearing "buy", "pick up" or "order" files the item on the Purchases list straight away, with no category and no project link, marked unsorted. The draft shows where it is going so it can be changed. This works offline. It will sometimes misfile something like "buy Mom a gift"; that is accepted.
+
+## The nightly job
+
+A scheduled Claude task on Graham's Claude account, not the app's API key, does the harder thinking once a day. This keeps API cost down. It never talks to the wall: it edits Google Tasks, and the wall picks the changes up on its normal 5 minute sync.
+
+Each night it reads the items added that day that are still unprocessed, across all lists, and:
+
+- gives each purchase a broad category,
+- links it to the right project list or task,
+- merges duplicates,
+- moves anything that landed in the wrong list (in either direction),
+- marks each item processed so it is never redone.
+
+It applies everything automatically, including moves between lists. There is no morning review step, because a review chore would not get done.
+
+**Hands-off rule.** Once Graham changes an item's category, link or list himself, the job never changes that item again. A change made in the app sets a "manually set" flag. A change made in Google's own Tasks app is caught by comparing the item with what the job's log says it last set; a difference counts as a manual change and gets the same flag.
+
+**Log.** One short entry per night ("filed 6, linked 4, moved 1: 'brake cleaner' from Inbox to Purchases"), reachable from phone settings, never shown on the wall. A wrong move should take one look to spot and one tap to put back.
+
+**Open question, to settle before building anything.** The Claude account has connectors for Calendar, Gmail and Drive but none seen for Google Tasks. The scheduled task needs either a Tasks connector or a small script on the PC with its own Google sign-in. Which is possible has not been checked.
+
+## Day planner
+
+A task waiting on unbought or ordered parts is treated as held up. The planner offers a store run before it. The planner prompt gets the counts per category and the list of waiting tasks.
+
+## Parts suggestions (assumed)
+
+"What do I need for this task?" is an action on request only, never automatic.
+
+## Where Claude is and is not used
+
+- Capture: plain code.
+- Nightly sorting and linking: scheduled Claude task.
+- Day planner: a few extra lines in the existing prompt.
+- Ticking, grouping, merging in the trip view, showing links: plain code.
