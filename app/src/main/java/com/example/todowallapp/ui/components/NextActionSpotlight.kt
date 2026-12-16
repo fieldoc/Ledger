@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskUrgency
+import com.example.todowallapp.data.model.isPurchasesListTitle
 import com.example.todowallapp.ui.theme.LocalWallColors
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -39,6 +40,9 @@ data class SpotlightTask(
  * 3. Due-soon tasks (within 3 days)
  * 4. Tasks with due dates (nearest first)
  * 5. Tasks without due dates (by position — first in list)
+ *
+ * A purchase is never picked: it can only be done at a store, so the Purchases list (matched by
+ * its list title in each pair) is skipped.
  */
 fun computeNextAction(
     allTasks: List<Pair<String, Task>>,
@@ -58,7 +62,9 @@ fun computeNextActions(
 
     val today = LocalDate.now()
     val scored = allTasks
-        .filter { (_, task) -> !task.isCompleted && task.parentId == null }
+        .filter { (listTitle, task) ->
+            !task.isCompleted && task.parentId == null && !isPurchasesListTitle(listTitle)
+        }
         .sortedWith(
             compareBy<Pair<String, Task>> { (_, task) ->
                 when (task.getUrgencyLevel()) {

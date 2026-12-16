@@ -1,7 +1,8 @@
 package com.example.todowallapp.viewmodel
 
 import com.example.todowallapp.data.model.TaskListWithTasks
-import com.example.todowallapp.data.model.sortTasksForDisplay
+import com.example.todowallapp.data.model.isPurchasesList
+import java.time.LocalDate
 
 /**
  * The lists the phone shows after a refresh. A list whose tasks could not be read keeps the tasks
@@ -9,18 +10,21 @@ import com.example.todowallapp.data.model.sortTasksForDisplay
  * the wall's, so "Nothing due today" is never said about a list that just could not be read.
  * A task in [inFlightIds] (a tick or untick still saving, or one made after this fetch began) keeps its
  * copy from [local], so an older refresh cannot draw it back (see [InFlightChanges]).
- * Lists with open tasks come first, then by title.
+ * Lists with open tasks come first, then by title. The Purchases list always comes last, and its
+ * tasks keep their own order (needs, then wishes, then bought) rather than the normal one.
  */
 internal fun buildPhoneLists(
     fetched: List<FetchedList>,
     local: List<TaskListWithTasks>,
-    inFlightIds: Set<String> = emptySet()
+    inFlightIds: Set<String> = emptySet(),
+    today: LocalDate = LocalDate.now()
 ): List<TaskListWithTasks> {
     val merged = keepInFlightTasks(mergeFetchedLists(fetched, local), local, inFlightIds)
     return merged
-        .map { list -> list.copy(tasks = sortTasksForDisplay(list.tasks)) }
+        .map { list -> list.copy(tasks = sortTasksForList(list, today)) }
         .sortedWith(
-            compareBy<TaskListWithTasks> { it.tasks.none { task -> !task.isCompleted } }
+            compareBy<TaskListWithTasks> { it.taskList.isPurchasesList() }
+                .thenBy { it.tasks.none { task -> !task.isCompleted } }
                 .thenBy { it.taskList.title.lowercase() }
         )
 }

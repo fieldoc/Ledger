@@ -12,6 +12,8 @@ import com.example.todowallapp.capture.model.ParsedListDraft
 import com.example.todowallapp.capture.model.ParsedTaskDraft
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
 import com.example.todowallapp.data.model.AppMode
+import com.example.todowallapp.data.model.PurchaseInfo
+import com.example.todowallapp.data.model.PurchaseKind
 import com.example.todowallapp.ui.screens.ModeSelectorScreen
 import com.example.todowallapp.ui.screens.ParsedCapturePreviewScreen
 import com.example.todowallapp.ui.screens.PhoneListsScreen
@@ -153,6 +155,36 @@ class PhoneModeUiTest {
         composeRule.onNodeWithText("2 open tasks").assertIsDisplayed()
     }
 
+    @Test
+    fun phonePurchasesPageShowsQuantityCategoryAndFoldedSections() {
+        val purchases = TaskListWithTasks(
+            taskList = TaskList("purchases", "Purchases"),
+            tasks = listOf(
+                Task(id = "pads", title = "Brake pads", purchase = PurchaseInfo(quantity = 2, category = "Hardware")),
+                Task(id = "candle", title = "Candle", purchase = PurchaseInfo(kind = PurchaseKind.WISH)),
+                Task(id = "oil", title = "Oil", isCompleted = true)
+            )
+        )
+        composeRule.setContent {
+            LedgerTheme(phone = true) {
+                PhoneListsScreen(
+                    taskLists = listOf(purchases),
+                    openList = purchases,
+                    onOpenList = {},
+                    onCloseList = {},
+                    onTaskToggle = {},
+                    onDeleteTask = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Brake pads × 2").assertIsDisplayed()
+        composeRule.onNodeWithText("Hardware").assertIsDisplayed()
+        composeRule.onNodeWithText("1 wish").assertIsDisplayed()
+        composeRule.onNodeWithText("Bought").assertIsDisplayed()
+    }
+
     private fun setTodayContent(uiState: PhoneCaptureUiState) {
         composeRule.setContent {
             LedgerTheme(phone = true) {
@@ -165,6 +197,7 @@ class PhoneModeUiTest {
                     onRemovePendingCapture = {},
                     onCameraClick = {},
                     onVoiceClick = {},
+                    onPlanDayClick = {},
                     onRefreshClick = {},
                     onSaveCaptureForRetry = {},
                     onDismissMessage = {}

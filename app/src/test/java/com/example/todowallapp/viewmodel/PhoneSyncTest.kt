@@ -1,5 +1,7 @@
 package com.example.todowallapp.viewmodel
 
+import com.example.todowallapp.data.model.PurchaseInfo
+import com.example.todowallapp.data.model.PurchaseKind
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
@@ -123,5 +125,77 @@ class PhoneSyncTest {
         val shown = buildPhoneLists(fetched, local, inFlightIds = setOf("t1"))
 
         assertEquals(listOf("t2", "t1"), shown.single().tasks.map { it.id })
+    }
+
+    private fun purchase(
+        id: String,
+        done: Boolean = false,
+        wish: Boolean = false,
+        ordered: Boolean = false
+    ) = Task(
+        id = id,
+        title = id,
+        isCompleted = done,
+        purchase = PurchaseInfo(kind = if (wish) PurchaseKind.WISH else PurchaseKind.NEED, ordered = ordered)
+    )
+
+    @Test
+    fun `the purchases list orders needs, then wishes, then bought, not ordered before ordered`() {
+        val fetched = listOf(
+            FetchedList(
+                list("p", "Purchases"),
+                tasks = listOf(
+                    purchase("bought", done = true),
+                    purchase("wish-ordered", wish = true, ordered = true),
+                    purchase("need-ordered", ordered = true),
+                    purchase("wish", wish = true),
+                    purchase("need")
+                )
+            )
+        )
+
+        val shown = buildPhoneLists(fetched, local = emptyList())
+
+        assertEquals(
+            listOf("need", "need-ordered", "wish", "wish-ordered", "bought"),
+            shown.single().tasks.map { it.id }
+        )
+    }
+
+    @Test
+    fun `another list keeps the normal order even when its tasks carry purchase tags`() {
+        val fetched = listOf(
+            FetchedList(list("a", "Car repair"), tasks = listOf(purchase("wish", wish = true), purchase("need")))
+        )
+
+        val shown = buildPhoneLists(fetched, local = emptyList())
+
+        assertEquals(listOf("wish", "need"), shown.single().tasks.map { it.id })
+    }
+
+    @Test
+    fun `the purchases list sorts last even with open items and a title early in the alphabet`() {
+        val fetched = listOf(
+            FetchedList(list("p", "Purchases"), tasks = listOf(purchase("need"))),
+            FetchedList(list("z", "Zzz"), tasks = listOf(task("o"))),
+            FetchedList(list("d", "Done"), tasks = listOf(task("d", done = true)))
+        )
+
+        val shown = buildPhoneLists(fetched, local = emptyList())
+
+        assertEquals(listOf("z", "d", "p"), shown.map { it.taskList.id })
+    }
+
+    @Test
+    fun `an ordered flag set while a save is in flight survives an older refresh and keeps its place`() {
+        val local = listOf(
+            TaskListWithTasks(list("p", "Purchases"), listOf(purchase("a", ordered = true), purchase("b")))
+        )
+        val fetched = listOf(FetchedList(list("p", "Purchases"), tasks = listOf(purchase("a"), purchase("b"))))
+
+        val shown = buildPhoneLists(fetched, local, inFlightIds = setOf("a"))
+
+        assertEquals(listOf("b", "a"), shown.single().tasks.map { it.id })
+        assertTrue(shown.single().tasks.first { it.id == "a" }.purchase.ordered)
     }
 }
