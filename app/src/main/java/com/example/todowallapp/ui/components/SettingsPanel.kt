@@ -57,6 +57,7 @@ import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.ui.screens.OneShotClickGuard
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.util.currentBuildLabel
 import kotlinx.coroutines.delay
 
 private val SYNC_INTERVAL_OPTIONS = listOf(1, 2, 5, 10, 15, 30)
@@ -710,6 +711,17 @@ fun SettingsPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 16.dp)
+            )
+
+            // Which build this is. Plain text, not a row, so the encoder never stops on it.
+            Text(
+                text = remember { currentBuildLabel() },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
             )
         }
     }

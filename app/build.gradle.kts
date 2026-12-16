@@ -11,6 +11,23 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// Which commit this build was made from, shown in Settings. Uses the commit's time, not the build
+// time, so every build of one commit has the same values. Falls back to "unknown" without git.
+fun gitOutput(vararg args: String): String? = try {
+    providers.exec {
+        workingDir = rootDir
+        commandLine("git", *args)
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+} catch (e: Exception) {
+    null
+}
+
+val gitCommit = gitOutput("rev-parse", "--short", "HEAD").orEmpty().ifEmpty { "unknown" }
+val gitCommitTime = gitOutput("log", "-1", "--format=%ct")?.toLongOrNull() ?: 0L
+// Edited tracked files only; untracked files (build output, scratch) do not count.
+val gitDirty = !gitOutput("status", "--porcelain", "--untracked-files=no").isNullOrEmpty()
+
 composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_stability.conf"))
 }
@@ -29,6 +46,10 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("long", "GIT_COMMIT_TIME", "${gitCommitTime}L")
+        buildConfigField("boolean", "GIT_DIRTY", gitDirty.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -63,6 +84,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     testOptions {
         // Lets JVM unit tests (and the live Claude check) run code that calls android.util.Log.
