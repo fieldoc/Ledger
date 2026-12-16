@@ -22,6 +22,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,6 +63,9 @@ internal fun WallPhotoLayer(
     val currentTier by rememberUpdatedState(tier)
     val opacity = remember { Animatable(0f) }
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+    val colourFilter = remember(colors.isDark) {
+        ColorFilter.colorMatrix(ColorMatrix(WallPhotoRules.photoColourMatrix(colors.isDark)))
+    }
 
     LaunchedEffect(eligible, photos) {
         // Anything still up from before (a photo when the wall woke, or when the set changed)
@@ -114,6 +119,8 @@ internal fun WallPhotoLayer(
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.Center,
                 alpha = WallPhotoRules.photoOpacity(colors.isDark),
+                // Muted, slightly warm colour, so the photo is no louder than the dim task list.
+                colorFilter = colourFilter,
                 modifier = Modifier.fillMaxSize()
             )
         }

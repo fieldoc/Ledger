@@ -29,11 +29,30 @@ internal const val WALL_PHOTO_STOP_FADE_MS = 1_000
 /** How long it takes to fade away when the owner wakes the wall, so the tasks are back quickly. */
 internal const val WALL_PHOTO_WAKE_FADE_MS = 400
 
-/** How bright a photo is drawn in the dark theme: 1 is full strength, lower is dimmer. */
+/**
+ * How strongly a photo is drawn over the page colour in the dark theme: 1 is full strength, lower
+ * lets more of the page through.
+ */
 internal const val WALL_PHOTO_OPACITY_DARK = 0.85f
 
+/**
+ * The same for the light theme. Lower than the dark theme, because letting the light page through
+ * softens the photo's contrast, which matters more there than darkening it.
+ */
+internal const val WALL_PHOTO_OPACITY_LIGHT = 0.8f
+
+/** How much of a photo's colour is kept: 1 is untouched, 0 is grey. */
+internal const val WALL_PHOTO_SATURATION = 0.55f
+
+/** How bright a photo is drawn in the dark theme, before the page shows through. */
+internal const val WALL_PHOTO_BRIGHTNESS_DARK = 0.85f
+
 /** How bright a photo is drawn in the light theme. */
-internal const val WALL_PHOTO_OPACITY_LIGHT = 0.9f
+internal const val WALL_PHOTO_BRIGHTNESS_LIGHT = 1.0f
+
+/** A slight warm shift, so photos sit in the page's palette: green and blue are pulled down a touch. */
+internal const val WALL_PHOTO_WARM_GREEN = 0.97f
+internal const val WALL_PHOTO_WARM_BLUE = 0.9f
 
 // -----------------------------------------------------------------------------------------------
 
@@ -68,6 +87,30 @@ internal object WallPhotoRules {
 
     fun photoOpacity(isDarkTheme: Boolean): Float =
         if (isDarkTheme) WALL_PHOTO_OPACITY_DARK else WALL_PHOTO_OPACITY_LIGHT
+
+    /**
+     * The colour treatment for a photo, as a 4x5 colour matrix (row by row: red, green, blue,
+     * alpha out; columns red, green, blue, alpha in, then an offset in 0..255). It mutes the colour
+     * to [WALL_PHOTO_SATURATION], scales the brightness for the theme and adds a slight warm
+     * shift, so a photo is no louder than the dim task list it replaces. Alpha is left alone.
+     */
+    fun photoColourMatrix(isDarkTheme: Boolean): FloatArray {
+        val s = WALL_PHOTO_SATURATION
+        val brightness = if (isDarkTheme) WALL_PHOTO_BRIGHTNESS_DARK else WALL_PHOTO_BRIGHTNESS_LIGHT
+        // Rec. 709 luma weights: the grey a colour fades towards as saturation drops.
+        val luma = floatArrayOf(0.2126f, 0.7152f, 0.0722f)
+        val warm = floatArrayOf(1f, WALL_PHOTO_WARM_GREEN, WALL_PHOTO_WARM_BLUE)
+        val m = FloatArray(20)
+        for (row in 0..2) {
+            val gain = brightness * warm[row]
+            for (col in 0..2) {
+                val keep = if (row == col) s else 0f
+                m[row * 5 + col] = gain * (keep + (1f - s) * luma[col])
+            }
+        }
+        m[18] = 1f
+        return m
+    }
 }
 
 /**
