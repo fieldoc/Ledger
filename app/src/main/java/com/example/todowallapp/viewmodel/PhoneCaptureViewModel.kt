@@ -45,6 +45,7 @@ import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
 import com.example.todowallapp.capture.repository.PendingCaptureStore
 import com.example.todowallapp.capture.repository.TaskCommitGateway
+import com.example.todowallapp.data.model.PurchaseInfo
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
@@ -58,6 +59,7 @@ import com.example.todowallapp.data.repository.PurchasesCache
 import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.data.repository.cachedPurchasesOf
 import com.example.todowallapp.data.repository.droppedTickMessage
+import com.example.todowallapp.data.repository.moveTaskToListByUser
 import com.example.todowallapp.data.repository.needsRefresh
 import com.example.todowallapp.data.repository.toTaskList
 import kotlinx.coroutines.Dispatchers
@@ -694,6 +696,44 @@ class PhoneCaptureViewModel(
         }
     }
 
+    /**
+     * Saves the details the user edited by hand on one purchase, open or bought: need or wish, quantity,
+     * category and link ([edited]; see [purchaseAfterEdit] for what is kept and when the "manually set"
+     * flag goes on, which is what keeps the nightly job away from the item afterwards). The screen changes
+     * at once and goes back, with a message, if Google does not accept it. Until the save returns, a refresh
+     * cannot draw the old state back. Ordered and processed stay as they were. Does nothing for a task that
+     * is not in the Purchases list.
+     */
+    fun updatePurchaseDetails(task: Task, edited: PurchaseInfo) {
+        val list = _uiState.value.taskLists.firstOrNull { l -> l.tasks.any { it.id == task.id } } ?: return
+        if (!list.taskList.isPurchasesList()) return
+        // What is on screen now, not the copy the sheet was opened on: it may be a step behind.
+        val shown = list.tasks.first { it.id == task.id }
+        val saving = purchaseAfterEdit(shown.purchase, edited)
+        if (saving == shown.purchase) return
+        val taskListId = list.taskList.id
+
+        inFlightChanges.begin(task.id)
+        showTask(task.id) { it.copy(purchase = saving) }
+
+        viewModelScope.launch {
+            taskSaves.withLock(task.id) {
+                val saved = tasksRepository.updateTaskNotes(
+                    taskListId,
+                    task.id,
+                    notesWithPurchaseDetails(shown, edited)
+                )
+                saved.onFailure {
+                    showTask(task.id) { it.copy(purchase = shown.purchase) }
+                    _uiState.value = _uiState.value.copy(
+                        infoMessage = "Couldn't save the changes to \"${shown.title}\". Check the connection and try again."
+                    )
+                }
+                inFlightChanges.end(task.id)
+            }
+        }
+    }
+
     private fun nextCopyFailedMessage(task: Task) =
         "Marked done, but couldn't make the next \"${task.title}\". It won't come back on its own."
 
@@ -856,10 +896,14 @@ class PhoneCaptureViewModel(
         }
         viewModelScope.launch {
             taskSaves.withLock(task.id) {
-                val moved = tasksRepository.moveTaskToList(fromListId, task.id, toListId)
+                val moved = tasksRepository.moveTaskToListByUser(fromListId, task.id, toListId)
                 inFlightChanges.end(task.id)
                 moved.fold(
-                    onSuccess = { refreshTaskListsWithIndicator() },
+                    onSuccess = { movedTask ->
+                        // Keep the copy on screen carrying the flag, so a later notes rewrite does not drop it.
+                        showTask(task.id) { it.copy(notes = movedTask.notes, purchase = movedTask.purchase) }
+                        refreshTaskListsWithIndicator()
+                    },
                     onFailure = { error ->
                         // Back where it was, at the top of its old list.
                         _uiState.update { state ->

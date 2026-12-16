@@ -13,6 +13,7 @@ import com.example.todowallapp.data.repository.findPurchasesList
 import com.example.todowallapp.data.repository.CalendarRepository
 import com.example.todowallapp.data.repository.TasksRepository
 import com.example.todowallapp.data.repository.firstOccurrenceOnOrAfter
+import com.example.todowallapp.data.repository.moveTaskToListByUser
 import com.example.todowallapp.data.repository.toCalendarRrule
 import java.time.Duration
 import java.time.LocalDate
@@ -454,7 +455,7 @@ class VoiceCommandExecutor(
         val targetListId = options.resolveKnownListId(options.overrideListId)
             ?: options.resolveKnownListId(item.targetListId)
         if (targetListId != null && targetListId != ref.listId && ref.parentId == null) {
-            val moved = tasks.moveTaskToList(ref.listId, ref.id, targetListId)
+            val moved = tasks.moveTaskToListByUser(ref.listId, ref.id, targetListId)
                 .getOrElse { return VoiceOutcome.Failed(it) }
             taskId = moved.id.ifBlank { ref.id }
             listId = targetListId

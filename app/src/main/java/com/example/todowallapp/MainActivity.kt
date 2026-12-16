@@ -1200,6 +1200,7 @@ private fun PhoneModeContent(
                 )
             },
             onSetPurchaseOrdered = phoneViewModel::setPurchaseOrdered,
+            onUpdatePurchaseDetails = phoneViewModel::updatePurchaseDetails,
             onSetPurchasesBought = phoneViewModel::setPurchasesBought,
             onUndoCompletion = phoneViewModel::undoCompletion,
             onUndoDayPlan = phoneViewModel::undoDayPlan,

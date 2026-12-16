@@ -1,6 +1,8 @@
-# Purchase list (design, not built)
+# Purchase list
 
-Decisions from the design conversation on 16 Dec 2026. Nothing here is implemented yet. Items marked "assumed" were my recommendation and were not explicitly confirmed.
+Decisions from the design conversation on 16 Dec 2026. Items marked "assumed" were my recommendation and were not explicitly confirmed.
+
+**What is built (16 Dec 2026).** Everything in the app: the item model, voice capture, the wall folder, the phone page, the store trip with offline ticks, the day planner, and editing an item by hand (which sets the "manually set" flag). Each section below has a "Built" note. **Not built:** the nightly job and its log view, which wait on the access choice in "The nightly job" below, and parts suggestions. Nothing has been tried on the real wall tablet or phone yet; only unit tests, lint and a release build have run.
 
 ## What it is for
 
@@ -23,6 +25,8 @@ Google Tasks keeps a task in one list, has no tags, and allows subtasks one leve
 - The category, the need or wish mark, the state and the "processed" and "manually set" flags ride in the notes the same way, so wall and phone both see them with no new backend.
 - The project side looks the links up and shows "3 things to buy" on the linked task.
 
+Built: the fields are tags of the form `||KEY:value||`, the same scheme as priority and repeat rules (`TaskMetadata`, `data/model/Purchase.kt`): `||FOR:list:<listId>:<title>||` or `||FOR:task:<listId>:<taskId>:<title>||`, `||CAT:Hardware||`, `||KIND:wish||` (nothing for a need), `||STATE:ordered||`, `||QTY:2||`, `||PROCESSED:1||` and `||MANUAL:1||`. Bought is Google's own completed state, not a tag. The ids are what the app trusts; the title in a link is only for reading in Google's app. Every place that rewrites a task's notes carries these tags through. The Purchases list is the list titled "Purchases" (any case); the first voice purchase makes it if it is missing.
+
 ## Needs and wishes
 
 One list. Each item is marked need or wish. Wishes fold at the bottom and stay out of store trips unless opened.
@@ -30,6 +34,10 @@ One list. Each item is marked need or wish. Wishes fold at the bottom and stay o
 ## Categories
 
 Broad categories only, such as "Hardware" or "Groceries/Health", not individual stores. The category is set by the nightly job (below), and can be changed by hand.
+
+Built: every item on the Purchases page, open or bought, has "Edit" in its ⋮ menu on the phone. It opens a bottom sheet titled with the item's name, with need or wish, quantity (1 and up; 1 writes no quantity tag), category and project. The category is one chip per category already used anywhere on the list (as first spelled, sorted) plus None, and a box for a new one; typing a name that matches an existing one ignoring case and spaces takes the existing spelling. The project is None or one of the lists (never Purchases itself), then optionally one open top-level task in it, and the current choice reads "For Car repair" or "For Replace front pads (Car repair)". Save is the one filled button; Cancel or closing the sheet changes nothing. A save rewrites the item's notes tags only (`updatePurchaseDetails`), shows at once, and goes back with a message if Google refuses. Ordered and processed stay as they were.
+
+The "manually set" flag is set on a save when the category differs (ignoring case and spaces) or the link differs (by list id and task id, so a renamed project does not count). Changing only need or wish or the quantity does not set it, and the app never clears it. Nothing on screen shows the flag. Moving a task to another list in the app, from the "Move to list" item in the phone menu or by voice, also sets the flag, for any task and not only purchases, because the job may file ordinary tasks too. The flag is written to the moved task's notes after the move, and it is skipped when already set. If that write fails the move still stands, and the failure is only logged. A change made in Google's own Tasks app is still the job's to catch, from its log.
 
 Scope (assumed): one-off items only. Groceries can go on the list under their category, but there are no repeating staples.
 
@@ -42,7 +50,7 @@ Scope (assumed): one-off items only. Groceries can go on the list under their ca
 
 Built: a tonal "Store trip" button at the top of the Purchases page (not a second coral main action) opens a category choice, with Back returning to the Purchases page and no new tab. The choice has one row per category that has open needs, with a count, plus Everything. Categories are the free-text values, compared ignoring case and spaces and shown as first spelled. A trip shows "Unsorted" at the top (every open need with no category or not yet processed, so it is in every trip), then the chosen category's needs grouped by project under the link's current name ("For Car repair"), with "No project" last. Identical items in a group (same title ignoring case, spaces and punctuation, same category) become one row with the quantities added, a missing quantity counting as 1. The row also lists the items' specs, since merging can hide a different size. Ticking a merged row ticks every item in it, and it shows bought only when all of them are. Ordered items are not in the trip. Wishes are in a folded "Wishes" section at the bottom, grouped the same way. Items ticked during the trip stay in place, struck through, until the trip is left.
 
-Ticks work with no signal. Every purchase tick, on the Purchases page or in the trip, flips the row at once and is saved on the phone in a queue (`PurchaseTickQueue`, one entry per item, the latest tick wins). The queue is sent (`PurchaseTickFlusher`, one pass at a time) right after each tick, when the phone comes back online, when the app comes to the front, and at the start of each refresh before it fetches. A refresh keeps showing a queued tick instead of what Google returned, until the tick is sent. With no connection or a sign-in problem the tick stays queued and the pass stops. If the task was deleted elsewhere (404 or 410) the tick is dropped and one snackbar message says so. Any other error is counted, the tick is not retried for 30 seconds, and after 5 failed passes it is dropped with a snackbar message. A tick made while an earlier one on the same item is being sent is kept and sent next. A quiet line at the top of the Purchases page and the trip says "3 ticks waiting to send".
+Ticks work with no signal. Every purchase tick, on the Purchases page or in the trip, flips the row at once and is saved on the phone in a queue (`PurchaseTickQueue`, one entry per item, the latest tick wins). The queue is sent (`PurchaseTickFlusher`, one pass at a time) right after each tick, when the phone comes back online, when the app comes to the front, and alongside each refresh (the refresh does not wait for it). A refresh keeps showing a queued tick instead of what Google returned, until the tick is sent. With no connection or a sign-in problem the tick stays queued and the pass stops. If the task was deleted elsewhere (404 or 410) the tick is dropped and one snackbar message says so. Any other error is counted, the tick is not retried for 30 seconds, and after 5 failed passes it is dropped with a snackbar message. A tick made while an earlier one on the same item is being sent is kept and sent next. A quiet line at the top of the Purchases page and the trip says "3 ticks waiting to send".
 
 The Purchases list is saved after every good load (`PurchasesCache`, raw notes, so the purchase fields are read back the same way). When the phone opens with nothing loading, that saved list is shown with the queued ticks applied, so the trip works, with a quiet line such as "Offline. Showing the list from 14:05." The other lists are not saved, so Today says the lists could not be read.
 
@@ -60,6 +68,8 @@ Built: the Purchases list is always the last row in the Lists overview. Its page
 ## Capture: plain code, no Claude
 
 Hearing "buy", "pick up" or "order" files the item on the Purchases list straight away, with no category and no project link, marked unsorted. The draft shows where it is going so it can be changed. This works offline. It will sometimes misfile something like "buy Mom a gift"; that is accepted.
+
+Built (`capture/PurchaseCapture.kt`): the words count as a purchase when, after optional filler such as "I need to" or "please", they start with "buy", "pick up" or "order". The draft is made at once with no Claude call and no API key needed, titled with the item ("Buy 2 brake pads" becomes "Brake pads", quantity 2; a number word up to twelve works too). One item per capture: "and" is not split on. On the wall the draft card has a row "Goes to Purchases" that a click switches to "Goes to Home as a task", which saves the whole sentence as an ordinary task. On the phone, picking another list on the sheet does the same. Making the draft works offline, but saving it still needs a connection, like any voice save. A known quirk: "buy 5 gallon pail" reads as 5 of "Gallon pail".
 
 ## The nightly job
 
@@ -79,7 +89,15 @@ It applies everything automatically, including moves between lists. There is no 
 
 **Log.** One short entry per night ("filed 6, linked 4, moved 1: 'brake cleaner' from Inbox to Purchases"), reachable from phone settings, never shown on the wall. A wrong move should take one look to spot and one tap to put back.
 
-**Open question, to settle before building anything.** The Claude account has connectors for Calendar, Gmail and Drive but none seen for Google Tasks. The scheduled task needs either a Tasks connector or a small script on the PC with its own Google sign-in. Which is possible has not been checked.
+**How the job reaches Google Tasks (checked 16 Dec 2026, waiting on Graham's choice).** There is no Google Tasks connector in Claude's connector directory, so a scheduled task cannot reach Tasks through a connector. The routes:
+
+- **A small script on the PC, run by a scheduled task in the Claude desktop app (recommended).** The script does the plain Tasks calls (read lists, rewrite notes, move between lists, complete); Claude does the judgement. It needs its own one-time Google sign-in (a "Desktop app" OAuth client in the app's Google Cloud project, scope `https://www.googleapis.com/auth/tasks`). The project must be set to "In production" on the consent screen, because in "Testing" Google expires the sign-in after 7 days; for one person that means clicking past an "unverified app" warning once. Desktop scheduled tasks run only while the Claude app is open and the PC is awake. A run missed while the PC slept is made up once when it wakes, so a 2 am job may run at 9 am. If Google ever refuses the saved sign-in, the script has to ask for it again.
+- **A cloud scheduled task.** It runs with the PC off, but it would have to keep the long-lived Google sign-in in the cloud environment's settings, readable by anyone using that environment, and the network allow-list must be opened to Google. Workable, but the sign-in sits in the wrong place.
+- **A custom Tasks connector.** Running one's own connector server means hosting it publicly with its own sign-in. Too much for one person.
+
+Moving a task between lists is possible through the Tasks API (`tasks.move` with `destinationTasklist`). Where the log lives is not decided; it depends on the route.
+
+Sources: code.claude.com/docs/en/desktop-scheduled-tasks, code.claude.com/docs/en/routines, developers.google.com/identity/protocols/oauth2 (the 7-day expiry), developers.google.com/tasks/reference/rest/v1/tasks/move.
 
 ## Day planner
 

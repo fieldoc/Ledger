@@ -27,15 +27,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.PurchaseCount
+import com.example.todowallapp.data.model.PurchaseInfo
 import com.example.todowallapp.data.model.PurchaseKind
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskListWithTasks
@@ -48,10 +52,12 @@ import com.example.todowallapp.ui.components.EmptyState
 import com.example.todowallapp.ui.components.GroupDivider
 import com.example.todowallapp.ui.components.GroupedRow
 import com.example.todowallapp.ui.components.ListDot
+import com.example.todowallapp.ui.components.PhonePurchaseEditSheet
 import com.example.todowallapp.ui.components.PhoneTaskItem
 import com.example.todowallapp.ui.components.ScreenTitle
 import com.example.todowallapp.ui.components.taskDividerInset
 import com.example.todowallapp.ui.theme.Spacing
+import com.example.todowallapp.viewmodel.purchaseCategoryChoices
 
 private val ListDotSize = 10.dp
 private val ListRowMinHeight = 64.dp
@@ -118,6 +124,7 @@ fun PhoneListsScreen(
     taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     modifier: Modifier = Modifier,
     onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
+    onUpdatePurchaseDetails: (Task, PurchaseInfo) -> Unit = { _, _ -> },
     trip: TripSession = TripSession(),
     onTripChange: (TripSession) -> Unit = {},
     queuedTickCount: Int = 0,
@@ -149,12 +156,14 @@ fun PhoneListsScreen(
         } else if (openList != null) {
             ListPage(
                 list = openList,
+                allLists = taskLists,
                 purchaseCountsByTask = countsByTask,
                 onBack = onCloseList,
                 onTaskToggle = onTaskToggle,
                 onDeleteTask = onDeleteTask,
                 taskEdits = taskEdits,
                 onSetPurchaseOrdered = onSetPurchaseOrdered,
+                onUpdatePurchaseDetails = onUpdatePurchaseDetails,
                 onOpenTrip = { onTripChange(TripSession(open = true)) },
                 queuedTickCount = queuedTickCount,
                 cachedAtMillis = purchasesCachedAtMillis,
@@ -278,12 +287,14 @@ private fun ListRow(list: TaskListWithTasks, purchaseNote: String?, onClick: () 
 @Composable
 private fun ListPage(
     list: TaskListWithTasks,
+    allLists: List<TaskListWithTasks>,
     purchaseCountsByTask: Map<String, PurchaseCount>,
     onBack: () -> Unit,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
     taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     onSetPurchaseOrdered: (Task, Boolean) -> Unit,
+    onUpdatePurchaseDetails: (Task, PurchaseInfo) -> Unit,
     onOpenTrip: () -> Unit,
     queuedTickCount: Int,
     cachedAtMillis: Long?,
@@ -301,6 +312,12 @@ private fun ListPage(
     val openRows = split.first
     val wishRows = split.second
     val openCount = list.tasks.count { !it.isCompleted }
+    // The item whose edit sheet is open, looked up fresh each time so a refresh cannot leave a stale copy.
+    var editingId by remember { mutableStateOf<String?>(null) }
+    val editing = editingId?.let { id -> list.tasks.firstOrNull { it.id == id } }
+    val categoryChoices = remember(list.tasks, isPurchases) {
+        if (isPurchases) purchaseCategoryChoices(list.tasks) else emptyList()
+    }
 
     // One row, drawn the same way in every block of the page.
     @Composable
@@ -314,7 +331,21 @@ private fun ListPage(
             showNotes = showNotes,
             isPurchase = isPurchases,
             onSetPurchaseOrdered = if (isPurchases) onSetPurchaseOrdered else null,
+            onEditPurchase = if (isPurchases) ({ task -> editingId = task.id }) else null,
             linkedPurchaseLabel = purchaseCountsByTask[row.task.id]?.let(::purchaseLabel),
+        )
+    }
+
+    if (isPurchases && editing != null) {
+        PhonePurchaseEditSheet(
+            task = editing,
+            categoryChoices = categoryChoices,
+            lists = allLists,
+            onSave = { edited ->
+                onUpdatePurchaseDetails(editing, edited)
+                editingId = null
+            },
+            onCancel = { editingId = null },
         )
     }
 

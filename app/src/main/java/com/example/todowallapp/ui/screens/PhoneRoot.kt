@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.data.model.PurchaseInfo
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.ui.components.LocalSnackbar
 import com.example.todowallapp.ui.theme.Spacing
@@ -113,6 +114,7 @@ fun PhoneRoot(
     settingsContent: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
     onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
+    onUpdatePurchaseDetails: (Task, PurchaseInfo) -> Unit = { _, _ -> },
     onSetPurchasesBought: (List<Task>, Boolean) -> Unit = { _, _ -> },
 ) {
     var tab by rememberSaveable { mutableStateOf(PhoneTab.TODAY) }
@@ -324,6 +326,7 @@ fun PhoneRoot(
                                     onDeleteTask = onDeleteTask,
                                     taskEdits = taskEdits,
                                     onSetPurchaseOrdered = onSetPurchaseOrdered,
+                                    onUpdatePurchaseDetails = onUpdatePurchaseDetails,
                                     trip = trip,
                                     onTripChange = { trip = it },
                                     queuedTickCount = uiState.queuedTickCount,

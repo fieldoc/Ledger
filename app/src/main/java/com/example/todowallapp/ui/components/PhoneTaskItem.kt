@@ -95,7 +95,8 @@ internal fun taskDividerInset(depth: Int = 0): Dp = Spacing.xs + TaskTouchTarget
  *
  * A task in the Purchases list is drawn with [isPurchase]: its title carries the quantity (" × 2"), and
  * the supporting line gives its category, "Ordered" while it is ordered, then its spec. An open one also
- * gets "Mark ordered" or "Not ordered yet" at the top of the ⋮ menu, which calls [onSetPurchaseOrdered].
+ * gets "Mark ordered" or "Not ordered yet" in the ⋮ menu, which calls [onSetPurchaseOrdered]. Any purchase,
+ * open or bought, gets "Edit" at the top of it when [onEditPurchase] is given.
  * [linkedPurchaseLabel] (such as "2 things to buy") is a second quiet line for a task that purchases
  * are waiting on.
  */
@@ -113,6 +114,7 @@ fun PhoneTaskItem(
     edits: PhoneTaskEdits = PhoneTaskEdits.None,
     isPurchase: Boolean = false,
     onSetPurchaseOrdered: ((Task, Boolean) -> Unit)? = null,
+    onEditPurchase: ((Task) -> Unit)? = null,
     linkedPurchaseLabel: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -129,6 +131,8 @@ fun PhoneTaskItem(
     // A subtask stays with its parent, so only a top-level task can go to another list.
     val moveTargets = if (task.parentId == null) edits.otherListsFor(task) else emptyList()
     val menuActions = buildList {
+        // Any purchase, open or bought, can be edited by hand (need or wish, quantity, category, project).
+        if (isPurchase && onEditPurchase != null) add(MenuAction("Edit", Icons.Outlined.Edit) { onEditPurchase(task) })
         // An open purchase can be marked ordered (or not ordered yet) from the same menu.
         if (isPurchase && !task.isCompleted && onSetPurchaseOrdered != null) {
             val label = if (task.purchase.ordered) "Not ordered yet" else "Mark ordered"
