@@ -5,11 +5,16 @@ import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.capture.repository.createDayPlanClaudePrompt
+import com.example.todowallapp.data.model.PurchaseCount
+import com.example.todowallapp.data.model.PurchaseInfo
+import com.example.todowallapp.data.model.PurchaseKind
+import com.example.todowallapp.data.model.PurchaseLink
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -241,6 +246,81 @@ class SaveAndPlanTest {
         assertEquals("Errands", refs.first().listTitle)
         assertEquals("Home", refs[1].listTitle)
         assertFalse(refs.any { it.id == "done" || it.id == "sub" })
+    }
+
+    // ── Purchases and the planner ─────────────────────────────────────
+
+    private fun purchase(
+        id: String,
+        link: PurchaseLink?,
+        ordered: Boolean = false,
+        kind: PurchaseKind = PurchaseKind.NEED,
+        done: Boolean = false,
+        due: LocalDate? = null
+    ) = Task(
+        id = id,
+        title = "Item $id",
+        dueDate = due,
+        isCompleted = done,
+        purchase = PurchaseInfo(link = link, ordered = ordered, kind = kind)
+    )
+
+    private fun purchasesList(vararg items: Task) =
+        TaskListWithTasks(TaskList("purchases", "Purchases"), items.toList())
+
+    @Test
+    fun `the planner is never shown an item of the Purchases list`() {
+        val lists = listOf(
+            TaskListWithTasks(TaskList("car", "Car repair"), listOf(task("pads", today))),
+            purchasesList(
+                purchase("p1", PurchaseLink.ToTask("car", "pads", "Pads"), due = today),
+                purchase("p2", null, due = today)
+            )
+        )
+        val justSaved = listOf(ExistingTaskRef(id = "p3", title = "Wiper blades", listId = "purchases", dueDate = today))
+
+        val refs = dayPlanTaskRefs(lists, today, justSaved)
+
+        assertEquals(listOf("pads"), refs.map { it.id })
+    }
+
+    @Test
+    fun `a task waiting on parts carries the counts of its own links only`() {
+        val lists = listOf(
+            TaskListWithTasks(
+                TaskList("car", "Car repair"),
+                listOf(task("pads", today), task("mechanic", today))
+            ),
+            TaskListWithTasks(TaskList("home", "Home"), listOf(task("shelf", today), task("laundry", today))),
+            purchasesList(
+                purchase("a", PurchaseLink.ToTask("car", "pads", "Pads")),
+                purchase("b", PurchaseLink.ToTask("car", "pads", "Pads"), ordered = true),
+                purchase("c", PurchaseLink.ToList("car", "Car repair")),
+                purchase("d", PurchaseLink.ToTask("home", "shelf", "Shelf"), ordered = true),
+                purchase("e", PurchaseLink.ToTask("home", "laundry", "Laundry"), kind = PurchaseKind.WISH),
+                purchase("f", PurchaseLink.ToTask("home", "laundry", "Laundry"), done = true)
+            )
+        )
+
+        val refs = dayPlanTaskRefs(lists, today).associateBy { it.id }
+
+        assertEquals(PurchaseCount(toBuy = 1, ordered = 1), refs.getValue("pads").waitingOn)
+        assertEquals(PurchaseCount(toBuy = 0, ordered = 1), refs.getValue("shelf").waitingOn)
+        // A wish and a bought item hold nothing up.
+        assertNull(refs.getValue("laundry").waitingOn)
+    }
+
+    @Test
+    fun `a purchase linked to a whole list leaves that list's tasks unmarked`() {
+        val lists = listOf(
+            TaskListWithTasks(TaskList("car", "Car repair"), listOf(task("pads", today), task("mechanic", today))),
+            purchasesList(purchase("c", PurchaseLink.ToList("car", "Car repair")))
+        )
+
+        val refs = dayPlanTaskRefs(lists, today)
+
+        assertEquals(setOf("pads", "mechanic"), refs.map { it.id }.toSet())
+        assertTrue(refs.all { it.waitingOn == null })
     }
 
     // ── The planner prompt ────────────────────────────────────────────

@@ -5,6 +5,9 @@ import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.data.model.TaskListWithTasks
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.isPurchasesListTitle
+import com.example.todowallapp.data.model.purchaseCountsByTask
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -128,6 +131,11 @@ internal fun orderTasksForPlan(
 /**
  * The open top-level tasks handed to the day planner, ordered by [orderTasksForPlan] and capped
  * at [limit]. Used by both the wall and the phone.
+ *
+ * Nothing from the Purchases list is handed over: purchases are never scheduled one by one. A task
+ * that open purchases are linked to carries them in [ExistingTaskRef.waitingOn], so the planner can
+ * treat it as held up. Only a link to the task itself counts: a purchase linked to a whole list is
+ * for the project, and does not hold up every task in it.
  */
 fun dayPlanTaskRefs(
     lists: List<TaskListWithTasks>,
@@ -135,7 +143,8 @@ fun dayPlanTaskRefs(
     justSaved: List<ExistingTaskRef> = emptyList(),
     limit: Int = DAY_PLAN_TASK_LIMIT,
 ): List<ExistingTaskRef> {
-    val open = lists.flatMap { list ->
+    val byTask = purchaseCountsByTask(lists)
+    val open = lists.filterNot { it.taskList.isPurchasesList() }.flatMap { list ->
         list.tasks.filter { it.parentId == null && !it.isCompleted }.map { task ->
             ExistingTaskRef(
                 id = task.id,
@@ -145,11 +154,15 @@ fun dayPlanTaskRefs(
                 dueDate = task.dueDate,
                 priority = task.priority,
                 preferredTime = task.preferredTime,
-                recurrenceInfo = task.recurrenceRule?.toHumanReadable()
+                recurrenceInfo = task.recurrenceRule?.toHumanReadable(),
+                waitingOn = byTask[task.id]
             )
         }
     }
     val titleOfList = lists.associate { it.taskList.id to it.taskList.title }
-    val saved = justSaved.map { ref -> ref.copy(listTitle = ref.listTitle ?: titleOfList[ref.listId]) }
+    val purchasesListIds = lists.filter { it.taskList.isPurchasesList() }.mapTo(mutableSetOf()) { it.taskList.id }
+    val saved = justSaved
+        .filter { it.listId !in purchasesListIds && !isPurchasesListTitle(it.listTitle) }
+        .map { ref -> ref.copy(listTitle = ref.listTitle ?: titleOfList[ref.listId]) }
     return orderTasksForPlan(open, today, saved).take(limit)
 }

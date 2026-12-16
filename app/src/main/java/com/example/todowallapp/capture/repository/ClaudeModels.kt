@@ -2,6 +2,7 @@ package com.example.todowallapp.capture.repository
 
 import com.example.todowallapp.capture.PurchaseCapture
 import com.example.todowallapp.data.model.DayPlan
+import com.example.todowallapp.data.model.PurchaseCount
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskPriority
 import com.google.gson.JsonObject
@@ -101,7 +102,9 @@ data class ExistingTaskRef(
     val recurrenceInfo: String? = null,
     /** Set for a subtask: the id and title of the task it sits under. */
     val parentId: String? = null,
-    val parentTitle: String? = null
+    val parentTitle: String? = null,
+    /** Open purchases this task waits on (day planner only); null when none. */
+    val waitingOn: PurchaseCount? = null
 )
 
 /** How much Claude thinks before it answers. */

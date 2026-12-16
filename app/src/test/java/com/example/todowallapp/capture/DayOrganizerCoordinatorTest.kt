@@ -147,6 +147,29 @@ class DayOrganizerCoordinatorTest {
     }
 
     @Test
+    fun `the purchase block is in the first system prompt only and an adjustment keeps it unchanged`() = runBlocking {
+        val claude = FakeClaude(reply(null, true), reply(null, true))
+        val c = coordinator(claude)
+        c.generatePlan(
+            transcription = "plan my day",
+            scope = this,
+            listProvider = { emptyList() },
+            taskProvider = { emptyList() },
+            eventsProvider = { emptyList() },
+            purchaseContext = "Things to buy: Hardware 4."
+        )
+        c.awaitState<DayOrganizerState.PlanReady>()
+        c.adjustPlan("move it later")
+        c.awaitState<DayOrganizerState.PlanReady>()
+
+        assertEquals(2, claude.requests.size)
+        val first = claude.requests[0].get("system").toString()
+        assertTrue(first, first.contains("Things to buy: Hardware 4."))
+        assertEquals(first, claude.requests[1].get("system").toString())
+        claude.requests.forEach { assertEquals(1, Regex("Things to buy: Hardware 4\\.").findAll(it.toString()).count()) }
+    }
+
+    @Test
     fun `a clear request plans straight away`() = runBlocking {
         val claude = FakeClaude(reply(null, true))
         val c = coordinator(claude)
