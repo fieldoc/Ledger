@@ -596,4 +596,32 @@ class TaskListOpsTest {
         assertEquals(listOf("a"), ids(result))
         assertEquals(listOf("1"), result[0].tasks.map { it.id })
     }
+
+    @Test
+    fun `mergeFetchedLists reuses the wall's task object when the fetched one is equal`() {
+        val onWall = task("a", dueDate = today)
+        val changed = task("b", dueDate = today)
+        val local = listOf(list("L", onWall, changed))
+        val fetched = listOf(
+            FetchedList(
+                TaskList("L", "List L", noon),
+                listOf(onWall.copy(), changed.copy(title = "renamed"))
+            )
+        )
+        val merged = mergeFetchedLists(fetched, local).single().tasks
+        assertTrue(merged[0] === onWall)
+        assertEquals("renamed", merged[1].title)
+    }
+
+    @Test
+    fun `buildSyncedLists hands back the wall's own list when a sync changed nothing`() {
+        val local = listOf(
+            list("L", task("a", dueDate = today), task("b", dueDate = today.plusDays(1)))
+        )
+        val fetched = listOf(
+            FetchedList(local[0].taskList.copy(), local[0].tasks.map { it.copy() })
+        )
+        val built = buildSyncedLists(fetched, local, emptySet(), null, today)
+        assertTrue(built[0] === local[0])
+    }
 }

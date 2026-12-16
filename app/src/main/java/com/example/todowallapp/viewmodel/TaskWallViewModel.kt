@@ -70,6 +70,7 @@ import com.example.todowallapp.util.suspendRunCatching
 import com.example.todowallapp.voice.VoiceCaptureManager
 import com.example.todowallapp.voice.VoiceInputState
 import com.google.api.client.googleapis.json.GoogleJsonResponseException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -86,6 +87,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.time.DayOfWeek
@@ -631,24 +633,25 @@ class TaskWallViewModel(
         return result.fold(
             onSuccess = { taskLists ->
                 val fetch = fetchAllLists(taskLists)
-                // Everything from here to the state update runs without a suspension, so the
-                // wall cannot change between reading it and writing the merged lists.
-                val local = _uiState.value.allTaskLists
-                val protectedIds = inFlightChanges.protectedSince(changeMark)
-                val withLocalChanges = dropRemovedTasks(
-                    fresh = keepInFlightTasks(
-                        fresh = mergeFetchedLists(fetch.lists, local),
-                        local = local,
-                        inFlightIds = protectedIds
-                    ),
-                    local = local,
-                    protectedIds = protectedIds
-                )
-                val sortedTaskLists = keepReorderedLists(
-                    normalizeTaskLists(withLocalChanges, LocalDate.now()),
-                    local,
-                    protectedIds
-                )
+                // The merge and sort run off the main thread. They read the wall as it was at the
+                // start, so once back on Main the result is used only if the wall has not changed
+                // since; otherwise it is built again right here, with no suspension in between.
+                var local = _uiState.value.allTaskLists
+                var reorderingTaskId = _uiState.value.reorderModeTaskId
+                var protectedIds = inFlightChanges.protectedSince(changeMark)
+                val today = LocalDate.now()
+                var sortedTaskLists = withContext(Dispatchers.Default) {
+                    buildSyncedLists(fetch.lists, local, protectedIds, reorderingTaskId, today)
+                }
+                if (_uiState.value.allTaskLists !== local ||
+                    _uiState.value.reorderModeTaskId != reorderingTaskId ||
+                    inFlightChanges.protectedSince(changeMark) != protectedIds
+                ) {
+                    local = _uiState.value.allTaskLists
+                    reorderingTaskId = _uiState.value.reorderModeTaskId
+                    protectedIds = inFlightChanges.protectedSince(changeMark)
+                    sortedTaskLists = buildSyncedLists(fetch.lists, local, protectedIds, reorderingTaskId, today)
+                }
 
                 // The folder on screen now wins over the one read before the fetch started, so a
                 // sync that lands after he moved on does not point voice adds at the old folder.
@@ -727,35 +730,6 @@ class TaskWallViewModel(
             },
             failures = results.mapNotNull { (_, tasksResult) -> tasksResult.exceptionOrNull() }
         )
-    }
-
-    /**
-     * For a list whose order the user is changing (reorder mode open, or the move still saving or
-     * just saved), keeps the order it has on the wall instead of the sorted one.
-     */
-    private fun keepReorderedLists(
-        sorted: List<TaskListWithTasks>,
-        local: List<TaskListWithTasks>,
-        protectedIds: Set<String>
-    ): List<TaskListWithTasks> {
-        val reorderingTaskId = _uiState.value.reorderModeTaskId
-        val keepOrderIds = local.asSequence()
-            .filter { list ->
-                orderKey(list.taskList.id) in protectedIds ||
-                    (reorderingTaskId != null && list.tasks.any { it.id == reorderingTaskId })
-            }
-            .map { it.taskList.id }
-            .toSet()
-        if (keepOrderIds.isEmpty()) return sorted
-        val localById = local.associateBy { it.taskList.id }
-        return sorted.map { list ->
-            val localList = localById[list.taskList.id]
-            if (list.taskList.id in keepOrderIds && localList != null) {
-                list.copy(tasks = preserveLocalOrder(list.tasks, localList.tasks))
-            } else {
-                list
-            }
-        }
     }
 
     /**
@@ -2431,16 +2405,14 @@ class TaskWallViewModel(
         currentState: TaskWallUiState,
         normalizedTaskLists: List<TaskListWithTasks>
     ) {
-        val selectedTasks = normalizedTaskLists
-            .find { it.taskList.id == currentState.selectedTaskListId }
-            ?.tasks
-            .orEmpty()
-
-        _uiState.update {
-            currentState.copy(
+        _uiState.update { state ->
+            state.copy(
                 allTaskLists = normalizedTaskLists,
                 taskLists = normalizedTaskLists.map { it.taskList },
-                tasks = selectedTasks
+                tasks = normalizedTaskLists
+                    .find { it.taskList.id == state.selectedTaskListId }
+                    ?.tasks
+                    .orEmpty()
             )
         }
     }
