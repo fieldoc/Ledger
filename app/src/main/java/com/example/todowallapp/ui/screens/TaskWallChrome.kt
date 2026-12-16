@@ -41,8 +41,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
@@ -63,7 +63,7 @@ import java.time.temporal.ChronoUnit
 internal fun SyncIndicator() {
     val colors = LocalWallColors.current
     val transition = rememberInfiniteTransition(label = "syncPulse")
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = 0.4f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -83,7 +83,7 @@ internal fun SyncIndicator() {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .alpha(alpha)
+                .graphicsLayer { this.alpha = alpha.value }
                 .clip(CircleShape)
                 .background(colors.textSecondary)
         )
