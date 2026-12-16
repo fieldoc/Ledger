@@ -14,11 +14,12 @@ import java.time.format.DateTimeParseException
 
 /**
  * One picking session. [pollInterval] and [timeoutIn] are only sent while [mediaItemsSet] is
- * false, so both are null once the owner has finished picking.
+ * false, so both are null once the owner has finished picking. [pickerUri] stops working once the
+ * owner taps Done and may be left out of later replies, so only a new session must have it.
  */
 data class PickingSession(
     val id: String,
-    val pickerUri: String,
+    val pickerUri: String?,
     val pollInterval: Duration?,
     val timeoutIn: Duration?,
     val expireTime: Instant?,
@@ -69,11 +70,14 @@ internal fun parsePhotosTime(raw: String?): Instant? {
     }
 }
 
-/** Reads a PickingSession reply. Throws if the reply is not JSON or lacks an id or picker link. */
+/**
+ * Reads a PickingSession reply. Throws if the reply is not JSON or lacks an id. The picker link is
+ * optional here: a session the owner has finished with may come back without it.
+ */
 internal fun parsePickingSession(json: String): PickingSession {
     val obj = JsonParser.parseString(json).asJsonObject
     val id = obj.string("id") ?: throw IllegalArgumentException("Picking session has no id")
-    val pickerUri = obj.string("pickerUri") ?: throw IllegalArgumentException("Picking session has no pickerUri")
+    val pickerUri = obj.string("pickerUri")?.takeIf { it.isNotBlank() }
     val polling = obj.getAsJsonObjectOrNull("pollingConfig")
     return PickingSession(
         id = id,

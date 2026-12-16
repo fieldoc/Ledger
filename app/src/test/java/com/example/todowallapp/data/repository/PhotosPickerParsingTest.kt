@@ -77,14 +77,19 @@ class PhotosPickerParsingTest {
     }
 
     @Test
-    fun `a session without an id or picker link is rejected`() {
+    fun `a finished session without a picker link is still read`() {
+        // Google may leave the link out once the owner has tapped Done; the wall must not fail then.
+        val session = parsePickingSession("""{"id":"abc","mediaItemsSet":true}""")
+
+        assertEquals("abc", session.id)
+        assertNull(session.pickerUri)
+        assertTrue(session.mediaItemsSet)
+    }
+
+    @Test
+    fun `a session without an id is rejected`() {
         try {
             parsePickingSession("""{"pickerUri":"https://x/y"}""")
-            fail("expected an exception")
-        } catch (expected: IllegalArgumentException) {
-        }
-        try {
-            parsePickingSession("""{"id":"abc"}""")
             fail("expected an exception")
         } catch (expected: IllegalArgumentException) {
         }
