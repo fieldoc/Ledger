@@ -10,6 +10,7 @@ Since 2026-12-13 the tablet runs the minified release build, not a debug build. 
 - Release signing has its own Android OAuth client, "Ledger release", in the ToDoWall Cloud project (`todowall-480807`), with SHA-1 `A5:1E:E2:BF:72:4E:FB:F7:D6:53:F7:9A:72:04:BB:DE:ED:44:9C:C9`. "Android client 1" holds the debug key. Google allows only one SHA-1 per Android client, which is why there are two.
 - Installing a debug build over the release build, or the other way round, needs an uninstall first, because the signatures differ.
 - Run `tools/dexcheck` on every release APK before installing it (steps are in its README). Minified release builds have produced a class that Android refuses at launch (the 14 December 2026 crash, see `docs/review/verify-error.md`), and this offline check catches that kind of fault without a device.
+- A clean dexcheck is not enough on its own. On 15 December 2026 a build of `main` passed it and still crashed at launch: R8 9.5.29 wrote three different values into one register in the wall's task screen, a shape the check does not look for. R8 is now pinned to 9.5.39 in the top-level `build.gradle.kts`. After installing, always search `adb logcat -d` for `Verification failed` or `Rejecting class` and launch the app once. If a build is refused, reinstall the last good APK straight away so the wall stays up.
 
 ## Time zone
 
