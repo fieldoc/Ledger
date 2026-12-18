@@ -16,13 +16,15 @@ It needs Python 3 (no extra packages), the Claude desktop app open, and the PC a
 
 ## One-time setup
 
-1. In Google Cloud Console, open the project the Ledger app already uses. Go to APIs and Services, then Credentials, then Create credentials, then OAuth client ID. Choose "Desktop app" and give it any name. (The Google Tasks API is already turned on for the app.)
-2. Download the JSON file for that client and save it as `%USERPROFILE%\.ledger-nightly\client_secret.json`. Make the folder if it does not exist.
-3. On the OAuth consent screen, set the audience (publishing status) to "In production". If it stays in "Testing", Google ends the sign-in after 7 days and the job stops working.
-4. Sign in once: `python tools/nightly/ledger_tasks.py auth`. Your browser opens. Because the app is not verified, Google shows an "unverified app" warning; click Advanced, then continue, once. Say yes to the Tasks access. The script then saves a refresh token in `%USERPROFILE%\.ledger-nightly\token.json`.
+Done on 17 Dec 2026. To redo it on another PC or after the sign-in is lost:
+
+1. In Google Cloud Console, open Google Auth Platform's personal mode setup (console.cloud.google.com/auth/overview/personal). Let it create a new project, pick "Desktop app", leave "Use this client for an AI-powered agent" unticked, agree to the data policy and continue. Personal mode works only for your own account: no verification, no "unverified app" warning, and the sign-in does not expire after 7 days. (The app's own ToDoWall project stays in Testing; publishing it would need a public home page and privacy policy.) The project made on 17 Dec 2026 is "personal-mode-app" (id `round-pen-518102-b1`), with a client named "Ledger nightly job".
+2. In the dialog that shows the new client, click Download JSON before closing it, and save the file as `%USERPROFILE%\.ledger-nightly\client_secret.json`. Google shows the secret only once; if it is lost, add a new secret to the client.
+3. In that project, turn on the Google Tasks API (APIs and Services, Library, Google Tasks API, Enable).
+4. Sign in once: `python tools/nightly/ledger_tasks.py auth`. Your browser opens; pick your account and allow Tasks access. The script then saves a refresh token in `%USERPROFILE%\.ledger-nightly\token.json`.
 5. Take the first snapshot with `python tools/nightly/ledger_tasks.py snapshot --baseline`. This notes every task you have now as already seen, so the first night does not file years of old tasks. It changes nothing in Google. Open purchases that are not processed yet still show up as candidates.
 6. Check with `python tools/nightly/ledger_tasks.py status`.
-7. Make the scheduled task in the Claude desktop app, run from this repo's folder, with the instructions in `PROMPT.md`.
+7. Make the scheduled task in the Claude desktop app, run from this repo's folder, with the instructions in `PROMPT.md`. The one made on 17 Dec 2026 is "ledger-nightly-sorting", daily at 2 am (the app adds a few minutes), in Auto mode.
 
 If Google ever refuses the saved sign-in, the script exits with code 3 and says to run `auth` again.
 
