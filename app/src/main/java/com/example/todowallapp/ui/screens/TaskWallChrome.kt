@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.screens
 
+import androidx.compose.ui.graphics.CompositingStrategy
 import com.example.todowallapp.ui.theme.LocalWallColors
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -41,7 +42,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,17 +75,18 @@ internal fun SyncIndicator() {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(CircleShape)
-            .background(colors.textPrimary.copy(alpha = 0.06f))
+            .background(colors.textPrimary.copy(alpha = 0.06f), CircleShape)
             .border(1.dp, colors.borderColor, CircleShape)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .graphicsLayer { this.alpha = alpha.value }
-                .clip(CircleShape)
-                .background(colors.textSecondary)
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+                .background(colors.textSecondary, CircleShape)
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
@@ -189,8 +190,7 @@ private fun HeaderIconButton(
         modifier = Modifier
             .wallFocusGlow(focused = isFocused, cornerRadius = WallShapes.LargeCornerRadius.dp)
             .size(48.dp)
-            .clip(shape)
-            .background(backgroundColor)
+            .background(backgroundColor, shape)
             // Focused: the same 2 dp coral edge a focused task card gets, so the button reads as
             // the target from across the room in both themes.
             .border(
@@ -328,8 +328,7 @@ internal fun EmptyState(isAmbientMode: Boolean, onRefresh: () -> Unit, onStartVo
         Box(
             modifier = Modifier
                 .size(120.dp)
-                .clip(CircleShape)
-                .background(colors.surfaceCard.copy(alpha = 0.2f))
+                .background(colors.surfaceCard.copy(alpha = 0.2f), CircleShape)
                 .border(2.dp, colors.borderColor.copy(alpha = 0.1f), CircleShape),
             contentAlignment = Alignment.Center
         ) {

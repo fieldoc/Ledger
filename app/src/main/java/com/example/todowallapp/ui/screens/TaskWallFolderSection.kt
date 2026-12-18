@@ -23,7 +23,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,10 +51,18 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import com.example.todowallapp.ui.components.rememberRippleClipSource
+import com.example.todowallapp.ui.components.clipWhileRippling
+import com.example.todowallapp.ui.components.GlowOuterClip
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -82,9 +89,14 @@ import java.time.LocalDateTime
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-private val FolderSectionShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp * 2)
-private val FolderHeaderShape = RoundedCornerShape(WallShapes.LargeCornerRadius.dp)
-private val ProgressBarShape = RoundedCornerShape(1.dp)
+private val FolderSectionRadius = WallShapes.LargeCornerRadius.dp * 2
+private val FolderSectionShape = RoundedCornerShape(FolderSectionRadius)
+private val FolderHeaderRadius = WallShapes.LargeCornerRadius.dp
+private val FolderHeaderShape = RoundedCornerShape(FolderHeaderRadius)
+private val ProgressBarRadius = 1.dp
+
+/** The folder card as its header sees it: 12 dp in from each side, 8 dp down from the top. */
+private val FolderGlowClip = GlowOuterClip(left = 12.dp, top = 8.dp, right = 12.dp, cornerRadius = FolderSectionRadius)
 
 /** Folder bloom (design decision 4): about 300 ms ease-in-out, tasks fading rather than popping. */
 private const val FOLDER_BLOOM_MS = WallAnimations.MEDIUM
@@ -133,6 +145,7 @@ internal fun FolderSection(
     val listPurchaseLabel = remember(listPurchaseCount) { listPurchaseCount?.let(::purchaseLabel) }
     val colors = LocalWallColors.current
     val sectionShape = FolderSectionShape
+    val headerRippleClip = rememberRippleClipSource()
     val headerKey = remember(folderId) { folderHeaderKey(folderId) }
     // Only flips when focus lands on or leaves this header, so a detent inside the folder does not
     // recompose it.
@@ -197,8 +210,16 @@ internal fun FolderSection(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(sectionShape)
-            .drawBehind { drawRect(sectionBackground) }
+            // Drawn rounded rather than clipped. Nothing inside reaches the corners, and the
+            // header's glow is clipped to the same rounded box on its own (FolderGlowClip).
+            .drawBehind {
+                if (sectionBackground.alpha > 0f) {
+                    drawRoundRect(
+                        color = sectionBackground,
+                        cornerRadius = CornerRadius(minOf(FolderSectionRadius.toPx(), size.minDimension / 2f))
+                    )
+                }
+            }
             .then(
                 when {
                     isAmbientMode -> Modifier
@@ -221,26 +242,40 @@ internal fun FolderSection(
                         focused = isHeaderSelected && !isAmbientMode,
                         cornerRadius = WallShapes.LargeCornerRadius.dp,
                         // The folder card clips 8 dp above the header, so keep the halo inside it.
-                        spread = 10.dp
+                        spread = 10.dp,
+                        outerClip = FolderGlowClip
                     )
-                    .clip(FolderHeaderShape)
-                    .drawBehind { drawRect(headerFocusFill) }
+                    .clipWhileRippling(headerRippleClip, FolderHeaderShape)
+                    .drawBehind {
+                        if (headerFocusFill.alpha > 0f) {
+                            drawRoundRect(
+                                color = headerFocusFill,
+                                cornerRadius = CornerRadius(minOf(FolderHeaderRadius.toPx(), size.minDimension / 2f))
+                            )
+                        }
+                    }
                     // The 2 dp header border, drawn the way Modifier.border draws a simple rounded
                     // shape, but with the animated colour read in the draw phase.
                     .drawWithContent {
                         drawContent()
+                        val borderColor = headerFocusBorder.value
+                        if (borderColor.alpha <= 0f) return@drawWithContent
                         val strokeWidth = minOf(ceil(2.dp.toPx()), ceil(size.minDimension / 2f))
                         val half = strokeWidth / 2f
                         val radius = minOf(WallShapes.LargeCornerRadius.dp.toPx(), size.minDimension / 2f)
                         drawRoundRect(
-                            color = headerFocusBorder.value,
+                            color = borderColor,
                             topLeft = Offset(half, half),
                             size = Size(size.width - strokeWidth, size.height - strokeWidth),
                             cornerRadius = CornerRadius(maxOf(0f, radius - half)),
                             style = Stroke(strokeWidth)
                         )
                     }
-                    .clickable(onClick = onHeaderClick)
+                    .clickable(
+                        interactionSource = headerRippleClip,
+                        indication = LocalIndication.current,
+                        onClick = onHeaderClick
+                    )
                     .padding(horizontal = 16.dp, vertical = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -291,19 +326,30 @@ internal fun FolderSection(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .height(2.dp)
-                    .clip(ProgressBarShape)
-                    .background(colors.borderColor)
-            ) {
-                // Width read in the draw phase, so the fill animates without recomposing the folder.
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawBehind {
+                    .drawWithCache {
+                        // Drawn with rounded ends instead of a clip layer on a 2 dp strip.
+                        val radius = minOf(ProgressBarRadius.toPx(), size.minDimension / 2f)
+                        val barRounded = RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))
+                        val barPath = Path().apply { addRoundRect(barRounded) }
+                        var cachedFill = -1f
+                        var fillPath = barPath
+                        onDrawBehind {
+                            drawRoundRect(colors.borderColor, cornerRadius = CornerRadius(radius))
+                            // Width read in the draw phase, so the fill animates without recomposing the folder.
                             val fillWidth = (size.width * animatedProgress.value.coerceIn(0f, 1f)).roundToInt().toFloat()
-                            drawRect(progressColor, size = Size(fillWidth, size.height))
+                            if (fillWidth <= 0f) return@onDrawBehind
+                            if (fillWidth != cachedFill) {
+                                cachedFill = fillWidth
+                                fillPath = Path.combine(
+                                    PathOperation.Intersect,
+                                    Path().apply { addRect(Rect(0f, 0f, fillWidth, size.height)) },
+                                    barPath
+                                )
+                            }
+                            drawPath(fillPath, progressColor)
                         }
-                )
-            }
+                    }
+            )
 
             // Collapsed: the first task as one faded, cut-off line, so the folder says what is in it
             // without the encoder having to land on it.

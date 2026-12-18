@@ -6,6 +6,19 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.Interaction
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -169,7 +182,8 @@ internal class ColorEase(
 internal fun Modifier.wallFocusGlow(
     focused: Boolean,
     cornerRadius: Dp,
-    spread: Dp = FocusGlowSpread
+    spread: Dp = FocusGlowSpread,
+    outerClip: GlowOuterClip? = null
 ): Modifier {
     val colors = LocalWallColors.current
     val scope = rememberCoroutineScope()
@@ -182,7 +196,8 @@ internal fun Modifier.wallFocusGlow(
         peakAlpha = glowPeakAlpha(colors.isDark),
         cornerRadius = cornerRadius,
         spread = spread,
-        ownLayer = ease.needsLayer(target, 0f)
+        ownLayer = ease.needsLayer(target, 0f),
+        outerClip = outerClip
     )
 }
 
@@ -202,7 +217,8 @@ internal fun Modifier.wallFocusGlowFrom(
     peakAlpha: Float,
     cornerRadius: Dp,
     spread: Dp = FocusGlowSpread,
-    ownLayer: Boolean
+    ownLayer: Boolean,
+    outerClip: GlowOuterClip? = null
 ): Modifier = this
     .then(if (ownLayer) Modifier.graphicsLayer { } else Modifier)
     .drawWithCache {
@@ -210,23 +226,120 @@ internal fun Modifier.wallFocusGlowFrom(
         val ringWidth = spreadPx / FOCUS_GLOW_RINGS
         val baseRadius = cornerRadius.toPx()
         val ringStroke = Stroke(width = ringWidth)
-        onDrawBehind {
-            val progress = ease.value
-            if (progress <= 0f) return@onDrawBehind
-            for (ring in 0 until FOCUS_GLOW_RINGS) {
-                val outset = ringWidth * (ring + 0.5f)
-                val falloff = 1f - ring.toFloat() / FOCUS_GLOW_RINGS
-                val radius = baseRadius + outset
-                drawRoundRect(
-                    color = glowColor.copy(alpha = peakAlpha * progress * falloff * falloff),
-                    topLeft = Offset(-outset, -outset),
-                    size = Size(size.width + outset * 2f, size.height + outset * 2f),
-                    cornerRadius = CornerRadius(radius, radius),
-                    style = ringStroke
+        val outerClipPath = outerClip?.let {
+            Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = -it.left.toPx(),
+                        top = -it.top.toPx(),
+                        right = size.width + it.right.toPx(),
+                        bottom = size.height + GlowClipBottomReach,
+                        cornerRadius = CornerRadius(it.cornerRadius.toPx())
+                    )
                 )
             }
         }
+        onDrawBehind {
+            val progress = ease.value
+            if (progress <= 0f) return@onDrawBehind
+            if (outerClipPath != null) {
+                clipPath(outerClipPath) { drawGlowRings(progress, glowColor, peakAlpha, baseRadius, ringWidth, ringStroke) }
+            } else {
+                drawGlowRings(progress, glowColor, peakAlpha, baseRadius, ringWidth, ringStroke)
+            }
+        }
     }
+
+/**
+ * A rounded box a glow may not draw outside, for an item inside a clipped card (a folder header
+ * inside its folder). [left], [top] and [right] are how far the box reaches past the item. It
+ * has no bottom edge.
+ */
+internal class GlowOuterClip(val left: Dp, val top: Dp, val right: Dp, val cornerRadius: Dp)
+
+private const val GlowClipBottomReach = 4000f
+
+private fun DrawScope.drawGlowRings(
+    progress: Float,
+    glowColor: Color,
+    peakAlpha: Float,
+    baseRadius: Float,
+    ringWidth: Float,
+    ringStroke: Stroke
+) {
+    for (ring in 0 until FOCUS_GLOW_RINGS) {
+        val outset = ringWidth * (ring + 0.5f)
+        val falloff = 1f - ring.toFloat() / FOCUS_GLOW_RINGS
+        val radius = baseRadius + outset
+        drawRoundRect(
+            color = glowColor.copy(alpha = peakAlpha * progress * falloff * falloff),
+            topLeft = Offset(-outset, -outset),
+            size = Size(size.width + outset * 2f, size.height + outset * 2f),
+            cornerRadius = CornerRadius(radius, radius),
+            style = ringStroke
+        )
+    }
+}
+
+/**
+ * An interaction source that knows when a touch ripple (or a focus or hover layer) may be showing.
+ * A ripple is bounded to a square box, so a rounded item is clipped while it runs ([clipWhileRippling])
+ * and drawn with no clip layer the rest of the time. It stays active a little after release, for
+ * the ripple's fade-out. Pass it to the item's clickable as its interactionSource.
+ */
+@Stable
+internal class RippleClipSource(private val scope: CoroutineScope) : MutableInteractionSource {
+    private val delegate = MutableInteractionSource()
+    private var held = 0
+    private var fadeJob: Job? = null
+
+    var active by mutableStateOf(false)
+        private set
+
+    override val interactions: Flow<Interaction> get() = delegate.interactions
+
+    override suspend fun emit(interaction: Interaction) {
+        track(interaction)
+        delegate.emit(interaction)
+    }
+
+    override fun tryEmit(interaction: Interaction): Boolean {
+        track(interaction)
+        return delegate.tryEmit(interaction)
+    }
+
+    private fun track(interaction: Interaction) {
+        when (interaction) {
+            is PressInteraction.Press, is FocusInteraction.Focus, is HoverInteraction.Enter -> {
+                held++
+                fadeJob?.cancel()
+                active = true
+            }
+            is PressInteraction.Release, is PressInteraction.Cancel,
+            is FocusInteraction.Unfocus, is HoverInteraction.Exit -> {
+                held = (held - 1).coerceAtLeast(0)
+                if (held == 0) {
+                    fadeJob?.cancel()
+                    fadeJob = scope.launch {
+                        delay(RIPPLE_FADE_MS)
+                        active = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val RIPPLE_FADE_MS = 600L
+
+@Composable
+internal fun rememberRippleClipSource(): RippleClipSource {
+    val scope = rememberCoroutineScope()
+    return remember { RippleClipSource(scope) }
+}
+
+internal fun Modifier.clipWhileRippling(source: RippleClipSource, shape: Shape): Modifier =
+    if (source.active) clip(shape) else this
 
 /**
  * Focus treatment for a header pill (the Tasks/Calendar switcher, the calendar view switcher):
@@ -276,6 +389,7 @@ internal fun TaskStatusIndicator(
     isSelected: Boolean,
     subtaskProgress: SubtaskProgress?,
     checkmarkAlpha: () -> Float = ConstantOne,
+    checkmarkLayer: Boolean = true,
     ringSize: Dp = 36.dp,
     innerSize: Dp = 28.dp,
     checkmarkSize: Dp = 20.dp
@@ -367,10 +481,14 @@ internal fun TaskStatusIndicator(
                     tint = colors.textSecondary,
                     modifier = Modifier
                         .size(checkmarkSize)
-                        .graphicsLayer {
-                            alpha = checkmarkAlpha()
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                        }
+                        .then(
+                            if (checkmarkLayer) {
+                                Modifier.graphicsLayer {
+                                    alpha = checkmarkAlpha()
+                                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                                }
+                            } else Modifier
+                        )
                 )
             }
         }
