@@ -1,7 +1,6 @@
 package com.example.todowallapp.ui.components
 
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -77,7 +76,7 @@ fun PageIndicator(
                 label = "pageIndicatorColor"
             )
 
-            val rippleClip = rememberRippleClipSource()
+            val ripple = rememberRoundedRipple(CircleShape)
             Box(
                 modifier = Modifier
                     .layout { measurable, _ ->
@@ -86,7 +85,6 @@ fun PageIndicator(
                         val placeable = measurable.measure(Constraints.fixed(width, height))
                         layout(width, height) { placeable.place(0, 0) }
                     }
-                    .clipWhileRippling(rippleClip, CircleShape)
                     .drawBehind {
                         // The fade is folded into the colour, so no offscreen layer is needed.
                         val colour = pillColor.value
@@ -99,8 +97,8 @@ fun PageIndicator(
                         contentDescription = "Page ${index + 1} of $pageCount"
                     }
                     .clickable(
-                        interactionSource = rippleClip,
-                        indication = LocalIndication.current,
+                        interactionSource = null,
+                        indication = ripple,
                         role = Role.Button
                     ) {
                         if (!isSelected) onPageSelected(index)

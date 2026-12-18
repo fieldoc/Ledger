@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.components
 
+import androidx.compose.ui.graphics.drawscope.clipRect
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.urgencyColor
 
@@ -67,8 +68,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -103,14 +102,6 @@ import kotlinx.coroutines.flow.first
 
 private val BadgeTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private val CardShape = RoundedCornerShape(WallShapes.CardCornerRadius.dp)
-
-/** The part of [rect] inside [rounded], for drawing a strip that follows a card's rounded corner. */
-private fun roundedIntersection(rect: Rect, rounded: RoundRect): Path =
-    Path.combine(
-        PathOperation.Intersect,
-        Path().apply { addRect(rect) },
-        Path().apply { addRoundRect(rounded) }
-    )
 private val EmptyScheduledIds: Set<String> = emptySet()
 private const val PROMOTE_THRESHOLD = 0.4375f
 
@@ -369,10 +360,17 @@ private fun TaskItemContent(
     // A completed row's checkmark is at full alpha at rest, so it needs its alpha layer only while
     // the completion ease runs.
     val checkmarkLayer = eases.completion.needsLayer(completionTarget, 0.5f)
+    // While the card's own colours ease (focus, ambient dimming, urgency), a plain layer keeps
+    // their redraws from re-recording the whole folder column. The glow layer covers it when it is
+    // there. Nothing is composited differently, so it can come and go freely.
+    val cardEaseLayer = !glowLayer && (
+        !eases.cardBackground.settled || !eases.borderColor.settled ||
+            !eases.urgencyAlpha.settled || !eases.urgencyColor.settled
+        )
+    val cardRipple = rememberRoundedRipple(cardShape)
 
     // --- Completion ripple ---
     val ripple = remember { RippleState() }
-    val rippleClip = rememberRippleClipSource()
     if (task.isCompleted) {
         LaunchedEffect(Unit) {
             ripple.progress = 0f
@@ -466,11 +464,11 @@ private fun TaskItemContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     // The card's corners are drawn rounded (fill, edge, rim gloss, urgency bar), so
-                    // no clip layer is needed at rest. One is added only while a touch ripple runs.
-                    .clipWhileRippling(rippleClip, cardShape)
+                    // no clip layer is needed at rest. The ripple is clipped only while it runs.
+                    .then(if (cardEaseLayer) Modifier.graphicsLayer { } else Modifier)
                     .combinedClickable(
-                        interactionSource = rippleClip,
-                        indication = LocalIndication.current,
+                        interactionSource = null,
+                        indication = cardRipple,
                         role = Role.Checkbox,
                         onClickLabel = if (task.isCompleted) "Mark task as incomplete" else "Mark task as complete",
                         onClick = onClick,
@@ -521,10 +519,6 @@ private fun TaskItemContent(
                             .drawWithCache {
                                 // The strip follows the card's rounded top corners, as the clip did.
                                 val radius = WallShapes.CardCornerRadius.dp.toPx()
-                                val glossPath = roundedIntersection(
-                                    Rect(0f, 0f, size.width, size.height),
-                                    RoundRect(0f, 0f, size.width, size.height + radius * 2f, CornerRadius(radius))
-                                )
                                 var cachedMiddle = Color.Unspecified
                                 var cachedBrush: Brush? = null
                                 onDrawBehind {
@@ -543,7 +537,15 @@ private fun TaskItemContent(
                                         cachedBrush = brush
                                         cachedMiddle = middle
                                     }
-                                    drawPath(glossPath, brush)
+                                    // A rounded box taller than the strip, cut to the strip: the
+                                    // card's rounded top corners without a path.
+                                    clipRect(bottom = size.height) {
+                                        drawRoundRect(
+                                            brush = brush,
+                                            size = Size(size.width, size.height + radius * 2f),
+                                            cornerRadius = CornerRadius(radius)
+                                        )
+                                    }
                                 }
                             }
                     )
@@ -558,10 +560,6 @@ private fun TaskItemContent(
                         .drawWithCache {
                             // The bar follows the card's rounded left corners, as the clip did.
                             val radius = min(WallShapes.CardCornerRadius.dp.toPx(), size.height / 2f)
-                            val barPath = roundedIntersection(
-                                Rect(0f, 0f, size.width, size.height),
-                                RoundRect(0f, 0f, size.width + radius * 2f, size.height, CornerRadius(radius))
-                            )
                             var cachedColor = Color.Unspecified
                             var cachedBrush: Brush? = null
                             onDrawBehind {
@@ -578,7 +576,14 @@ private fun TaskItemContent(
                                     cachedBrush = brush
                                     cachedColor = barColor
                                 }
-                                drawPath(barPath, brush, alpha = barAlpha)
+                                clipRect(right = size.width) {
+                                    drawRoundRect(
+                                        brush = brush,
+                                        size = Size(size.width + radius * 2f, size.height),
+                                        cornerRadius = CornerRadius(radius),
+                                        alpha = barAlpha
+                                    )
+                                }
                             }
                         }
                 )
@@ -844,15 +849,14 @@ private fun ScheduledCalendarBadge(
         formatScheduledLabel(scheduledStartTime)
     }
 
-    val rippleClip = rememberRippleClipSource()
+    val ripple = rememberRoundedRipple(shape)
     Box(
         modifier = Modifier
-            .clipWhileRippling(rippleClip, shape)
             .then(
                 if (onClick != null) {
                     Modifier.clickable(
-                        interactionSource = rippleClip,
-                        indication = LocalIndication.current,
+                        interactionSource = null,
+                        indication = ripple,
                         role = Role.Button,
                         onClickLabel = "Open scheduled time",
                         onClick = onClick

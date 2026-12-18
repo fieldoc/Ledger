@@ -8,17 +8,23 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
-import androidx.compose.foundation.interaction.Interaction
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -282,64 +288,95 @@ private fun DrawScope.drawGlowRings(
 }
 
 /**
- * An interaction source that knows when a touch ripple (or a focus or hover layer) may be showing.
- * A ripple is bounded to a square box, so a rounded item is clipped while it runs ([clipWhileRippling])
- * and drawn with no clip layer the rest of the time. It stays active a little after release, for
- * the ripple's fade-out. Pass it to the item's clickable as its interactionSource.
+ * The platform ripple, clipped to [shape] while a touch, focus or hover layer is showing. A ripple
+ * is bounded to a square box, so a rounded item needs the clip, but only while the ripple runs:
+ * the rest of the time the item is drawn with no clip. It stays clipped a little after release,
+ * for the ripple's fade-out. Pass it as `indication` with a null interactionSource, so the
+ * clickable still builds it lazily on the first touch.
  */
-@Stable
-internal class RippleClipSource(private val scope: CoroutineScope) : MutableInteractionSource {
-    private val delegate = MutableInteractionSource()
+@Composable
+internal fun rememberRoundedRipple(shape: Shape): Indication {
+    val base = LocalIndication.current
+    return remember(base, shape) {
+        if (base is IndicationNodeFactory) RoundedRippleIndication(base, shape) else base
+    }
+}
+
+private class RoundedRippleIndication(
+    private val base: IndicationNodeFactory,
+    private val shape: Shape
+) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        RoundedRippleNode(base.create(interactionSource), interactionSource, shape)
+
+    override fun equals(other: Any?): Boolean =
+        other is RoundedRippleIndication && other.base == base && other.shape == shape
+
+    override fun hashCode(): Int = 31 * base.hashCode() + shape.hashCode()
+}
+
+// Delegates to the ripple node. This node sits ahead of it in the draw chain, so while it is
+// active the ripple and the card content under it are drawn inside the clip.
+private class RoundedRippleNode(
+    rippleNode: DelegatableNode,
+    private val interactionSource: InteractionSource,
+    private val shape: Shape
+) : DelegatingNode(), DrawModifierNode {
     private var held = 0
+    private var clipping = false
     private var fadeJob: Job? = null
 
-    var active by mutableStateOf(false)
-        private set
-
-    override val interactions: Flow<Interaction> get() = delegate.interactions
-
-    override suspend fun emit(interaction: Interaction) {
-        track(interaction)
-        delegate.emit(interaction)
+    init {
+        delegate(rippleNode)
     }
 
-    override fun tryEmit(interaction: Interaction): Boolean {
-        track(interaction)
-        return delegate.tryEmit(interaction)
-    }
-
-    private fun track(interaction: Interaction) {
-        when (interaction) {
-            is PressInteraction.Press, is FocusInteraction.Focus, is HoverInteraction.Enter -> {
-                held++
-                fadeJob?.cancel()
-                active = true
-            }
-            is PressInteraction.Release, is PressInteraction.Cancel,
-            is FocusInteraction.Unfocus, is HoverInteraction.Exit -> {
-                held = (held - 1).coerceAtLeast(0)
-                if (held == 0) {
-                    fadeJob?.cancel()
-                    fadeJob = scope.launch {
-                        delay(RIPPLE_FADE_MS)
-                        active = false
+    override fun onAttach() {
+        coroutineScope.launch {
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press, is FocusInteraction.Focus, is HoverInteraction.Enter -> {
+                        held++
+                        fadeJob?.cancel()
+                        setClipping(true)
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel,
+                    is FocusInteraction.Unfocus, is HoverInteraction.Exit -> {
+                        held = (held - 1).coerceAtLeast(0)
+                        if (held == 0) {
+                            fadeJob?.cancel()
+                            fadeJob = launch {
+                                delay(RIPPLE_FADE_MS)
+                                setClipping(false)
+                            }
+                        }
                     }
                 }
             }
         }
     }
+
+    private fun setClipping(value: Boolean) {
+        if (clipping == value) return
+        clipping = value
+        invalidateDraw()
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (!clipping) {
+            drawContent()
+            return
+        }
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val path = when (outline) {
+            is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+            is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+            is Outline.Generic -> outline.path
+        }
+        clipPath(path) { this@draw.drawContent() }
+    }
 }
 
 private const val RIPPLE_FADE_MS = 600L
-
-@Composable
-internal fun rememberRippleClipSource(): RippleClipSource {
-    val scope = rememberCoroutineScope()
-    return remember { RippleClipSource(scope) }
-}
-
-internal fun Modifier.clipWhileRippling(source: RippleClipSource, shape: Shape): Modifier =
-    if (source.active) clip(shape) else this
 
 /**
  * Focus treatment for a header pill (the Tasks/Calendar switcher, the calendar view switcher):

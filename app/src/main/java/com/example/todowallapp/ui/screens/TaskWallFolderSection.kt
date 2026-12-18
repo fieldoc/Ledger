@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.ui.components.rememberRoundedRipple
+import androidx.compose.ui.graphics.drawscope.clipRect
 import com.example.todowallapp.ui.theme.LocalWallColors
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -54,15 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
-import com.example.todowallapp.ui.components.rememberRippleClipSource
-import com.example.todowallapp.ui.components.clipWhileRippling
 import com.example.todowallapp.ui.components.GlowOuterClip
-import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -96,7 +90,14 @@ private val FolderHeaderShape = RoundedCornerShape(FolderHeaderRadius)
 private val ProgressBarRadius = 1.dp
 
 /** The folder card as its header sees it: 12 dp in from each side, 8 dp down from the top. */
-private val FolderGlowClip = GlowOuterClip(left = 12.dp, top = 8.dp, right = 12.dp, cornerRadius = FolderSectionRadius)
+private val FolderPaddingHorizontal = 12.dp
+private val FolderPaddingVertical = 8.dp
+private val FolderGlowClip = GlowOuterClip(
+    left = FolderPaddingHorizontal,
+    top = FolderPaddingVertical,
+    right = FolderPaddingHorizontal,
+    cornerRadius = FolderSectionRadius
+)
 
 /** Folder bloom (design decision 4): about 300 ms ease-in-out, tasks fading rather than popping. */
 private const val FOLDER_BLOOM_MS = WallAnimations.MEDIUM
@@ -145,7 +146,7 @@ internal fun FolderSection(
     val listPurchaseLabel = remember(listPurchaseCount) { listPurchaseCount?.let(::purchaseLabel) }
     val colors = LocalWallColors.current
     val sectionShape = FolderSectionShape
-    val headerRippleClip = rememberRippleClipSource()
+    val headerRipple = rememberRoundedRipple(FolderHeaderShape)
     val headerKey = remember(folderId) { folderHeaderKey(folderId) }
     // Only flips when focus lands on or leaves this header, so a detent inside the folder does not
     // recompose it.
@@ -232,7 +233,7 @@ internal fun FolderSection(
                 }
             )
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = FolderPaddingHorizontal, vertical = FolderPaddingVertical)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -245,7 +246,6 @@ internal fun FolderSection(
                         spread = 10.dp,
                         outerClip = FolderGlowClip
                     )
-                    .clipWhileRippling(headerRippleClip, FolderHeaderShape)
                     .drawBehind {
                         if (headerFocusFill.alpha > 0f) {
                             drawRoundRect(
@@ -272,8 +272,8 @@ internal fun FolderSection(
                         )
                     }
                     .clickable(
-                        interactionSource = headerRippleClip,
-                        indication = LocalIndication.current,
+                        interactionSource = null,
+                        indication = headerRipple,
                         onClick = onHeaderClick
                     )
                     .padding(horizontal = 16.dp, vertical = 20.dp),
@@ -326,27 +326,14 @@ internal fun FolderSection(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .height(2.dp)
-                    .drawWithCache {
+                    .drawBehind {
                         // Drawn with rounded ends instead of a clip layer on a 2 dp strip.
-                        val radius = minOf(ProgressBarRadius.toPx(), size.minDimension / 2f)
-                        val barRounded = RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))
-                        val barPath = Path().apply { addRoundRect(barRounded) }
-                        var cachedFill = -1f
-                        var fillPath = barPath
-                        onDrawBehind {
-                            drawRoundRect(colors.borderColor, cornerRadius = CornerRadius(radius))
-                            // Width read in the draw phase, so the fill animates without recomposing the folder.
-                            val fillWidth = (size.width * animatedProgress.value.coerceIn(0f, 1f)).roundToInt().toFloat()
-                            if (fillWidth <= 0f) return@onDrawBehind
-                            if (fillWidth != cachedFill) {
-                                cachedFill = fillWidth
-                                fillPath = Path.combine(
-                                    PathOperation.Intersect,
-                                    Path().apply { addRect(Rect(0f, 0f, fillWidth, size.height)) },
-                                    barPath
-                                )
-                            }
-                            drawPath(fillPath, progressColor)
+                        val radius = CornerRadius(minOf(ProgressBarRadius.toPx(), size.minDimension / 2f))
+                        drawRoundRect(colors.borderColor, cornerRadius = radius)
+                        // Width read in the draw phase, so the fill animates without recomposing the folder.
+                        val fillWidth = (size.width * animatedProgress.value.coerceIn(0f, 1f)).roundToInt().toFloat()
+                        if (fillWidth > 0f) {
+                            clipRect(right = fillWidth) { drawRoundRect(progressColor, cornerRadius = radius) }
                         }
                     }
             )
@@ -600,7 +587,8 @@ private fun Modifier.driftPlacement(): Modifier = composed {
                 scope.launch { anim.animateTo(target, tween(DRIFT_MS, easing = FocusGlowEasing)) }
             }
             val shift = anim.value - target
-            placeable.place(shift.x, shift.y)
+            // On a layer, so a drifting row moves a layer offset rather than re-recording the column.
+            if (shift == IntOffset.Zero) placeable.place(0, 0) else placeable.placeWithLayer(shift.x, shift.y)
         }
     }
 }
