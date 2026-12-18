@@ -2989,108 +2989,20 @@
   {
    "command": "solid.cylinder",
    "params": {
-    "name": "PK PlateHole1",
-    "base": [
-     174.0,
-     4.675,
-     -25.900000000000002
-    ],
-    "axis": [
-     0,
-     0,
-     1
-    ],
-    "radius": "1.7",
-    "height": "5.0",
-    "operation": "cut",
-    "targets": [
-     "Back plate"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "PK PlateCbore1",
-    "base": [
-     174.0,
-     4.675,
-     -25.900000000000002
-    ],
-    "axis": [
-     0,
-     0,
-     1
-    ],
-    "radius": "3.1",
-    "height": "2.4",
-    "operation": "cut",
-    "targets": [
-     "Back plate"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "PK PlateHole2",
-    "base": [
-     143.0,
-     4.675,
-     -25.900000000000002
-    ],
-    "axis": [
-     0,
-     0,
-     1
-    ],
-    "radius": "1.7",
-    "height": "5.0",
-    "operation": "cut",
-    "targets": [
-     "Back plate"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "PK PlateCbore2",
-    "base": [
-     143.0,
-     4.675,
-     -25.900000000000002
-    ],
-    "axis": [
-     0,
-     0,
-     1
-    ],
-    "radius": "3.1",
-    "height": "2.4",
-    "operation": "cut",
-    "targets": [
-     "Back plate"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "PK PlateHole3",
+    "name": "PK GuidePin1",
     "base": [
      158.5,
-     20.175,
-     -25.900000000000002
+     21.175,
+     -21.05
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "1.7",
-    "height": "5.0",
-    "operation": "cut",
+    "radius": "2",
+    "height": "8.55",
+    "operation": "join",
     "targets": [
      "Back plate"
     ]
@@ -3099,19 +3011,37 @@
   {
    "command": "solid.cylinder",
    "params": {
-    "name": "PK PlateCbore3",
+    "name": "PK GuidePin2",
     "base": [
      158.5,
-     20.175,
-     -25.900000000000002
+     -11.825,
+     -21.05
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "3.1",
-    "height": "2.4",
+    "radius": "2",
+    "height": "8.55",
+    "operation": "join",
+    "targets": [
+     "Back plate"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PK SwitchPocket",
+    "corner": [
+     155.35,
+     1.525,
+     -25.1
+    ],
+    "length": "6.3",
+    "width": "6.3",
+    "height": "4.2",
     "operation": "cut",
     "targets": [
      "Back plate"
@@ -3119,21 +3049,17 @@
    }
   },
   {
-   "command": "solid.cylinder",
+   "command": "solid.box",
    "params": {
-    "name": "PK PlateHole4",
-    "base": [
-     158.5,
-     -10.825,
-     -25.900000000000002
+    "name": "PK SwitchWireA",
+    "corner": [
+     151.5,
+     3.675,
+     -22.6
     ],
-    "axis": [
-     0,
-     0,
-     1
-    ],
-    "radius": "1.7",
-    "height": "5.0",
+    "length": "4",
+    "width": "2",
+    "height": "1.7",
     "operation": "cut",
     "targets": [
      "Back plate"
@@ -3141,21 +3067,17 @@
    }
   },
   {
-   "command": "solid.cylinder",
+   "command": "solid.box",
    "params": {
-    "name": "PK PlateCbore4",
-    "base": [
-     158.5,
-     -10.825,
-     -25.900000000000002
+    "name": "PK SwitchWireB",
+    "corner": [
+     151.5,
+     3.675,
+     -22.6
     ],
-    "axis": [
-     0,
-     0,
-     1
-    ],
-    "radius": "3.1",
-    "height": "2.4",
+    "length": "2",
+    "width": "22.5",
+    "height": "1.7",
     "operation": "cut",
     "targets": [
      "Back plate"
@@ -3409,15 +3331,15 @@
     "base": [
      158.5,
      4.675,
-     -21.0
+     -20.7
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "19.5",
-    "height": "14.6",
+    "radius": "20.5",
+    "height": "15.3",
     "operation": "new",
     "body_name": "Knob housing"
    }
@@ -3429,7 +3351,7 @@
     "base": [
      158.5,
      4.675,
-     -6.4
+     -5.4
     ],
     "axis": [
      0,
@@ -3437,7 +3359,7 @@
      1
     ],
     "radius": "7.5",
-    "height": "8.9",
+    "height": "8.4",
     "operation": "join",
     "targets": [
      "Knob housing"
@@ -3451,12 +3373,30 @@
     "body": "Knob housing",
     "edges": [
      [
-      178.0,
+      138.0,
       4.675,
-      -6.4
+      -5.4
      ]
     ],
     "distance": "1.0"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PK HousingFlat",
+    "corner": [
+     178.0,
+     -20.325,
+     -21.5
+    ],
+    "length": "5",
+    "width": "50",
+    "height": "17",
+    "operation": "cut",
+    "targets": [
+     "Knob housing"
+    ]
    }
   },
   {
@@ -3474,7 +3414,7 @@
      1
     ],
     "radius": "5.05",
-    "height": "3.6",
+    "height": "4.2",
     "operation": "cut",
     "targets": [
      "Knob housing"
@@ -3532,7 +3472,7 @@
     "base": [
      158.5,
      4.675,
-     -19.4
+     -19.1
     ],
     "axis": [
      0,
@@ -3540,7 +3480,7 @@
      1
     ],
     "radius": "6.5",
-    "height": "9.5",
+    "height": "9.2",
     "operation": "cut",
     "targets": [
      "Knob housing"
@@ -3554,7 +3494,7 @@
     "corner": [
      146.75,
      -7.075,
-     -21.1
+     -20.8
     ],
     "length": "23.5",
     "width": "23.5",
@@ -3572,10 +3512,10 @@
     "corner": [
      150.0,
      15.5,
-     -21.1
+     -20.8
     ],
-    "length": "4.0",
-    "width": "10.0",
+    "length": "4",
+    "width": "12",
     "height": "4.1",
     "operation": "cut",
     "targets": [
@@ -3590,10 +3530,10 @@
     "corner": [
      163.5,
      3.175,
-     1.5
+     2.0
     ],
     "length": "2.6",
-    "width": "3.0",
+    "width": "3",
     "height": "1.1",
     "operation": "cut",
     "targets": [
@@ -3608,10 +3548,10 @@
     "corner": [
      150.9,
      3.175,
-     1.5
+     2.0
     ],
     "length": "2.6",
-    "width": "3.0",
+    "width": "3",
     "height": "1.1",
     "operation": "cut",
     "targets": [
@@ -3626,7 +3566,7 @@
     "base": [
      164.5,
      4.675,
-     -11.7
+     -11.65
     ],
     "axis": [
      1,
@@ -3634,7 +3574,7 @@
      0
     ],
     "radius": "1.6",
-    "height": "14.0",
+    "height": "16",
     "operation": "cut",
     "targets": [
      "Knob housing"
@@ -3644,63 +3584,19 @@
   {
    "command": "solid.cylinder",
    "params": {
-    "name": "PK Insert1",
-    "base": [
-     174.0,
-     4.675,
-     -21.1
-    ],
-    "axis": [
-     0,
-     0,
-     1
-    ],
-    "radius": "2.0",
-    "height": "5.8",
-    "operation": "cut",
-    "targets": [
-     "Knob housing"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "PK Insert2",
-    "base": [
-     143.0,
-     4.675,
-     -21.1
-    ],
-    "axis": [
-     0,
-     0,
-     1
-    ],
-    "radius": "2.0",
-    "height": "5.8",
-    "operation": "cut",
-    "targets": [
-     "Knob housing"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "PK Insert3",
+    "name": "PK GuideHole1",
     "base": [
      158.5,
-     20.175,
-     -21.1
+     21.175,
+     -20.8
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "2.0",
-    "height": "5.8",
+    "radius": "2.15",
+    "height": "9.8",
     "operation": "cut",
     "targets": [
      "Knob housing"
@@ -3710,19 +3606,63 @@
   {
    "command": "solid.cylinder",
    "params": {
-    "name": "PK Insert4",
+    "name": "PK SpringPocket1",
     "base": [
      158.5,
-     -10.825,
-     -21.1
+     21.175,
+     -20.8
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "2.0",
-    "height": "5.8",
+    "radius": "3.25",
+    "height": "4.6",
+    "operation": "cut",
+    "targets": [
+     "Knob housing"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "PK GuideHole2",
+    "base": [
+     158.5,
+     -11.825,
+     -20.8
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "radius": "2.15",
+    "height": "9.8",
+    "operation": "cut",
+    "targets": [
+     "Knob housing"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "PK SpringPocket2",
+    "base": [
+     158.5,
+     -11.825,
+     -20.8
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "radius": "3.25",
+    "height": "4.6",
     "operation": "cut",
     "targets": [
      "Knob housing"
@@ -3736,6 +3676,26 @@
     "base": [
      158.5,
      4.675,
+     3.0
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "radius": "15",
+    "height": "1.5",
+    "operation": "new",
+    "body_name": "Grease collar"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "PK CollarSpigot",
+    "base": [
+     158.5,
+     4.675,
      2.5
     ],
     "axis": [
@@ -3743,10 +3703,12 @@
      0,
      1
     ],
-    "radius": "15.0",
-    "height": "1.5",
-    "operation": "new",
-    "body_name": "Grease collar"
+    "radius": "5",
+    "height": "0.55",
+    "operation": "join",
+    "targets": [
+     "Grease collar"
+    ]
    }
   },
   {
@@ -3756,15 +3718,15 @@
     "base": [
      158.5,
      4.675,
-     4.0
+     4.5
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "15.0",
-    "height": "9.0",
+    "radius": "15",
+    "height": "8.5",
     "operation": "join",
     "targets": [
      "Grease collar"
@@ -3778,15 +3740,15 @@
     "base": [
      158.5,
      4.675,
-     4.0
+     4.5
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "8.0",
-    "height": "9.1",
+    "radius": "8",
+    "height": "8.6",
     "operation": "cut",
     "targets": [
      "Grease collar"
@@ -3808,7 +3770,7 @@
      1
     ],
     "radius": "3.9",
-    "height": "1.7",
+    "height": "2.2",
     "operation": "cut",
     "targets": [
      "Grease collar"
@@ -3822,9 +3784,9 @@
     "corner": [
      163.8,
      3.375,
-     1.6
+     2.1
     ],
-    "length": "2.0",
+    "length": "2",
     "width": "2.6",
     "height": "0.95",
     "operation": "join",
@@ -3840,9 +3802,9 @@
     "corner": [
      151.2,
      3.375,
-     1.6
+     2.1
     ],
-    "length": "2.0",
+    "length": "2",
     "width": "2.6",
     "height": "0.95",
     "operation": "join",
@@ -3858,14 +3820,14 @@
     "base": [
      158.5,
      4.675,
-     3.4
+     3.9
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "7.0",
+    "radius": "7",
     "height": "0.65",
     "operation": "new",
     "body_name": "tool_PK_CollarInnerTrap"
@@ -3878,7 +3840,7 @@
     "base": [
      158.5,
      4.675,
-     3.3
+     3.8
     ],
     "axis": [
      0,
@@ -3886,7 +3848,7 @@
      1
     ],
     "radius": "4.5",
-    "height": "0.8500000000000001",
+    "height": "0.85",
     "operation": "cut",
     "targets": [
      "tool_PK_CollarInnerTrap"
@@ -3911,7 +3873,7 @@
     "base": [
      158.5,
      4.675,
-     5.0
+     5.6
     ],
     "axis": [
      0,
@@ -3919,7 +3881,7 @@
      1
     ],
     "radius": "15.1",
-    "height": "1.0",
+    "height": "0.8",
     "operation": "new",
     "body_name": "tool_PK_CollarOuterTrap"
    }
@@ -3931,7 +3893,7 @@
     "base": [
      158.5,
      4.675,
-     4.9
+     5.5
     ],
     "axis": [
      0,
@@ -3939,7 +3901,7 @@
      1
     ],
     "radius": "14.4",
-    "height": "1.2",
+    "height": "1",
     "operation": "cut",
     "targets": [
      "tool_PK_CollarOuterTrap"
@@ -3971,8 +3933,8 @@
      0,
      1
     ],
-    "radius": "25.0",
-    "height": "22.0",
+    "radius": "25",
+    "height": "22",
     "operation": "new",
     "body_name": "Knob"
    }
@@ -4088,7 +4050,7 @@
      0
     ],
     "radius": "1.5",
-    "height": "30.0",
+    "height": "30",
     "operation": "cut",
     "targets": [
      "Knob"
@@ -4187,15 +4149,15 @@
     "base": [
      158.5,
      4.675,
-     -13.4
+     -13.1
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "3.0",
-    "height": "35.4",
+    "radius": "3",
+    "height": "35.1",
     "operation": "new",
     "body_name": "Knob shaft"
    }
@@ -4209,8 +4171,8 @@
      1.1749999999999998,
      10.0
     ],
-    "length": "7.0",
-    "width": "1.0",
+    "length": "7",
+    "width": "1",
     "height": "12.1",
     "operation": "cut",
     "targets": [
@@ -4225,11 +4187,11 @@
     "corner": [
      161.0,
      1.1749999999999998,
-     -13.5
+     -13.2
     ],
-    "length": "1.0",
-    "width": "7.0",
-    "height": "3.55",
+    "length": "1",
+    "width": "7",
+    "height": "3.25",
     "operation": "cut",
     "targets": [
      "Knob shaft"
@@ -4285,15 +4247,15 @@
     "base": [
      158.5,
      4.675,
-     -16.9
+     -16.6
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "6.0",
-    "height": "6.7",
+    "radius": "6",
+    "height": "6.4",
     "operation": "new",
     "body_name": "Magnet hub"
    }
@@ -4327,7 +4289,7 @@
     "base": [
      158.5,
      4.675,
-     -13.4
+     -13.1
     ],
     "axis": [
      0,
@@ -4335,7 +4297,7 @@
      1
     ],
     "radius": "3.015",
-    "height": "3.6",
+    "height": "3.3",
     "operation": "cut",
     "targets": [
      "Magnet hub"
@@ -4349,14 +4311,14 @@
     "base": [
      158.5,
      4.675,
-     -17.0
+     -16.7
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "3.0",
+    "radius": "3",
     "height": "2.6",
     "operation": "cut",
     "targets": [
@@ -4371,7 +4333,7 @@
     "base": [
      160.5,
      4.675,
-     -11.7
+     -11.65
     ],
     "axis": [
      1,
@@ -4413,7 +4375,7 @@
     "base": [
      161.0,
      4.675,
-     -11.7
+     -11.65
     ],
     "axis": [
      1,
@@ -4433,14 +4395,14 @@
     "base": [
      158.5,
      4.675,
-     -16.9
+     -16.6
     ],
     "axis": [
      0,
      0,
      1
     ],
-    "radius": "3.0",
+    "radius": "3",
     "height": "2.5",
     "operation": "new",
     "body_name": "Magnet (reference)"
@@ -4461,7 +4423,7 @@
      1
     ],
     "radius": "3.65",
-    "height": "3.0",
+    "height": "3",
     "operation": "new",
     "body_name": "Top bearing inner ring (reference)"
    }
@@ -4480,7 +4442,7 @@
      0,
      1
     ],
-    "radius": "3.0",
+    "radius": "3",
     "height": "3.2",
     "operation": "cut",
     "targets": [
@@ -4502,8 +4464,8 @@
      0,
      1
     ],
-    "radius": "5.0",
-    "height": "3.0",
+    "radius": "5",
+    "height": "3",
     "operation": "new",
     "body_name": "Top bearing outer ring (reference)"
    }
@@ -4545,7 +4507,7 @@
      1
     ],
     "radius": "3.65",
-    "height": "3.0",
+    "height": "3",
     "operation": "new",
     "body_name": "Bottom bearing inner ring (reference)"
    }
@@ -4564,7 +4526,7 @@
      0,
      1
     ],
-    "radius": "3.0",
+    "radius": "3",
     "height": "3.2",
     "operation": "cut",
     "targets": [
@@ -4586,8 +4548,8 @@
      0,
      1
     ],
-    "radius": "5.0",
-    "height": "3.0",
+    "radius": "5",
+    "height": "3",
     "operation": "new",
     "body_name": "Bottom bearing outer ring (reference)"
    }
@@ -4649,7 +4611,7 @@
      1
     ],
     "radius": "3.9",
-    "height": "1.0",
+    "height": "1",
     "operation": "cut",
     "targets": [
      "Wave washer (reference)"
@@ -4663,10 +4625,10 @@
     "corner": [
      147.0,
      -6.825,
-     -21.0
+     -20.7
     ],
-    "length": "23.0",
-    "width": "23.0",
+    "length": "23",
+    "width": "23",
     "height": "1.6",
     "operation": "new",
     "body_name": "AS5600 board (reference)"
@@ -4679,14 +4641,136 @@
     "corner": [
      156.0,
      2.675,
-     -19.4
+     -19.099999999999998
     ],
-    "length": "5.0",
-    "width": "4.0",
+    "length": "5",
+    "width": "4",
     "height": "1.5",
     "operation": "join",
     "targets": [
      "AS5600 board (reference)"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PK SwitchBody",
+    "corner": [
+     155.5,
+     1.6749999999999998,
+     -25.05
+    ],
+    "length": "6",
+    "width": "6",
+    "height": "3.5",
+    "operation": "new",
+    "body_name": "Click switch (reference)"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "PK SwitchActuator",
+    "base": [
+     158.5,
+     4.675,
+     -21.55
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "radius": "1.75",
+    "height": "0.8",
+    "operation": "join",
+    "targets": [
+     "Click switch (reference)"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "PK Spring1",
+    "base": [
+     158.5,
+     21.175,
+     -21.0
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "radius": "3",
+    "height": "4.8",
+    "operation": "new",
+    "body_name": "Knob spring 1 (reference)"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "PK Spring1Bore",
+    "base": [
+     158.5,
+     21.175,
+     -21.1
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "radius": "2.6",
+    "height": "5",
+    "operation": "cut",
+    "targets": [
+     "Knob spring 1 (reference)"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "PK Spring2",
+    "base": [
+     158.5,
+     -11.825,
+     -21.0
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "radius": "3",
+    "height": "4.8",
+    "operation": "new",
+    "body_name": "Knob spring 2 (reference)"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "PK Spring2Bore",
+    "base": [
+     158.5,
+     -11.825,
+     -21.1
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "radius": "2.6",
+    "height": "5",
+    "operation": "cut",
+    "targets": [
+     "Knob spring 2 (reference)"
     ]
    }
   },
@@ -4720,70 +4804,6 @@
     "width": "20",
     "height": "8",
     "operation": "new"
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "oak back 1",
-    "corner": [
-     145.4,
-     -8.425,
-     -6.4
-    ],
-    "length": "5.0",
-    "width": "5.0",
-    "height": "1.0",
-    "operation": "new",
-    "body_name": "Foam oak back 1"
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "oak back 2",
-    "corner": [
-     166.6,
-     -8.425,
-     -6.4
-    ],
-    "length": "5.0",
-    "width": "5.0",
-    "height": "1.0",
-    "operation": "new",
-    "body_name": "Foam oak back 2"
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "oak back 3",
-    "corner": [
-     145.4,
-     12.774999999999999,
-     -6.4
-    ],
-    "length": "5.0",
-    "width": "5.0",
-    "height": "1.0",
-    "operation": "new",
-    "body_name": "Foam oak back 3"
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "oak back 4",
-    "corner": [
-     166.6,
-     12.774999999999999,
-     -6.4
-    ],
-    "length": "5.0",
-    "width": "5.0",
-    "height": "1.0",
-    "operation": "new",
-    "body_name": "Foam oak back 4"
    }
   },
   {
@@ -8757,7 +8777,7 @@
     "base": [
      152.0,
      16.5,
-     -19.0
+     -18.7
     ],
     "axis": [
      0.0,
@@ -8777,7 +8797,7 @@
     "center": [
      152.0,
      41.35,
-     -19.0
+     -18.7
     ],
     "radius": "1.55",
     "operation": "join",
@@ -8793,15 +8813,15 @@
     "base": [
      152.0,
      41.35,
-     -19.0
+     -18.7
     ],
     "axis": [
-     0.36029980699446,
-     0.7049344049891617,
-     0.6109431509906069
+     0.3654824560325313,
+     0.7150743704984318,
+     0.5958953087486931
     ],
     "radius": "1.5",
-    "height": "12.7671",
+    "height": "12.5861",
     "operation": "join",
     "targets": [
      "Sensor wires (reference)"
@@ -8875,7 +8895,7 @@
     "point": [
      146.5,
      -7.325,
-     -21.0
+     -20.7
     ]
    }
   },
@@ -8924,6 +8944,9 @@
      "Bottom bearing outer ring (reference)",
      "Wave washer (reference)",
      "AS5600 board (reference)",
+     "Click switch (reference)",
+     "Knob spring 1 (reference)",
+     "Knob spring 2 (reference)",
      "ESP32 cradle",
      "ESP32-C3 SuperMini (reference)",
      "USB splitter (reference)",
@@ -8942,10 +8965,6 @@
      "Foam slab back 2",
      "Foam slab back 3",
      "Foam slab back 4",
-     "Foam oak back 1",
-     "Foam oak back 2",
-     "Foam oak back 3",
-     "Foam oak back 4",
      "Foam end left A",
      "Foam end left B",
      "Power cable from wall (reference)",
@@ -9048,10 +9067,6 @@
      "Foam slab back 2",
      "Foam slab back 3",
      "Foam slab back 4",
-     "Foam oak back 1",
-     "Foam oak back 2",
-     "Foam oak back 3",
-     "Foam oak back 4",
      "Foam end left A",
      "Foam end left B"
     ],
@@ -9132,7 +9147,9 @@
      "Top bearing outer ring (reference)",
      "Bottom bearing inner ring (reference)",
      "Bottom bearing outer ring (reference)",
-     "Wave washer (reference)"
+     "Wave washer (reference)",
+     "Knob spring 1 (reference)",
+     "Knob spring 2 (reference)"
     ],
     "color": [
      170,
@@ -9147,7 +9164,8 @@
    "params": {
     "bodies": [
      "Knob grub screw (reference)",
-     "Hub grub screw (reference)"
+     "Hub grub screw (reference)",
+     "Click switch (reference)"
     ],
     "color": [
      58,
@@ -9202,7 +9220,16 @@
   {
    "command": "occurrence.ground",
    "params": {
-    "occurrence": "Knob housing:1"
+    "occurrence": "Back plate:1"
+   }
+  },
+  {
+   "command": "joint.rigid_group",
+   "params": {
+    "occurrences": [
+     "Back plate:1",
+     "Click switch (reference):1"
+    ]
    }
   },
   {
@@ -9231,6 +9258,56 @@
      "Magnet (reference):1",
      "Top bearing inner ring (reference):1",
      "Bottom bearing inner ring (reference):1"
+    ]
+   }
+  },
+  {
+   "command": "joint.create",
+   "params": {
+    "type": "slider",
+    "name": "Knob press",
+    "a": {
+     "occurrence": "Back plate:1",
+     "point": [
+      158.5,
+      4.675,
+      0
+     ],
+     "z": [
+      0,
+      0,
+      1
+     ],
+     "x": [
+      1,
+      0,
+      0
+     ]
+    },
+    "b": {
+     "occurrence": "Knob housing:1",
+     "point": [
+      158.5,
+      4.675,
+      0
+     ],
+     "z": [
+      0,
+      0,
+      1
+     ],
+     "x": [
+      1,
+      0,
+      0
+     ]
+    },
+    "flip": true,
+    "limits": [
+     [
+      -0.3,
+      0
+     ]
     ]
    }
   },

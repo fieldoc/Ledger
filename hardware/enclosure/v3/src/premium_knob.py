@@ -1,41 +1,54 @@
-# Replace the EC11 encoder and its 33 mm knob with the premium damped knob (18 Dec 2026).
+# Replace the EC11 encoder and its 33 mm knob with the premium damped knob, which also presses in to click
+# (18 Dec 2026).
 # Run: python premium_knob.py <in commands.json> <out commands.json>
 # Input is the command list after power_button.py. Everything is matched by feature name and asserted.
 #
 # Knob axis x 158.5, y 4.675, along z (as before). Front face of the frame z 5, oak face z 2.5, oak back z -5.4,
-# back plate inside face z -21.
+# back plate inside face z -21. Positions below are at rest (not pressed).
 #
 # What it does:
 #   - A 50 mm knurled aluminium knob (100 V grooves) stands 0.5 mm off the front face (z 5.5..27.5). Its underside
-#     has a ring groove (r 7.7..15.3, 8.5 deep) that runs round a fixed printed grease collar with 0.3 mm gaps on
-#     both sides, filled with damping grease (Nyogel 767A).
-#   - The grease collar (r 3.9..15) sits on the oak face and keys into the end of the housing's boss with two tabs,
-#     so it cannot turn. Two small grooves stop grease creeping to the bearing or out under the knob.
-#   - A printed housing (r 19.5, z -21..-6.4) sits behind the oak in place of the encoder bracket, with a boss
-#     (r 7.5) through a 15.9 mm (5/8 in) hole in the oak. It holds two MR106ZZ bearings (6 x 10 x 3) 8.9 mm apart,
-#     a wave washer between them for preload, and the AS5600 board in a recess in its back face, resting on the
-#     back plate. It is held by four M3 x 8 screws through the back plate into four heat-set inserts.
-#   - The 6 mm steel shaft (z -13.4..22) carries the knob (grub screw on a flat, facing the floor so it is out of sight), a 3.5 mm brass spacer that
-#     pushes the top bearing's inner ring, and an aluminium magnet hub below the bottom bearing (grub screw on a
-#     flat, M2.5, through an access hole in the housing). The diametric 6 x 2.5 magnet sits in the hub 1.0 mm below the
-#     steel shaft end and 1.0 mm above the AS5600 chip.
+#     has a ring groove (r 7.7..15.3, 8.5 deep) that runs round a printed grease collar with 0.3 mm gaps on both
+#     sides, filled with damping grease (Nyogel 767A). Its grub screw faces the floor, out of sight.
+#   - A printed housing (r 20.5, flat at x 178 for the USB-C lead, z -20.7..-5.4) sits behind the oak in place of
+#     the encoder bracket, with a boss (r 7.5) through a 15.9 mm (5/8 in) hole in the oak, standing 0.5 mm proud of
+#     the oak face. It holds two MR106ZZ bearings (6 x 10 x 3) 8.9 mm apart, a wave washer between them for preload,
+#     and the AS5600 board in a recess in its back face.
+#   - The grease collar sits on the end of the boss, located by a spigot in the bearing pocket and turned against
+#     by two tabs in two slots, so it moves with the housing and cannot turn. It clears the oak by 0.5 mm. Two small
+#     grooves stop grease creeping to the bearing or out under the knob.
+#   - Click: the housing slides along z on two guide pins printed on the back plate (r 2.0 in r 2.15 holes). Two
+#     springs (the power button's spring: 6.0 OD, 0.4 wire, 8 free, about 0.35 N/mm) push it forward against the
+#     back of the oak, which in turn holds the oak against the frame lip. Pressing the knob pushes the whole unit
+#     back 0.3 mm, until the housing's back face meets the back plate. On the way the AS5600 board's back presses
+#     a 6 x 6 mm tactile switch (0.05 mm slack, then 0.25 mm of its travel) set in a pocket in the back plate on the knob's axis, so the press is straight, with
+#     no tilt. About 2.2 N holds the unit forward; about 4 N clicks it.
+#   - The 6 mm steel shaft (z -13.1..22) carries the knob (M3 grub screw on a flat), a 3.5 mm brass spacer that
+#     pushes the top bearing's inner ring, and an aluminium magnet hub below the bottom bearing (M2.5 grub screw on
+#     a flat, through an access hole in the housing). The diametric 6 x 2.5 magnet sits in the hub 1.0 mm below the
+#     steel shaft end and 1.0 mm above the AS5600 chip; magnet and chip move together when the knob is pressed.
 #   - Preload: the hub pushes the bottom inner ring up and the knob (through the spacer) pushes the top inner ring
 #     down, squeezing the wave washer between the outer rings. Set it by pressing the knob down while tightening
 #     its grub screw.
-#   - The shell's own ESP32 and cradle stay and read the AS5600 (wires through a channel in the housing's back).
-#     The ESP32's USB-C lead is rerouted round the housing at x 180.45.
-#   - The four oak foam pads move onto the housing face (1.0 mm gap, like every other pad).
+#   - The shell's own ESP32 and cradle stay and read the AS5600 and the switch (sensor wires through a channel in
+#     the housing's back, switch wires in a channel in the back plate). The ESP32's USB-C lead is rerouted round the
+#     housing at x 180.45.
+#   - The four oak foam pads are gone: the housing itself holds the oak.
 # Deleted: EncBody, EncBushing, EncShaft, EncNutRing, EncNutBore, KnobBlank, KnobEdge, KnobBore, KnobSetScrew,
 #   KnobKnurl, KnobKnurls, BracketPlate, BracketPillar1-4, BracketEncHole, BracketInsert1-4, B2brkHole1-4,
-#   B2brkCbore1-4, the Encoder bracket print face (bodies "Encoder EC11 (reference)", "Encoder nut (reference)",
-#   "Knob (reference)", "Encoder bracket").
-# Changed: OakShaftHole (r 3.7 -> 7.95), oak back 1-4 (moved), the ESP32 USB-C lead and the encoder wires
-#   (rerouted, now "Sensor wires (reference)"), component and colour lists.
+#   B2brkCbore1-4, oak back 1-4, the Encoder bracket print face (bodies "Encoder EC11 (reference)",
+#   "Encoder nut (reference)", "Knob (reference)", "Encoder bracket", "Foam oak back 1-4").
+# Changed: OakShaftHole (r 3.7 -> 7.95), the ESP32 USB-C lead and the encoder wires (rerouted, now
+#   "Sensor wires (reference)"), component and colour lists.
+# Joints: the back plate is grounded; the housing and the parts that stay still with it slide on "Knob press"
+#   (0 to 0.3 mm back), and the shaft and everything on it turn on "Knob rotation".
 import json, sys
 
 src, dst = sys.argv[1], sys.argv[2]
 cmds = json.load(open(src))['commands']
 AX, AY = 158.5, 4.675
+TRAVEL = 0.3          # press travel, housing back face to back plate
+PIN_DY = 16.5         # guide pins and springs at (AX, AY +- PIN_DY)
 
 def idx(name):
     h = [i for i, c in enumerate(cmds) if c['params'].get('name') == name]
@@ -48,12 +61,12 @@ def replace(name, new):
     i = idx(name); cmds[i:i + 1] = new
 def cmd(c, **p): return {'command': c, 'params': p}
 def cyl(name, x, y, z, r, h, op, body=None, axis=(0, 0, 1)):
-    p = dict(name=name, base=[x, y, z], axis=list(axis), radius=str(r), height=str(h), operation=op)
+    p = dict(name=name, base=[x, y, z], axis=list(axis), radius=f'{r:g}', height=f'{h:g}', operation=op)
     if op == 'new': p['body_name'] = body
     else: p['targets'] = [body]
     return cmd('solid.cylinder', **p)
 def box(name, x, y, z, l, w, h, op, body):
-    p = dict(name=name, corner=[x, y, z], length=str(l), width=str(w), height=str(h), operation=op)
+    p = dict(name=name, corner=[x, y, z], length=f'{l:g}', width=f'{w:g}', height=f'{h:g}', operation=op)
     if op == 'new': p['body_name'] = body
     else: p['targets'] = [body]
     return cmd('solid.box', **p)
@@ -83,18 +96,20 @@ def cable(prefix, body, pts, r):
 OLD = ['EncBody', 'EncBushing', 'EncShaft', 'EncNutRing', 'EncNutBore', 'KnobBlank', 'KnobEdge', 'KnobBore',
        'KnobSetScrew', 'KnobKnurl', 'KnobKnurls', 'BracketPlate', 'BracketEncHole'] + \
       [f'BracketPillar{i}' for i in range(1, 5)] + [f'BracketInsert{i}' for i in range(1, 5)]
-for n in OLD + [f'B2brkHole{i}' for i in range(1, 5)] + [f'B2brkCbore{i}' for i in range(1, 5)]:
+for n in OLD + [f'B2brkHole{i}' for i in range(1, 5)] + [f'B2brkCbore{i}' for i in range(1, 5)] + \
+         [f'oak back {i}' for i in range(1, 5)]:
     idx(n)
 assert not [c for c in cmds if c['params'].get('name', '').startswith('PK ')]
 s = find('EncShaft'); eq(s['base'][0], AX); eq(s['base'][1], AY)
+r = find('EncoderPinRelief'); eq(r['corner'][2], -23.4)   # the switch pocket sits inside this relief
 
-# 1. back plate: the bracket's four holes become the housing's four, on a 31 mm circle round the axis
-HOLES = [(AX + 15.5, AY), (AX - 15.5, AY), (AX, AY + 15.5), (AX, AY - 15.5)]
-new_holes = []
-for i, (x, y) in enumerate(HOLES, 1):
-    new_holes += [cyl(f'PK PlateHole{i}', x, y, -25.900000000000002, 1.7, 5.0, 'cut', 'Back plate'),
-                  cyl(f'PK PlateCbore{i}', x, y, -25.900000000000002, 3.1, 2.4, 'cut', 'Back plate')]
-replace('B2brkHole1', new_holes)
+# 1. back plate: the bracket's four screw holes go; two guide pins, the switch pocket and its wire channel come
+PB = 'Back plate'
+plate = [cyl(f'PK GuidePin{i}', AX, AY + sy * PIN_DY, -21.05, 2.0, 8.55, 'join', PB) for i, sy in ((1, 1), (2, -1))]
+plate += [box('PK SwitchPocket', AX - 3.15, AY - 3.15, -25.1, 6.3, 6.3, 4.2, 'cut', PB),
+          box('PK SwitchWireA', 151.5, AY - 1.0, -22.6, 4.0, 2.0, 1.7, 'cut', PB),
+          box('PK SwitchWireB', 151.5, AY - 1.0, -22.6, 2.0, 22.5, 1.7, 'cut', PB)]
+replace('B2brkHole1', plate)
 for n in ['B2brkCbore1'] + [f'B2brk{k}{i}' for i in range(2, 5) for k in ('Hole', 'Cbore')]:
     drop(n)
 
@@ -103,32 +118,36 @@ h = find('OakShaftHole'); eq(h['radius'], 3.7); h['radius'] = '7.95'
 
 # 3. the knob unit, in place of the encoder, its nut, the old knob and the bracket
 H, C, K = 'Knob housing', 'Grease collar', 'Knob'
+ZB = -21.0 + TRAVEL   # housing back face at rest, -20.7
 unit = []
 # housing (printed PETG, back face down)
-unit += [cyl('PK Housing', AX, AY, -21.0, 19.5, 14.6, 'new', H),
-         cyl('PK HousingBoss', AX, AY, -6.4, 7.5, 8.9, 'join', H),
-         cmd('solid.chamfer', name='PK HousingEdge', body=H, edges=[[AX + 19.5, AY, -6.4]], distance='1.0'),
-         cyl('PK TopPocket', AX, AY, -1.0, 5.05, 3.6, 'cut', H),
+unit += [cyl('PK Housing', AX, AY, ZB, 20.5, -5.4 - ZB, 'new', H),
+         cyl('PK HousingBoss', AX, AY, -5.4, 7.5, 8.4, 'join', H),
+         cmd('solid.chamfer', name='PK HousingEdge', body=H, edges=[[AX - 20.5, AY, -5.4]], distance='1.0'),
+         box('PK HousingFlat', AX + 19.5, AY - 25.0, -21.5, 5.0, 50.0, 17.0, 'cut', H),
+         cyl('PK TopPocket', AX, AY, -1.0, 5.05, 4.2, 'cut', H),
          cyl('PK Ledge', AX, AY, -6.2, 4.5, 5.3, 'cut', H),
          cyl('PK BottomPocket', AX, AY, -9.9, 5.05, 3.8, 'cut', H),
-         cyl('PK HousingHubBore', AX, AY, -19.4, 6.5, 9.5, 'cut', H),
-         box('PK BoardRecess', AX - 11.75, AY - 11.75, -21.1, 23.5, 23.5, 1.8, 'cut', H),
-         box('PK WireChannel', 150.0, AY + 10.825, -21.1, 4.0, 10.0, 4.1, 'cut', H),
-         box('PK KeySlot1', AX + 5.0, AY - 1.5, 1.5, 2.6, 3.0, 1.1, 'cut', H),
-         box('PK KeySlot2', AX - 7.6, AY - 1.5, 1.5, 2.6, 3.0, 1.1, 'cut', H),
-         cyl('PK GrubAccess', AX + 6.0, AY, -11.7, 1.6, 14.0, 'cut', H, axis=(1, 0, 0))]
-for i, (x, y) in enumerate(HOLES, 1):
-    unit.append(cyl(f'PK Insert{i}', x, y, -21.1, 2.0, 5.8, 'cut', H))
-# grease collar (printed, ring top down)
-unit += [cyl('PK CollarBase', AX, AY, 2.5, 15.0, 1.5, 'new', C),
-         cyl('PK CollarRing', AX, AY, 4.0, 15.0, 9.0, 'join', C),
-         cyl('PK CollarRingBore', AX, AY, 4.0, 8.0, 9.1, 'cut', C),
-         cyl('PK CollarBore', AX, AY, 2.4, 3.9, 1.7, 'cut', C),
-         box('PK CollarTab1', AX + 5.3, AY - 1.3, 1.6, 2.0, 2.6, 0.95, 'join', C),
-         box('PK CollarTab2', AX - 7.3, AY - 1.3, 1.6, 2.0, 2.6, 0.95, 'join', C)]
-unit += ring_cut('PK CollarInnerTrap', C, 3.4, 4.5, 7.0, 0.65)
-unit += ring_cut('PK CollarOuterTrap', C, 5.0, 14.4, 15.1, 1.0)
-# knob (machined aluminium): skirt, ring groove, hub, blind bore, knurl
+         cyl('PK HousingHubBore', AX, AY, -19.1, 6.5, 9.2, 'cut', H),
+         box('PK BoardRecess', AX - 11.75, AY - 11.75, ZB - 0.1, 23.5, 23.5, 1.8, 'cut', H),
+         box('PK WireChannel', 150.0, AY + 10.825, ZB - 0.1, 4.0, 12.0, 4.1, 'cut', H),
+         box('PK KeySlot1', AX + 5.0, AY - 1.5, 2.0, 2.6, 3.0, 1.1, 'cut', H),
+         box('PK KeySlot2', AX - 7.6, AY - 1.5, 2.0, 2.6, 3.0, 1.1, 'cut', H),
+         cyl('PK GrubAccess', AX + 6.0, AY, -11.65, 1.6, 16.0, 'cut', H, axis=(1, 0, 0))]
+for i, sy in ((1, 1), (2, -1)):
+    unit += [cyl(f'PK GuideHole{i}', AX, AY + sy * PIN_DY, ZB - 0.1, 2.15, 9.8, 'cut', H),
+             cyl(f'PK SpringPocket{i}', AX, AY + sy * PIN_DY, ZB - 0.1, 3.25, 4.6, 'cut', H)]
+# grease collar (printed, ring top down): base on the boss end, spigot in the bearing pocket, two key tabs
+unit += [cyl('PK CollarBase', AX, AY, 3.0, 15.0, 1.5, 'new', C),
+         cyl('PK CollarSpigot', AX, AY, 2.5, 5.0, 0.55, 'join', C),
+         cyl('PK CollarRing', AX, AY, 4.5, 15.0, 8.5, 'join', C),
+         cyl('PK CollarRingBore', AX, AY, 4.5, 8.0, 8.6, 'cut', C),
+         cyl('PK CollarBore', AX, AY, 2.4, 3.9, 2.2, 'cut', C),
+         box('PK CollarTab1', AX + 5.3, AY - 1.3, 2.1, 2.0, 2.6, 0.95, 'join', C),
+         box('PK CollarTab2', AX - 7.3, AY - 1.3, 2.1, 2.0, 2.6, 0.95, 'join', C)]
+unit += ring_cut('PK CollarInnerTrap', C, 3.9, 4.5, 7.0, 0.65)
+unit += ring_cut('PK CollarOuterTrap', C, 5.6, 14.4, 15.1, 0.8)
+# knob (machined aluminium): skirt, ring groove, hub, blind bore, knurl; grub screw faces the floor (-y)
 unit += [cyl('PK KnobBlank', AX, AY, 5.5, 25.0, 22.0, 'new', K),
          cyl('PK KnobGroove', AX, AY, 5.4, 15.3, 8.6, 'cut', K),
          cyl('PK KnobHub', AX, AY, 5.5, 7.7, 8.6, 'join', K),
@@ -143,20 +162,20 @@ unit += [cyl('PK KnobBlank', AX, AY, 5.5, 25.0, 22.0, 'new', K),
              operation='cut', targets=[K]),
          cmd('solid.pattern.circular', name='PK KnobKnurls', features=['PK KnobKnurl'], count='100',
              axis={'origin': [AX, AY, 0], 'dir': [0, 0, 1]})]
-# shaft (6 mm steel, two 0.5 mm flats), spacer (brass), magnet hub (aluminium), grub screws
-unit += [cyl('PK Shaft', AX, AY, -13.4, 3.0, 35.4, 'new', 'Knob shaft'),
+# shaft (6 mm steel, two 0.5 mm flats), spacer (brass), magnet hub (aluminium), grub screws, magnet
+unit += [cyl('PK Shaft', AX, AY, -13.1, 3.0, 35.1, 'new', 'Knob shaft'),
          box('PK ShaftKnobFlat', AX - 3.5, AY - 3.5, 10.0, 7.0, 1.0, 12.1, 'cut', 'Knob shaft'),
-         box('PK ShaftHubFlat', AX + 2.5, AY - 3.5, -13.5, 1.0, 7.0, 3.55, 'cut', 'Knob shaft'),
+         box('PK ShaftHubFlat', AX + 2.5, AY - 3.5, -13.2, 1.0, 7.0, 3.25, 'cut', 'Knob shaft'),
          cyl('PK Spacer', AX, AY, 2.0, 3.5, 3.5, 'new', 'Knob spacer'),
          cyl('PK SpacerBore', AX, AY, 1.9, 3.05, 3.7, 'cut', 'Knob spacer'),
-         cyl('PK Hub', AX, AY, -16.9, 6.0, 6.7, 'new', 'Magnet hub'),
+         cyl('PK Hub', AX, AY, -16.6, 6.0, 6.4, 'new', 'Magnet hub'),
          cyl('PK HubBoss', AX, AY, -10.2, 3.6, 0.3, 'join', 'Magnet hub'),
-         cyl('PK HubBore', AX, AY, -13.4, 3.015, 3.6, 'cut', 'Magnet hub'),
-         cyl('PK HubMagnetPocket', AX, AY, -17.0, 3.0, 2.6, 'cut', 'Magnet hub'),
-         cyl('PK HubGrubHole', AX + 2.0, AY, -11.7, 1.25, 4.2, 'cut', 'Magnet hub', axis=(1, 0, 0)),
+         cyl('PK HubBore', AX, AY, -13.1, 3.015, 3.3, 'cut', 'Magnet hub'),
+         cyl('PK HubMagnetPocket', AX, AY, -16.7, 3.0, 2.6, 'cut', 'Magnet hub'),
+         cyl('PK HubGrubHole', AX + 2.0, AY, -11.65, 1.25, 4.2, 'cut', 'Magnet hub', axis=(1, 0, 0)),
          cyl('PK KnobGrub', AX, AY - 2.5, 18.0, 1.5, 3.5, 'new', 'Knob grub screw (reference)', axis=(0, -1, 0)),
-         cyl('PK HubGrub', AX + 2.5, AY, -11.7, 1.25, 3.5, 'new', 'Hub grub screw (reference)', axis=(1, 0, 0)),
-         cyl('PK Magnet', AX, AY, -16.9, 3.0, 2.5, 'new', 'Magnet (reference)')]
+         cyl('PK HubGrub', AX + 2.5, AY, -11.65, 1.25, 3.5, 'new', 'Hub grub screw (reference)', axis=(1, 0, 0)),
+         cyl('PK Magnet', AX, AY, -16.6, 3.0, 2.5, 'new', 'Magnet (reference)')]
 # MR106ZZ bearings (6 x 10 x 3): inner ring turns with the shaft, outer ring (with its shields) stays
 for tag, z0 in (('Top', -1.0), ('Bottom', -9.9)):
     unit += [cyl(f'PK {tag}Inner', AX, AY, z0, 3.65, 3.0, 'new', f'{tag} bearing inner ring (reference)'),
@@ -165,44 +184,47 @@ for tag, z0 in (('Top', -1.0), ('Bottom', -9.9)):
              cyl(f'PK {tag}OuterBore', AX, AY, z0 - 0.1, 3.75, 3.2, 'cut', f'{tag} bearing outer ring (reference)')]
 unit += [cyl('PK WaveWasher', AX, AY, -6.9, 4.95, 0.8, 'new', 'Wave washer (reference)'),
          cyl('PK WaveWasherBore', AX, AY, -7.0, 3.9, 1.0, 'cut', 'Wave washer (reference)'),
-         box('PK SensorBoard', AX - 11.5, AY - 11.5, -21.0, 23.0, 23.0, 1.6, 'new', 'AS5600 board (reference)'),
-         box('PK SensorChip', AX - 2.5, AY - 2.0, -19.4, 5.0, 4.0, 1.5, 'join', 'AS5600 board (reference)')]
+         box('PK SensorBoard', AX - 11.5, AY - 11.5, ZB, 23.0, 23.0, 1.6, 'new', 'AS5600 board (reference)'),
+         box('PK SensorChip', AX - 2.5, AY - 2.0, ZB + 1.6, 5.0, 4.0, 1.5, 'join', 'AS5600 board (reference)'),
+         # 6 x 6 x 4.3 mm SMD tactile switch: body in the plate pocket, actuator 0.05 mm below the board's back at rest,
+         # so a full press moves it 0.25 mm and the back plate, not the switch, takes the push
+         box('PK SwitchBody', AX - 3.0, AY - 3.0, -25.05, 6.0, 6.0, 3.5, 'new', 'Click switch (reference)'),
+         cyl('PK SwitchActuator', AX, AY, -21.55, 1.75, 0.8, 'join', 'Click switch (reference)')]
+for i, sy in ((1, 1), (2, -1)):
+    unit += [cyl(f'PK Spring{i}', AX, AY + sy * PIN_DY, -21.0, 3.0, 4.8, 'new', f'Knob spring {i} (reference)'),
+             cyl(f'PK Spring{i}Bore', AX, AY + sy * PIN_DY, -21.1, 2.6, 5.0, 'cut', f'Knob spring {i} (reference)')]
 replace('EncBody', unit)
-for n in OLD[1:]:
+for n in OLD[1:] + [f'oak back {i}' for i in range(1, 5)]:
     drop(n)
 
-# 4. oak foam pads move onto the housing face, 15 mm out at 45 degrees, in a 1.0 mm gap
-for i, (sx, sy) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1)), 1):
-    p = find(f'oak back {i}'); eq(p['height'], 2.3)
-    p['corner'] = [AX + sx * 10.6 - 2.5, AY + sy * 10.6 - 2.5, -6.4]; p['height'] = '1.0'
-
-# 5. cables: the ESP32 USB-C lead goes round the housing; the sensor wires leave through the housing's channel
+# 4. cables: the ESP32 USB-C lead goes round the housing; the sensor wires leave through the housing's channel
 def cable_names(prefix): return [c['params']['name'] for c in cmds if c['params'].get('name', '').startswith(prefix + ' ')]
-usb = cable_names('ESP32 USB-C lead (reference)')
-assert len(usb) == 15, usb
 def swap(names, new):
     at = idx(names[0])
     for n in names: drop(n)
     cmds[at:at] = new
+usb = cable_names('ESP32 USB-C lead (reference)')
+assert len(usb) == 15, usb
 swap(usb, cable('ESP32 USB-C lead (reference)', 'ESP32 USB-C lead (reference)',
-                      [(153.1, -23.825, -10.0), (176.0, -23.825, -10.0), (180.45, -19.4, -10.0),
-                       (180.45, 21.0, -10.0), (172.0, 32.0, -10.0), (172.0, 48.95, -10.0)], 2.25))
+                [(153.1, -23.825, -10.0), (176.0, -23.825, -10.0), (180.45, -19.4, -10.0),
+                 (180.45, 21.0, -10.0), (172.0, 32.0, -10.0), (172.0, 48.95, -10.0)], 2.25))
 enc = cable_names('Encoder wires (reference)')
 assert len(enc) == 7, enc
 swap(enc, cable('Sensor wires (reference)', 'Sensor wires (reference)',
-                      [(152.0, 16.5, -19.0), (152.0, 41.35, -19.0), (156.6, 50.35, -11.2),
-                       (160.0, 55.35, -11.2)], 1.5))
+                [(152.0, 16.5, -18.7), (152.0, 41.35, -18.7), (156.6, 50.35, -11.2),
+                 (160.0, 55.35, -11.2)], 1.5))
 
-# 6. print faces, components, colours
+# 5. print faces, components, colours
 pf = [i for i, c in enumerate(cmds) if c['command'] == 'body.print_face' and c['params']['body'] == 'Encoder bracket']
 assert len(pf) == 1; cmds[pf[0]:pf[0] + 1] = [
-    cmd('body.print_face', body=H, point=[AX - 12.0, AY - 12.0, -21.0]),
+    cmd('body.print_face', body=H, point=[AX - 12.0, AY - 12.0, ZB]),
     cmd('body.print_face', body=C, point=[AX + 11.5, AY, 13.0])]
 NEW = [H, C, K, 'Knob shaft', 'Knob spacer', 'Magnet hub', 'Knob grub screw (reference)', 'Hub grub screw (reference)',
        'Magnet (reference)', 'Top bearing inner ring (reference)', 'Top bearing outer ring (reference)',
        'Bottom bearing inner ring (reference)', 'Bottom bearing outer ring (reference)', 'Wave washer (reference)',
-       'AS5600 board (reference)']
-GONE = ['Encoder EC11 (reference)', 'Encoder nut (reference)', 'Knob (reference)', 'Encoder bracket']
+       'AS5600 board (reference)', 'Click switch (reference)', 'Knob spring 1 (reference)', 'Knob spring 2 (reference)']
+FOAM = [f'Foam oak back {i}' for i in range(1, 5)]
+GONE = ['Encoder EC11 (reference)', 'Encoder nut (reference)', 'Knob (reference)', 'Encoder bracket'] + FOAM
 comp = [c for c in cmds if c['command'] == 'component.from_bodies']; assert len(comp) == 1
 b = comp[0]['params']['bodies']
 for g in GONE: b.remove(g)
@@ -212,25 +234,32 @@ colours = {c['params']['name']: c['params'] for c in cmds if c['command'] == 'ap
 colours['Charcoal']['bodies'].remove('Encoder bracket'); colours['Charcoal']['bodies'] += [H, C]
 colours['Aluminium']['bodies'] = ['Magnet hub']
 colours['BrushedAluminium']['bodies'] = [K]
+for f in FOAM: colours['Foam']['bodies'].remove(f)
 cb = colours['Cable']['bodies']; cb[cb.index('Encoder wires (reference)')] = 'Sensor wires (reference)'
 cmds += [cmd('appearance.assign', bodies=['Knob shaft', 'Top bearing inner ring (reference)', 'Top bearing outer ring (reference)',
                                           'Bottom bearing inner ring (reference)', 'Bottom bearing outer ring (reference)',
-                                          'Wave washer (reference)'], color=[170, 174, 181], name='Steel'),
-         cmd('appearance.assign', bodies=['Knob grub screw (reference)', 'Hub grub screw (reference)'], color=[58, 58, 58], name='BlackOxide'),
+                                          'Wave washer (reference)', 'Knob spring 1 (reference)', 'Knob spring 2 (reference)'],
+             color=[170, 174, 181], name='Steel'),
+         cmd('appearance.assign', bodies=['Knob grub screw (reference)', 'Hub grub screw (reference)', 'Click switch (reference)'],
+             color=[58, 58, 58], name='BlackOxide'),
          cmd('appearance.assign', bodies=['Knob spacer'], color=[184, 144, 46], name='Brass'),
          cmd('appearance.assign', bodies=['Magnet (reference)'], color=[208, 208, 208], name='Nickel'),
          cmd('appearance.assign', bodies=['AS5600 board (reference)'], color=[91, 44, 131], name='SensorPCB')]
 
-# 7. joints: the housing is grounded with the parts that stay still; the shaft and everything on it turn freely
-#    on one revolute joint about the knob axis (the rest of the shell is unjointed, as before)
+# 6. joints: the back plate is grounded (with the switch on it). The housing and the parts that stay still with it
+#    slide back on "Knob press" (0 to 0.3 mm); the shaft and everything on it turn on "Knob rotation".
+#    The rest of the shell is unjointed, as before.
 STILL = [H, C, 'Top bearing outer ring (reference)', 'Bottom bearing outer ring (reference)', 'Wave washer (reference)',
          'AS5600 board (reference)']
 TURN = ['Knob shaft', K, 'Knob spacer', 'Magnet hub', 'Knob grub screw (reference)', 'Hub grub screw (reference)',
         'Magnet (reference)', 'Top bearing inner ring (reference)', 'Bottom bearing inner ring (reference)']
 org = {'point': [AX, AY, 0], 'z': [0, 0, 1], 'x': [1, 0, 0]}
-cmds += [cmd('occurrence.ground', occurrence=H + ':1'),
+cmds += [cmd('occurrence.ground', occurrence=PB + ':1'),
+         cmd('joint.rigid_group', occurrences=[PB + ':1', 'Click switch (reference):1']),
          cmd('joint.rigid_group', occurrences=[n + ':1' for n in STILL]),
          cmd('joint.rigid_group', occurrences=[n + ':1' for n in TURN]),
+         cmd('joint.create', type='slider', name='Knob press', a=dict(occurrence=PB + ':1', **org),
+             b=dict(occurrence=H + ':1', **org), flip=True, limits=[[-TRAVEL, 0]]),
          cmd('joint.create', type='revolute', name='Knob rotation', a=dict(occurrence=H + ':1', **org),
              b=dict(occurrence='Knob shaft:1', **org), flip=True)]
 
