@@ -10,7 +10,7 @@ One place for everything that has to be bought, so a single store trip covers ev
 
 ## How a purchase differs from a task
 
-- It is only actionable at a store or online. It has no due date of its own; its urgency comes from the task it holds up.
+- It is only actionable at a store or online. It has no due date of its own; its urgency comes from the task it holds up. The one exception is a day said aloud with it ("buy a base layer on Saturday"), which becomes its due date (17 Dec 2026).
 - It carries a quantity, a free-text spec ("M8 x 1.25, 30 mm long"), a broad category, and a need or wish mark. It has no time or duration.
 - It is ticked off in bursts, in an aisle, on the phone. A tick toggles back in place; there is no undo snackbar per item.
 - It has three states: not bought, ordered and waiting, bought.
@@ -67,9 +67,9 @@ Built: the Purchases list is always the last row in the Lists overview. Its page
 
 ## Capture: plain code, no Claude
 
-Hearing "buy", "pick up" or "order" files the item on the Purchases list straight away, with no category and no project link, marked unsorted. The draft shows where it is going so it can be changed. This works offline. It will sometimes misfile something like "buy Mom a gift"; that is accepted.
+Hearing "buy", "purchase", "pick up" or "order" files the item on the Purchases list straight away, with no category and no project link, marked unsorted. The draft shows where it is going so it can be changed. This works offline. It will sometimes misfile something like "buy Mom a gift"; that is accepted.
 
-Built (`capture/PurchaseCapture.kt`): the words count as a purchase when, after optional filler such as "I need to" or "please", they start with "buy", "pick up" or "order". The draft is made at once with no Claude call and no API key needed, titled with the item ("Buy 2 brake pads" becomes "Brake pads", quantity 2; a number word up to twelve works too). One item per capture: "and" is not split on. On the wall the draft card has a row "Goes to Purchases" that a click switches to "Goes to Home as a task", which saves the whole sentence as an ordinary task. On the phone, picking another list on the sheet does the same. Making the draft works offline, but saving it still needs a connection, like any voice save. A known quirk: "buy 5 gallon pail" reads as 5 of "Gallon pail".
+Built (`capture/PurchaseCapture.kt`): the words count as a purchase when, after optional filler such as "I need to" or "please", they start with "buy", "purchase", "pick up" or "order". The draft is made at once with no Claude call and no API key needed, titled with the item ("Buy 2 brake pads" becomes "Brake pads", quantity 2; a number word up to twelve works too). A day said on the end ("on Saturday", "by tomorrow") becomes the due date and is taken off the title. One item per capture: "and" is not split on. On the wall the draft card has a row "Goes to Purchases" that a click switches to "Goes to Home as a task", which saves the whole sentence as an ordinary task. On the phone, picking another list on the sheet does the same. Making the draft works offline, but saving it still needs a connection, like any voice save. A known quirk: "buy 5 gallon pail" reads as 5 of "Gallon pail".
 
 ## The nightly job
 

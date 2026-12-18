@@ -10,14 +10,75 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class PurchaseCaptureTest {
 
     private fun name(text: String) = detectPurchase(text)?.itemName
     private fun spoken(text: String) = detectPurchase(text)!!
 
+    // Thursday 17 December 2026
+    private val thursday = LocalDate.of(2026, 12, 17)
+    private fun dated(text: String, today: LocalDate = thursday) = detectPurchase(text, today)!!
+
+    @Test
+    fun `a day on the end is the due date and leaves the name and sentence`() {
+        val capture = dated("purchase a new base layer on Saturday")
+        assertEquals("A new base layer", capture.itemName)
+        assertEquals(LocalDate.of(2026, 12, 19), capture.dueDate)
+        assertEquals("Purchase a new base layer", capture.sentence)
+        val draft = buildPurchaseDraft(capture, emptyList(), "purchase a new base layer on Saturday")
+        assertEquals(LocalDate.of(2026, 12, 19), draft.tasks.single().dueDate)
+    }
+
+    @Test
+    fun `spoken days resolve the way the Claude prompt does`() {
+        assertEquals(thursday, dated("buy milk today").dueDate)
+        assertEquals(thursday, dated("pick up the cake tonight").dueDate)
+        assertEquals(thursday.plusDays(1), dated("pick up my prescription tomorrow").dueDate)
+        assertEquals(thursday.plusDays(1), dated("order filters by tomorrow.").dueDate)
+        assertEquals(LocalDate.of(2026, 12, 18), dated("buy bread by Friday").dueDate)
+        assertEquals(LocalDate.of(2026, 12, 21), dated("buy bread for Monday").dueDate)
+        // A bare weekday that is today means next week's.
+        assertEquals(LocalDate.of(2026, 12, 24), dated("buy bread Thursday").dueDate)
+        assertEquals(LocalDate.of(2026, 12, 19), dated("buy bread this Saturday").dueDate)
+        // "Next" skips what is left of this week, but not into the week after.
+        assertEquals(LocalDate.of(2026, 12, 26), dated("buy bread next Saturday").dueDate)
+        assertEquals(LocalDate.of(2026, 12, 21), dated("buy bread next Monday").dueDate)
+        assertEquals(LocalDate.of(2026, 12, 19), dated("buy chains for the weekend").dueDate)
+        assertEquals(LocalDate.of(2026, 12, 19), dated("buy chains this weekend").dueDate)
+        val sunday = LocalDate.of(2026, 12, 20)
+        assertEquals(sunday, dated("buy chains this weekend", sunday).dueDate)
+        assertEquals(LocalDate.of(2026, 12, 21), dated("buy chains next Monday", sunday).dueDate)
+    }
+
+    @Test
+    fun `a day keeps the quantity and the punctuation is tidied`() {
+        val capture = dated("Buy 2 brake pads, on Saturday?")
+        assertEquals(2, capture.quantity)
+        assertEquals("Brake pads", capture.itemName)
+        assertEquals("Buy 2 brake pads", capture.sentence)
+        assertEquals(LocalDate.of(2026, 12, 19), capture.dueDate)
+    }
+
+    @Test
+    fun `a day that is not on the end, or is not a day, stays in the name`() {
+        val tickets = dated("buy Saturday night tickets")
+        assertEquals("Saturday night tickets", tickets.itemName)
+        assertNull(tickets.dueDate)
+        assertEquals("Bread before Friday", dated("buy bread before Friday").itemName)
+        assertEquals("Bread next tomorrow", dated("buy bread next tomorrow").itemName)
+        val weekly = dated("buy milk every Saturday")
+        assertEquals("Milk every Saturday", weekly.itemName)
+        assertNull(weekly.dueDate)
+        assertNull(dated("buy brake pads").dueDate)
+        // Only a day after the verb is no item, so Claude gets it.
+        assertNull(detectPurchase("buy on Saturday", thursday))
+    }
+
     @Test
     fun `each verb starts a purchase`() {
+        assertEquals("Brake pads", name("purchase brake pads"))
         assertEquals("Brake pads", name("buy brake pads"))
         assertEquals("Brake pads", name("pick up brake pads"))
         assertEquals("Brake pads", name("order brake pads"))

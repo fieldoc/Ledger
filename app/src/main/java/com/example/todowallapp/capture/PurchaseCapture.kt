@@ -6,10 +6,13 @@ import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
 import com.example.todowallapp.data.model.PURCHASES_LIST_TITLE
 import com.example.todowallapp.data.model.isPurchasesListTitle
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 
 /*
- * Purchase capture, in plain code with no Claude call. Words that start with "buy", "pick up" or
- * "order" (after any leading filler) are a purchase: the draft is made at once and goes to the
+ * Purchase capture, in plain code with no Claude call. Words that start with "buy", "purchase",
+ * "pick up" or "order" (after any leading filler) are a purchase: the draft is made at once and goes to the
  * Purchases list, unsorted. It works with no network and no API key. Shared by the wall and the
  * phone. The design is in docs/claude/purchase-list.md.
  */
@@ -19,8 +22,9 @@ import com.example.todowallapp.data.model.isPurchasesListTitle
  *
  * @property itemName the words after the verb, tidied: "Brake pads"
  * @property quantity a whole number or number word (one to twelve) that began the item, or null
- * @property sentence the whole spoken sentence, tidied. It is the title when the item is saved
- *   as an ordinary task instead.
+ * @property sentence the whole spoken sentence, tidied, without a spoken day on the end. It is
+ *   the title when the item is saved as an ordinary task instead.
+ * @property dueDate the day spoken on the end ("on Saturday", "by tomorrow"), or null
  * @property enabled true while the draft goes to the Purchases list; switched off, it is saved
  *   as an ordinary task (see [withPurchasesApplied])
  */
@@ -28,7 +32,8 @@ data class PurchaseCapture(
     val itemName: String,
     val quantity: Int?,
     val sentence: String,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val dueDate: LocalDate? = null
 )
 
 /** Leading words that may come before the verb, such as "I need to buy ...". */
@@ -46,7 +51,68 @@ private val PURCHASE_FILLERS = listOf(
     "please"
 )
 
-private val PURCHASE_VERBS = listOf("buy", "pick up", "order")
+private val PURCHASE_VERBS = listOf("buy", "purchase", "pick up", "order")
+
+private val WEEKDAYS = DayOfWeek.values().associateBy { it.name.lowercase() }
+
+/*
+ * A day spoken at the very end: "on Saturday", "by tomorrow", "next Friday", "this weekend".
+ * Only the end is read, so "buy Saturday Night Live tickets" keeps its words. "before Friday"
+ * is left alone, since its deadline is the day before and the words say so better.
+ */
+private val TRAILING_DAY = Regex(
+    "(?:^|[\\s,]+)(?:(?:on|by|for)\\s+)?(?:(this|next|the)\\s+)?" +
+        "(today|tonight|tomorrow|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$",
+    RegexOption.IGNORE_CASE
+)
+
+/**
+ * Words that change what a day on the end means: "before Friday", "every Saturday" (a repeat),
+ * "next tomorrow". With one of them just before it, the day stays in the words.
+ */
+private val DAY_BLOCKERS = setOf(
+    "before", "after", "until", "till", "til", "every", "each", "last", "next", "this", "the", "since"
+)
+
+/**
+ * Splits a spoken day off the end of [text]: the text without it, and the day it means counted
+ * from [today], with the same rules the Claude prompt uses. A bare or "this" weekday is the next
+ * one after today. "Next Friday" is the Friday of next week (Monday starts the week). "The
+ * weekend" or "this weekend" is the coming Saturday, or today on a Saturday or Sunday. "Next" is
+ * only read before a weekday; "next today" and the like are not a day.
+ */
+internal fun splitTrailingDay(text: String, today: LocalDate): Pair<String, LocalDate>? {
+    val match = TRAILING_DAY.find(text) ?: return null
+    val before = text.substring(0, match.range.first)
+    val wordBefore = before.trimEnd().substringAfterLast(' ').lowercase()
+    if (wordBefore in DAY_BLOCKERS) return null
+    val qualifier = match.groupValues[1].lowercase()
+    val word = match.groupValues[2].lowercase()
+    val weekday = WEEKDAYS[word]
+    val date = when {
+        word == "weekend" -> when {
+            qualifier == "next" -> return null
+            today.dayOfWeek == DayOfWeek.SATURDAY || today.dayOfWeek == DayOfWeek.SUNDAY -> today
+            else -> today.with(TemporalAdjusters.next(DayOfWeek.SATURDAY))
+        }
+        weekday == null -> {
+            if (qualifier.isNotEmpty()) return null
+            when (word) {
+                "tomorrow" -> today.plusDays(1)
+                else -> today
+            }
+        }
+        qualifier == "the" -> return null
+        qualifier == "next" -> {
+            // The coming one, moved a week on while it still falls in this week.
+            val coming = today.with(TemporalAdjusters.next(weekday))
+            val nextMonday = today.with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+            if (coming.isBefore(nextMonday)) coming.plusWeeks(1) else coming
+        }
+        else -> today.with(TemporalAdjusters.next(weekday))
+    }
+    return before to date
+}
 
 private val NUMBER_WORDS = mapOf(
     "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5, "six" to 6,
@@ -76,7 +142,7 @@ private fun wordPrefixLength(text: String, prefix: String): Int? {
  * A whole number or a number word from one to twelve at the start of the item is its quantity
  * ("buy 2 brake pads" is 2 and "Brake pads"). "2x4s" is not a number and stays in the name.
  */
-fun detectPurchase(transcript: String): PurchaseCapture? {
+fun detectPurchase(transcript: String, today: LocalDate = LocalDate.now()): PurchaseCapture? {
     val spoken = transcript.replace('’', '\'').replace('‘', '\'').trimEdges()
     if (spoken.isEmpty()) return null
 
@@ -96,7 +162,10 @@ fun detectPurchase(transcript: String): PurchaseCapture? {
 
     val lower = rest.lowercase()
     val verbLength = PURCHASE_VERBS.firstNotNullOfOrNull { wordPrefixLength(lower, it) } ?: return null
-    val afterVerb = rest.substring(verbLength).trimEdges()
+    var afterVerb = rest.substring(verbLength).trimEdges()
+    // A day on the end is the due date, not part of the item: "a new base layer on Saturday".
+    val trailingDay = splitTrailingDay(afterVerb, today)
+    if (trailingDay != null) afterVerb = trailingDay.first.trimEdges()
     if (afterVerb.isEmpty()) return null
 
     var name = afterVerb
@@ -112,13 +181,17 @@ fun detectPurchase(transcript: String): PurchaseCapture? {
     }
     if (name.isEmpty()) return null
 
-    val sentence = transcript.trim().trimStart { !it.isLetterOrDigit() }
+    val tidied = transcript.trim().trimStart { !it.isLetterOrDigit() }
         .trimEnd { it == '.' || it == ',' || it == ';' || it == ':' || it == '!' || it.isWhitespace() }
-        .capitalised()
+    val sentence = (
+        if (trailingDay == null) tidied
+        else splitTrailingDay(tidied.trimEnd { !it.isLetterOrDigit() }, today)?.first?.trimEnd() ?: tidied
+        ).capitalised()
     return PurchaseCapture(
         itemName = name.capitalised(),
         quantity = quantity,
-        sentence = sentence.ifEmpty { spoken.capitalised() }
+        sentence = sentence.ifEmpty { spoken.capitalised() },
+        dueDate = trailingDay?.second
     )
 }
 
@@ -126,7 +199,7 @@ private fun String.capitalised(): String = replaceFirstChar { it.uppercaseChar()
 
 /**
  * The draft shown straight after a purchase is heard: an add of one task, titled with the item
- * name, with no date. It goes to the Purchases list in [lists] (matched by title), or, when
+ * name, due on the day spoken at the end, if any. It goes to the Purchases list in [lists] (matched by title), or, when
  * there is none yet, carries [PURCHASES_LIST_TITLE] as `newListName` so the save makes the list
  * once.
  */
@@ -138,7 +211,7 @@ fun buildPurchaseDraft(
     val existing = lists.firstOrNull { isPurchasesListTitle(it.title) }
     val task = ParsedVoiceTaskItem(
         title = purchase.itemName,
-        dueDate = null,
+        dueDate = purchase.dueDate,
         preferredTime = null,
         targetListId = existing?.id,
         newListName = if (existing == null) PURCHASES_LIST_TITLE else null,
