@@ -7,7 +7,7 @@
 # back plate inside face z -21. Positions below are at rest (not pressed).
 #
 # What it does:
-#   - A 50 mm knurled aluminium knob (100 V grooves) stands 0.5 mm off the front face (z 5.5..27.5). Its underside
+#   - A 37 mm knurled aluminium knob, 16 mm tall (80 V grooves), inside the oak window, stands 0.5 mm off the front face (z 5.5..27.5). Its underside
 #     has a ring groove (r 7.7..15.3, 8.5 deep) that runs round a printed grease collar with 0.3 mm gaps on both
 #     sides, filled with damping grease (Nyogel 767A). Its grub screw faces the floor, out of sight.
 #   - A printed housing (r 20.5, flat at x 178 for the USB-C lead, z -20.7..-5.4) sits behind the oak in place of
@@ -130,6 +130,7 @@ H, C, K = 'Knob housing', 'Grease collar', 'Knob'
 ZB = -21.0 + TRAVEL   # housing back face at rest, -20.4
 BT = 3.8              # boss end (front of the housing)
 KB = 6.3              # underside of the knob, 1.3 mm off the frame face
+KR, KH = 18.5, 16.0   # knob radius and height: 37 mm across, inside the 42 mm oak window with 2.5 mm of oak each side
 unit = []
 # housing (printed PETG, back face down). Bearing stack, back to front: bottom bearing seated against the web's
 # back face (z -6.1), web (z -6.1..-1.0), wave washer on the web's front face, top bearing floating on it.
@@ -165,25 +166,25 @@ unit += ring_cut('PK CollarOuterTrap', C, BT + 2.6, 14.4, 15.1, 0.8)
 unit += [cmd('solid.chamfer', name='PK CollarTipEdges', body=C, edges=[[AX + 15.0, AY, BT + 10.0], [AX + 8.0, AY, BT + 10.0]],
              distance='0.4')]
 # knob (machined aluminium): skirt, ring groove, hub, blind bore, knurl; grub screw faces the floor (-y)
-unit += [cyl('PK KnobBlank', AX, AY, KB, 25.0, 22.0, 'new', K),
+unit += [cyl('PK KnobBlank', AX, AY, KB, KR, KH, 'new', K),
          cyl('PK KnobGroove', AX, AY, KB - 0.1, 15.3, 8.6, 'cut', K),
          cyl('PK KnobHub', AX, AY, KB, 7.7, 8.6, 'join', K),
-         cyl('PK KnobBore', AX, AY, KB - 0.1, 3.015, 17.1, 'cut', K),
-         cmd('solid.chamfer', name='PK KnobTopEdge', body=K, edges=[[AX + 25.0, AY, KB + 22.0]], distance='0.8'),
-         cmd('solid.chamfer', name='PK KnobBottomEdge', body=K, edges=[[AX + 25.0, AY, KB]], distance='0.5'),
-         cyl('PK KnobGrubHole', AX, AY, KB + 12.5, 1.5, 30.0, 'cut', K, axis=(0, -1, 0)),
+         cyl('PK KnobBore', AX, AY, KB - 0.1, 3.015, KH - 2.4 + 0.1, 'cut', K),
+         cmd('solid.chamfer', name='PK KnobTopEdge', body=K, edges=[[AX + KR, AY, KB + KH]], distance='0.6'),
+         cmd('solid.chamfer', name='PK KnobBottomEdge', body=K, edges=[[AX + KR, AY, KB]], distance='0.4'),
+         cyl('PK KnobGrubHole', AX, AY, KB + 11.0, 1.5, 30.0, 'cut', K, axis=(0, -1, 0)),
          cmd('sketch.create', name='PK Knurl profile', plane={'origin': [0, 0, KB + 2.5], 'x_dir': [1, 0, 0], 'y_dir': [0, 1, 0]}),
-         cmd('sketch.line', points=[[AX + 24.5, AY], [AX + 25.3, AY + 0.8], [AX + 25.3, AY - 0.8], [AX + 24.5, AY]]),
+         cmd('sketch.line', points=[[AX + KR - 0.45, AY], [AX + KR + 0.3, AY + 0.55], [AX + KR + 0.3, AY - 0.55], [AX + KR - 0.45, AY]]),
          cmd('sketch.finish'),
-         cmd('solid.extrude', name='PK KnobKnurl', sketch='PK Knurl profile', distance='17', direction='positive',
+         cmd('solid.extrude', name='PK KnobKnurl', sketch='PK Knurl profile', distance=f'{KH - 5.0:g}', direction='positive',
              operation='cut', targets=[K]),
-         cmd('solid.pattern.circular', name='PK KnobKnurls', features=['PK KnobKnurl'], count='100',
+         cmd('solid.pattern.circular', name='PK KnobKnurls', features=['PK KnobKnurl'], count='80',
              axis={'origin': [AX, AY, 0], 'dir': [0, 0, 1]})]
 # shaft (6 mm stainless, two 0.5 mm flats), spacer (brass), magnet hub (aluminium), grub screws, magnet.
 # Hub -16.2..-9.4 with a boss to -9.1 on the bottom bearing's inner ring; magnet face 1.0 mm above the chip,
 # 1.0 mm of aluminium between the magnet and the shaft end (-12.7).
-unit += [cyl('PK Shaft', AX, AY, -12.7, 3.0, KB + 16.5 + 12.7, 'new', 'Knob shaft'),
-         box('PK ShaftKnobFlat', AX - 3.5, AY - 3.5, KB + 4.5, 7.0, 1.0, 12.1, 'cut', 'Knob shaft'),
+unit += [cyl('PK Shaft', AX, AY, -12.7, 3.0, KB + KH - 2.9 + 12.7, 'new', 'Knob shaft'),
+         box('PK ShaftKnobFlat', AX - 3.5, AY - 3.5, KB + 4.5, 7.0, 1.0, KH - 7.3, 'cut', 'Knob shaft'),
          box('PK ShaftHubFlat', AX + 2.5, AY - 3.5, -12.8, 1.0, 7.0, 3.25, 'cut', 'Knob shaft'),
          cyl('PK Spacer', AX, AY, 2.8, 3.5, KB - 2.8, 'new', 'Knob spacer'),
          cyl('PK SpacerBore', AX, AY, 2.7, 3.05, KB - 2.6, 'cut', 'Knob spacer'),
@@ -192,7 +193,7 @@ unit += [cyl('PK Shaft', AX, AY, -12.7, 3.0, KB + 16.5 + 12.7, 'new', 'Knob shaf
          cyl('PK HubBore', AX, AY, -12.7, 3.015, 3.7, 'cut', 'Magnet hub'),
          cyl('PK HubMagnetPocket', AX, AY, -16.3, 3.0, 2.6, 'cut', 'Magnet hub'),
          cyl('PK HubGrubHole', AX + 2.0, AY, -11.1, 1.25, 4.2, 'cut', 'Magnet hub', axis=(1, 0, 0)),
-         cyl('PK KnobGrub', AX, AY - 2.5, KB + 12.5, 1.5, 3.5, 'new', 'Knob grub screw (reference)', axis=(0, -1, 0)),
+         cyl('PK KnobGrub', AX, AY - 2.5, KB + 11.0, 1.5, 3.5, 'new', 'Knob grub screw (reference)', axis=(0, -1, 0)),
          cyl('PK HubGrub', AX + 2.5, AY, -11.1, 1.25, 3.5, 'new', 'Hub grub screw (reference)', axis=(1, 0, 0)),
          cyl('PK Magnet', AX, AY, -16.2, 3.0, 2.5, 'new', 'Magnet (reference)')]
 # MR106ZZ bearings (6 x 10 x 3): inner ring turns with the shaft, outer ring (with its shields) stays

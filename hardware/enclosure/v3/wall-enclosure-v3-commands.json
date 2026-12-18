@@ -832,10 +832,10 @@
   {
    "command": "solid.cylinder",
    "params": {
-    "name": "SpeakerHoleL1",
+    "name": "PF SpeakerHoleAL1",
     "base": [
-     -102.9,
-     67.7375,
+     -104.7,
+     68.0409,
      0.5
     ],
     "axis": [
@@ -843,7 +843,7 @@
      0,
      1
     ],
-    "radius": "1.0",
+    "radius": "0.6",
     "height": "5.5",
     "operation": "cut",
     "targets": [
@@ -854,33 +854,33 @@
   {
    "command": "solid.pattern.rectangular",
    "params": {
-    "name": "SpeakerHolesL",
+    "name": "PF SpeakerHolesAL",
     "features": [
-     "SpeakerHoleL1"
+     "PF SpeakerHoleAL1"
     ],
     "dir1": [
      1,
      0,
      0
     ],
-    "count1": "7",
-    "spacing1": "2.8",
+    "count1": "13",
+    "spacing1": "1.9",
     "dir2": [
      0,
      1,
      0
     ],
-    "count2": "3",
-    "spacing2": "4.85"
+    "count2": "4",
+    "spacing2": "3.2909"
    }
   },
   {
    "command": "solid.cylinder",
    "params": {
-    "name": "SpeakerHoleBL1",
+    "name": "PF SpeakerHoleBL1",
     "base": [
-     -101.5,
-     70.1625,
+     -103.75,
+     69.6864,
      0.5
     ],
     "axis": [
@@ -888,7 +888,7 @@
      0,
      1
     ],
-    "radius": "1.0",
+    "radius": "0.6",
     "height": "5.5",
     "operation": "cut",
     "targets": [
@@ -899,33 +899,33 @@
   {
    "command": "solid.pattern.rectangular",
    "params": {
-    "name": "SpeakerHolesBL",
+    "name": "PF SpeakerHolesBL",
     "features": [
-     "SpeakerHoleBL1"
+     "PF SpeakerHoleBL1"
     ],
     "dir1": [
      1,
      0,
      0
     ],
-    "count1": "6",
-    "spacing1": "2.8",
+    "count1": "12",
+    "spacing1": "1.9",
     "dir2": [
      0,
      1,
      0
     ],
-    "count2": "3",
-    "spacing2": "4.85"
+    "count2": "4",
+    "spacing2": "3.2909"
    }
   },
   {
    "command": "solid.cylinder",
    "params": {
-    "name": "SpeakerHoleR1",
+    "name": "PF SpeakerHoleAR1",
     "base": [
-     86.1,
-     67.7375,
+     81.9,
+     68.0409,
      0.5
     ],
     "axis": [
@@ -933,7 +933,7 @@
      0,
      1
     ],
-    "radius": "1.0",
+    "radius": "0.6",
     "height": "5.5",
     "operation": "cut",
     "targets": [
@@ -944,33 +944,33 @@
   {
    "command": "solid.pattern.rectangular",
    "params": {
-    "name": "SpeakerHolesR",
+    "name": "PF SpeakerHolesAR",
     "features": [
-     "SpeakerHoleR1"
+     "PF SpeakerHoleAR1"
     ],
     "dir1": [
      1,
      0,
      0
     ],
-    "count1": "7",
-    "spacing1": "2.8",
+    "count1": "13",
+    "spacing1": "1.9",
     "dir2": [
      0,
      1,
      0
     ],
-    "count2": "3",
-    "spacing2": "4.85"
+    "count2": "4",
+    "spacing2": "3.2909"
    }
   },
   {
    "command": "solid.cylinder",
    "params": {
-    "name": "SpeakerHoleBR1",
+    "name": "PF SpeakerHoleBR1",
     "base": [
-     87.5,
-     70.1625,
+     82.85,
+     69.6864,
      0.5
     ],
     "axis": [
@@ -978,7 +978,7 @@
      0,
      1
     ],
-    "radius": "1.0",
+    "radius": "0.6",
     "height": "5.5",
     "operation": "cut",
     "targets": [
@@ -989,24 +989,24 @@
   {
    "command": "solid.pattern.rectangular",
    "params": {
-    "name": "SpeakerHolesBR",
+    "name": "PF SpeakerHolesBR",
     "features": [
-     "SpeakerHoleBR1"
+     "PF SpeakerHoleBR1"
     ],
     "dir1": [
      1,
      0,
      0
     ],
-    "count1": "6",
-    "spacing1": "2.8",
+    "count1": "12",
+    "spacing1": "1.9",
     "dir2": [
      0,
      1,
      0
     ],
-    "count2": "3",
-    "spacing2": "4.85"
+    "count2": "4",
+    "spacing2": "3.2909"
    }
   },
   {
@@ -1043,7 +1043,7 @@
       5.0
      ]
     ],
-    "distance": "1"
+    "distance": "0.3"
    }
   },
   {
@@ -4001,8 +4001,8 @@
      0,
      1
     ],
-    "radius": "25",
-    "height": "22",
+    "radius": "18.5",
+    "height": "16",
     "operation": "new",
     "body_name": "Knob"
    }
@@ -4066,7 +4066,7 @@
      1
     ],
     "radius": "3.015",
-    "height": "17.1",
+    "height": "13.7",
     "operation": "cut",
     "targets": [
      "Knob"
@@ -4080,12 +4080,12 @@
     "body": "Knob",
     "edges": [
      [
-      183.5,
+      177.0,
       4.675,
-      28.3
+      22.3
      ]
     ],
-    "distance": "0.8"
+    "distance": "0.6"
    }
   },
   {
@@ -4095,12 +4095,12 @@
     "body": "Knob",
     "edges": [
      [
-      183.5,
+      177.0,
       4.675,
       6.3
      ]
     ],
-    "distance": "0.5"
+    "distance": "0.4"
    }
   },
   {
@@ -4110,7 +4110,7 @@
     "base": [
      158.5,
      4.675,
-     18.8
+     17.3
     ],
     "axis": [
      0,
@@ -4153,19 +4153,19 @@
    "params": {
     "points": [
      [
-      183.0,
+      176.55,
       4.675
      ],
      [
-      183.8,
-      5.475
+      177.3,
+      5.225
      ],
      [
-      183.8,
-      3.875
+      177.3,
+      4.125
      ],
      [
-      183.0,
+      176.55,
       4.675
      ]
     ]
@@ -4180,7 +4180,7 @@
    "params": {
     "name": "PK KnobKnurl",
     "sketch": "PK Knurl profile",
-    "distance": "17",
+    "distance": "11",
     "direction": "positive",
     "operation": "cut",
     "targets": [
@@ -4195,7 +4195,7 @@
     "features": [
      "PK KnobKnurl"
     ],
-    "count": "100",
+    "count": "80",
     "axis": {
      "origin": [
       158.5,
@@ -4225,7 +4225,7 @@
      1
     ],
     "radius": "3",
-    "height": "35.5",
+    "height": "32.1",
     "operation": "new",
     "body_name": "Knob shaft"
    }
@@ -4241,7 +4241,7 @@
     ],
     "length": "7",
     "width": "1",
-    "height": "12.1",
+    "height": "8.7",
     "operation": "cut",
     "targets": [
      "Knob shaft"
@@ -4423,7 +4423,7 @@
     "base": [
      158.5,
      2.175,
-     18.8
+     17.3
     ],
     "axis": [
      0,
@@ -5983,11 +5983,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop01",
+    "name": "PF VentTop01",
     "corner": [
-     -100.75,
+     -90.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6001,65 +6001,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop02",
-    "corner": [
-     -96.75,
-     82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop03",
-    "corner": [
-     -92.75,
-     82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop04",
-    "corner": [
-     -88.75,
-     82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop05",
+    "name": "PF VentTop02",
     "corner": [
      -84.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6073,11 +6019,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop06",
+    "name": "PF VentTop03",
     "corner": [
-     -56.75,
+     -78.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6091,11 +6037,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop07",
+    "name": "PF VentTop04",
     "corner": [
-     -52.75,
+     -72.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6109,11 +6055,65 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop08",
+    "name": "PF VentTop05",
+    "corner": [
+     -66.75,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop06",
+    "corner": [
+     -60.75,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop07",
+    "corner": [
+     -54.75,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop08",
     "corner": [
      -48.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6127,11 +6127,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop09",
+    "name": "PF VentTop09",
     "corner": [
-     -44.75,
+     -42.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6145,29 +6145,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop10",
-    "corner": [
-     -40.75,
-     82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop11",
+    "name": "PF VentTop10",
     "corner": [
      -36.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6181,11 +6163,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop12",
+    "name": "PF VentTop11",
     "corner": [
-     -2.75,
+     -30.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6199,11 +6181,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop13",
+    "name": "PF VentTop12",
     "corner": [
-     1.25,
+     -24.75,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6217,11 +6199,83 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop14",
+    "name": "PF VentTop13",
+    "corner": [
+     -18.75,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop14",
+    "corner": [
+     -12.75,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop15",
+    "corner": [
+     -6.75,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop16",
+    "corner": [
+     -0.75,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop17",
     "corner": [
      5.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6235,11 +6289,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop15",
+    "name": "PF VentTop18",
     "corner": [
-     9.25,
+     11.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6253,29 +6307,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop16",
-    "corner": [
-     13.25,
-     82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop17",
+    "name": "PF VentTop19",
     "corner": [
      17.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6289,11 +6325,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop18",
+    "name": "PF VentTop20",
     "corner": [
-     21.25,
+     23.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6307,11 +6343,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop19",
+    "name": "PF VentTop21",
     "corner": [
-     25.25,
+     29.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6325,11 +6361,47 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop20",
+    "name": "PF VentTop22",
+    "corner": [
+     35.25,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop23",
+    "corner": [
+     41.25,
+     82.9,
+     -14.0
+    ],
+    "length": "1.5",
+    "width": "9.5",
+    "height": "7.0",
+    "operation": "cut",
+    "targets": [
+     "Frame"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF VentTop24",
     "corner": [
      47.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6343,11 +6415,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop21",
+    "name": "PF VentTop25",
     "corner": [
-     51.25,
+     53.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6361,29 +6433,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop22",
-    "corner": [
-     55.25,
-     82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop23",
+    "name": "PF VentTop26",
     "corner": [
      59.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6397,11 +6451,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop24",
+    "name": "PF VentTop27",
     "corner": [
-     63.25,
+     65.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6415,29 +6469,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop25",
-    "corner": [
-     67.25,
-     82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop26",
+    "name": "PF VentTop28",
     "corner": [
      71.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6451,11 +6487,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop27",
+    "name": "PF VentTop29",
     "corner": [
-     75.25,
+     77.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6469,29 +6505,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop28",
-    "corner": [
-     79.25,
-     82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop29",
+    "name": "PF VentTop30",
     "corner": [
      83.25,
      82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -6505,29 +6523,11 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "VentSlotTop30",
+    "name": "PF VentTop31",
     "corner": [
-     93.25,
+     89.25,
      82.9,
-     -18.5
-    ],
-    "length": "1.5",
-    "width": "9.5",
-    "height": "7.0",
-    "operation": "cut",
-    "targets": [
-     "Frame"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "VentSlotTop31",
-    "corner": [
-     97.25,
-     82.9,
-     -18.5
+     -14.0
     ],
     "length": "1.5",
     "width": "9.5",
@@ -8017,53 +8017,149 @@
    }
   },
   {
+   "command": "solid.box",
+   "params": {
+    "name": "PF RebateOuter",
+    "body_name": "pf_rebate_outer",
+    "corner": [
+     -120.0,
+     "-73.325-bottom_ext+(-7)",
+     -26.0
+    ],
+    "length": 314.5,
+    "width": "165+bottom_ext-(-7)-(-7)",
+    "height": 3.8,
+    "operation": "new"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF RebateLip",
+    "body_name": "pf_rebate_lip",
+    "corner": [
+     -111.0,
+     "-73.325-bottom_ext+(3.5)",
+     -26.0
+    ],
+    "length": 296.5,
+    "width": "165+bottom_ext-(3.5)-(2.2)",
+    "height": 1.3,
+    "operation": "new"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "name": "PF RebateLipRound",
+    "body": "pf_rebate_lip",
+    "edges": [
+     [
+      -111.0,
+      -78.825,
+      -25.5
+     ],
+     [
+      -111.0,
+      89.475,
+      -25.5
+     ],
+     [
+      185.5,
+      -78.825,
+      -25.5
+     ],
+     [
+      185.5,
+      89.475,
+      -25.5
+     ]
+    ],
+    "radius": "10.5"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "PF RebateTaper",
+    "body_name": "pf_rebate_taper",
+    "corner": [
+     -113.6,
+     "-73.325-bottom_ext+(0.9)",
+     -24.8
+    ],
+    "length": 301.7,
+    "width": "165+bottom_ext-(0.9)-(-0.4)",
+    "height": 3.4,
+    "operation": "new"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "name": "PF RebateTaperRound",
+    "body": "pf_rebate_taper",
+    "edges": [
+     [
+      -113.6,
+      -81.425,
+      -23.0
+     ],
+     [
+      -113.6,
+      92.075,
+      -23.0
+     ],
+     [
+      188.1,
+      -81.425,
+      -23.0
+     ],
+     [
+      188.1,
+      92.075,
+      -23.0
+     ]
+    ],
+    "radius": "13.1"
+   }
+  },
+  {
    "command": "solid.chamfer",
    "params": {
-    "name": "PlateWallChamfer",
-    "body": "Back plate",
+    "name": "PF RebateTaperSlope",
+    "body": "pf_rebate_taper",
     "edges": [
      [
       0,
-      91.675,
-      -25.8
-     ],
-     [
-      0,
-      -82.325,
-      -25.8
-     ],
-     [
-      -114.5,
-      4,
-      -25.8
-     ],
-     [
-      189.0,
-      4,
-      -25.8
-     ],
-     [
-      -110.4,
-      -78.225,
-      -25.8
-     ],
-     [
-      -110.4,
-      87.575,
-      -25.8
-     ],
-     [
-      184.9,
-      -78.225,
-      -25.8
-     ],
-     [
-      184.9,
-      87.575,
-      -25.8
+      -81.425,
+      -24.8
      ]
     ],
-    "distance": "2"
+    "distance": "2.6"
+   }
+  },
+  {
+   "command": "solid.combine",
+   "params": {
+    "name": "PF RebateTool",
+    "target": "pf_rebate_outer",
+    "tools": [
+     "pf_rebate_lip",
+     "pf_rebate_taper"
+    ],
+    "operation": "cut"
+   }
+  },
+  {
+   "command": "solid.combine",
+   "params": {
+    "name": "PF RebateCut",
+    "target": "Back plate",
+    "tools": [
+     "pf_rebate_outer"
+    ],
+    "operation": "cut"
    }
   },
   {
