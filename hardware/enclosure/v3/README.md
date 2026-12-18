@@ -174,6 +174,12 @@ The click switch wires to a spare GPIO on the ESP32 and to ground, with the inte
 - Check the click feels crisp. If it feels mushy, the guide pins are too tight: ream the housing's holes to 4.4 mm. If the knob rattles, add a turn of tape round each pin.
 
 - Before printing the frame, measure the position of the screen's active area and of the light sensor on the real tablet, and set the four parameters `scr_cx`, `scr_cy`, `sens_x` and `sens_y`. Check them with the window test strip.
+  - Found on 18 Dec 2026, without calipers. Lenovo's service manual gives the tablet as 210 x 146 mm, and 3 to 7 mm thick. It gives no screen position and does not show the light sensor. Nor does iFixit's main board guide.
+  - A straightened photo of the tablet showing a white line on its edge pixels gave these margins from the glass edge to the screen, with the tablet hanging barrel up: right (USB) end 20.3, left (logo) end 20.0, bottom (thin edge) 9.7, top (barrel) about 28, all ±0.5 mm. The photo read the length as 212.6 mm against Lenovo's 210, so the ends are probably about 19.0 and 18.7, close to the model's 18.85. The bottom margin may be as low as about 8.5, against the model's 10.0, so measure it.
+  - Light sensor: in a fingertip test with the reading logged over adb, a fingertip read 0 lux somewhere in the first sweep, but the spot was not pinned down. Not it: the middle of the right end's border (only a partial dip), that border near the barrel, the same border near the bottom corner, the middle of the left end's border. Not yet tried: the black strip between the screen and the barrel, the barrel's front face, the bottom border.
+  - The tablet has no front camera, only the rotating one in the barrel.
+  - A plain photo shows the micro-USB plug about 35 to 38 mm from the barrel edge, against 25 mm in the model. Check the plug and its cable path before printing.
+  - With a tight window the tablet must sit in a fixed place. It can move about 3 mm up and down in the pocket, so add foam above the barrel to hold it on the pocket floor, as the left-end foam holds it against the right end.
 - Check that the Yoga Tab 3 8's speakers really sit under the two round-hole grilles.
 - Check that a fingertip reaches the full 3 mm press in the power button's dimple.
 - The tablet's edge-on shape comes from the desk test stand's fit prints, not from Lenovo. If a fit print against the real tablet shows the barrel or back is thicker than below, the 1.0 mm foam gaps are the margin.
