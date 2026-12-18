@@ -17,7 +17,7 @@
 #   - The grease collar sits on the end of the boss, located by a spigot in the bearing pocket and turned against
 #     by two tabs in two slots, so it moves with the housing and cannot turn. It clears the oak by 0.5 mm. Two small
 #     grooves stop grease creeping to the bearing or out under the knob.
-#   - Click: the housing slides along z on two guide pins printed on the back plate (r 2.0 in r 2.15 holes). Two
+#   - Click: the housing slides along z on two guide pins printed on the back plate (r 2.0 in r 2.3 holes, as FDM holes print small). Two
 #     springs (the power button's spring: 6.0 OD, 0.4 wire, 8 free, about 0.35 N/mm) push it forward against the
 #     back of the oak, which in turn holds the oak against the frame lip. Pressing the knob pushes the whole unit
 #     back 0.3 mm, until the housing's back face meets the back plate. On the way the AS5600 board's back presses
@@ -47,8 +47,13 @@ import json, sys
 src, dst = sys.argv[1], sys.argv[2]
 cmds = json.load(open(src))['commands']
 AX, AY = 158.5, 4.675
-TRAVEL = 0.3          # press travel, housing back face to back plate
-PIN_DY = 16.5         # guide pins and springs at (AX, AY +- PIN_DY)
+TRAVEL = 0.6          # press travel at nominal oak thickness, housing back face to back plate
+SW_PRESS = 0.25       # how far a full press pushes the switch button (its travel is about 0.25 +- 0.1)
+# so the switch is SW_GAP = TRAVEL - SW_PRESS = 0.35 below the board at rest: the oak can be about 0.3 mm thinner or
+# thicker than 7.9 and the knob still clicks
+PIN_DY = 16.0         # guide pins and springs at (AX, AY +- PIN_DY)
+PIN_R = 2.25          # guide pin radius; holes 0.25 bigger, as FDM holes print small
+PIN_TOP = -8.0        # pin tips, for about 12.4 mm of engagement so a press near the rim does not jam
 
 def idx(name):
     h = [i for i, c in enumerate(cmds) if c['params'].get('name') == name]
@@ -105,8 +110,12 @@ r = find('EncoderPinRelief'); eq(r['corner'][2], -23.4)   # the switch pocket si
 
 # 1. back plate: the bracket's four screw holes go; two guide pins, the switch pocket and its wire channel come
 PB = 'Back plate'
-plate = [cyl(f'PK GuidePin{i}', AX, AY + sy * PIN_DY, -21.05, 2.0, 8.55, 'join', PB) for i, sy in ((1, 1), (2, -1))]
-plate += [box('PK SwitchPocket', AX - 3.15, AY - 3.15, -25.1, 6.3, 6.3, 4.2, 'cut', PB),
+plate = [cyl(f'PK GuidePin{i}', AX, AY + sy * PIN_DY, -21.05, PIN_R, PIN_TOP + 21.05, 'join', PB) for i, sy in ((1, 1), (2, -1))]
+plate += [cmd('solid.chamfer', name=f'PK GuidePinTip{i}', body=PB, edges=[[AX + PIN_R, AY + sy * PIN_DY, PIN_TOP]], distance='0.5')
+          for i, sy in ((1, 1), (2, -1))]
+# switch: body on the pocket floor (0.85 mm of plate left under it), button top SW_TOP
+SW_TOP = -21.0 + 0.1 + SW_PRESS                     # board back is 0.1 above the housing back; full press = SW_PRESS
+plate += [box('PK SwitchPocket', AX - 3.15, AY - 3.15, SW_TOP - 4.3, 6.3, 6.3, 4.3 - 0.25, 'cut', PB),
           box('PK SwitchWireA', 151.5, AY - 1.0, -22.6, 4.0, 2.0, 1.7, 'cut', PB),
           box('PK SwitchWireB', 151.5, AY - 1.0, -22.6, 2.0, 22.5, 1.7, 'cut', PB)]
 replace('B2brkHole1', plate)
@@ -118,81 +127,90 @@ h = find('OakShaftHole'); eq(h['radius'], 3.7); h['radius'] = '7.95'
 
 # 3. the knob unit, in place of the encoder, its nut, the old knob and the bracket
 H, C, K = 'Knob housing', 'Grease collar', 'Knob'
-ZB = -21.0 + TRAVEL   # housing back face at rest, -20.7
+ZB = -21.0 + TRAVEL   # housing back face at rest, -20.4
+BT = 3.8              # boss end (front of the housing)
+KB = 6.3              # underside of the knob, 1.3 mm off the frame face
 unit = []
-# housing (printed PETG, back face down)
+# housing (printed PETG, back face down). Bearing stack, back to front: bottom bearing seated against the web's
+# back face (z -6.1), web (z -6.1..-1.0), wave washer on the web's front face, top bearing floating on it.
 unit += [cyl('PK Housing', AX, AY, ZB, 20.5, -5.4 - ZB, 'new', H),
-         cyl('PK HousingBoss', AX, AY, -5.4, 7.5, 8.4, 'join', H),
+         cyl('PK HousingBoss', AX, AY, -5.4, 7.5, BT + 5.4, 'join', H),
          cmd('solid.chamfer', name='PK HousingEdge', body=H, edges=[[AX - 20.5, AY, -5.4]], distance='1.0'),
          box('PK HousingFlat', AX + 19.5, AY - 25.0, -21.5, 5.0, 50.0, 17.0, 'cut', H),
-         cyl('PK TopPocket', AX, AY, -1.0, 5.05, 4.2, 'cut', H),
-         cyl('PK Ledge', AX, AY, -6.2, 4.5, 5.3, 'cut', H),
-         cyl('PK BottomPocket', AX, AY, -9.9, 5.05, 3.8, 'cut', H),
-         cyl('PK HousingHubBore', AX, AY, -19.1, 6.5, 9.2, 'cut', H),
+         cyl('PK TopPocket', AX, AY, -1.0, 5.1, BT + 1.1, 'cut', H),        # slip fit: this bearing floats on the washer
+         cyl('PK Ledge', AX, AY, -6.2, 4.2, 5.3, 'cut', H),
+         cyl('PK BottomPocket', AX, AY, -9.1, 5.05, 3.0, 'cut', H),
+         cyl('PK HousingHubBore', AX, AY, ZB + 1.0, 6.5, -9.1 - ZB - 1.0, 'cut', H),
+         # the board is glued forward against a 1.75 mm ledge round its edge, with 1.25 mm of room over the rest of
+         # it for its small parts; its back sits 0.1 mm inside the housing's back face
          box('PK BoardRecess', AX - 11.75, AY - 11.75, ZB - 0.1, 23.5, 23.5, 1.8, 'cut', H),
+         box('PK BoardClearance', AX - 10.0, AY - 10.0, ZB + 1.65, 20.0, 20.0, 1.3, 'cut', H),
          box('PK WireChannel', 150.0, AY + 10.825, ZB - 0.1, 4.0, 12.0, 4.1, 'cut', H),
-         box('PK KeySlot1', AX + 5.0, AY - 1.5, 2.0, 2.6, 3.0, 1.1, 'cut', H),
-         box('PK KeySlot2', AX - 7.6, AY - 1.5, 2.0, 2.6, 3.0, 1.1, 'cut', H),
-         cyl('PK GrubAccess', AX + 6.0, AY, -11.65, 1.6, 16.0, 'cut', H, axis=(1, 0, 0))]
+         box('PK KeySlot1', AX + 5.0, AY - 1.5, BT - 1.0, 2.6, 3.0, 1.1, 'cut', H),
+         box('PK KeySlot2', AX - 7.6, AY - 1.5, BT - 1.0, 2.6, 3.0, 1.1, 'cut', H),
+         cyl('PK GrubAccess', AX + 6.0, AY, -11.1, 1.6, 16.0, 'cut', H, axis=(1, 0, 0))]
 for i, sy in ((1, 1), (2, -1)):
-    unit += [cyl(f'PK GuideHole{i}', AX, AY + sy * PIN_DY, ZB - 0.1, 2.15, 9.8, 'cut', H),
+    unit += [cyl(f'PK GuideHole{i}', AX, AY + sy * PIN_DY, ZB - 0.1, PIN_R + 0.25, -6.4 - ZB + 0.1, 'cut', H),
              cyl(f'PK SpringPocket{i}', AX, AY + sy * PIN_DY, ZB - 0.1, 3.25, 4.6, 'cut', H)]
 # grease collar (printed, ring top down): base on the boss end, spigot in the bearing pocket, two key tabs
-unit += [cyl('PK CollarBase', AX, AY, 3.0, 15.0, 1.5, 'new', C),
-         cyl('PK CollarSpigot', AX, AY, 2.5, 5.0, 0.55, 'join', C),
-         cyl('PK CollarRing', AX, AY, 4.5, 15.0, 8.5, 'join', C),
-         cyl('PK CollarRingBore', AX, AY, 4.5, 8.0, 8.6, 'cut', C),
-         cyl('PK CollarBore', AX, AY, 2.4, 3.9, 2.2, 'cut', C),
-         box('PK CollarTab1', AX + 5.3, AY - 1.3, 2.1, 2.0, 2.6, 0.95, 'join', C),
-         box('PK CollarTab2', AX - 7.3, AY - 1.3, 2.1, 2.0, 2.6, 0.95, 'join', C)]
-unit += ring_cut('PK CollarInnerTrap', C, 3.9, 4.5, 7.0, 0.65)
-unit += ring_cut('PK CollarOuterTrap', C, 5.6, 14.4, 15.1, 0.8)
+unit += [cyl('PK CollarBase', AX, AY, BT, 15.0, 1.5, 'new', C),
+         cyl('PK CollarSpigot', AX, AY, BT - 0.5, 4.8, 0.55, 'join', C),
+         cyl('PK CollarRing', AX, AY, BT + 1.5, 15.0, 8.5, 'join', C),
+         cyl('PK CollarRingBore', AX, AY, BT + 1.5, 8.0, 8.6, 'cut', C),
+         cyl('PK CollarBore', AX, AY, BT - 0.6, 3.9, 2.2, 'cut', C),
+         box('PK CollarTab1', AX + 5.3, AY - 1.3, BT - 0.9, 2.0, 2.6, 0.95, 'join', C),
+         box('PK CollarTab2', AX - 7.3, AY - 1.3, BT - 0.9, 2.0, 2.6, 0.95, 'join', C)]
+unit += ring_cut('PK CollarInnerTrap', C, BT + 0.9, 3.85, 7.0, 0.65)
+unit += ring_cut('PK CollarOuterTrap', C, BT + 2.6, 14.4, 15.1, 0.8)
+unit += [cmd('solid.chamfer', name='PK CollarTipEdges', body=C, edges=[[AX + 15.0, AY, BT + 10.0], [AX + 8.0, AY, BT + 10.0]],
+             distance='0.4')]
 # knob (machined aluminium): skirt, ring groove, hub, blind bore, knurl; grub screw faces the floor (-y)
-unit += [cyl('PK KnobBlank', AX, AY, 5.5, 25.0, 22.0, 'new', K),
-         cyl('PK KnobGroove', AX, AY, 5.4, 15.3, 8.6, 'cut', K),
-         cyl('PK KnobHub', AX, AY, 5.5, 7.7, 8.6, 'join', K),
-         cyl('PK KnobBore', AX, AY, 5.4, 3.015, 17.1, 'cut', K),
-         cmd('solid.chamfer', name='PK KnobTopEdge', body=K, edges=[[AX + 25.0, AY, 27.5]], distance='0.8'),
-         cmd('solid.chamfer', name='PK KnobBottomEdge', body=K, edges=[[AX + 25.0, AY, 5.5]], distance='0.5'),
-         cyl('PK KnobGrubHole', AX, AY, 18.0, 1.5, 30.0, 'cut', K, axis=(0, -1, 0)),
-         cmd('sketch.create', name='PK Knurl profile', plane={'origin': [0, 0, 8.0], 'x_dir': [1, 0, 0], 'y_dir': [0, 1, 0]}),
+unit += [cyl('PK KnobBlank', AX, AY, KB, 25.0, 22.0, 'new', K),
+         cyl('PK KnobGroove', AX, AY, KB - 0.1, 15.3, 8.6, 'cut', K),
+         cyl('PK KnobHub', AX, AY, KB, 7.7, 8.6, 'join', K),
+         cyl('PK KnobBore', AX, AY, KB - 0.1, 3.015, 17.1, 'cut', K),
+         cmd('solid.chamfer', name='PK KnobTopEdge', body=K, edges=[[AX + 25.0, AY, KB + 22.0]], distance='0.8'),
+         cmd('solid.chamfer', name='PK KnobBottomEdge', body=K, edges=[[AX + 25.0, AY, KB]], distance='0.5'),
+         cyl('PK KnobGrubHole', AX, AY, KB + 12.5, 1.5, 30.0, 'cut', K, axis=(0, -1, 0)),
+         cmd('sketch.create', name='PK Knurl profile', plane={'origin': [0, 0, KB + 2.5], 'x_dir': [1, 0, 0], 'y_dir': [0, 1, 0]}),
          cmd('sketch.line', points=[[AX + 24.5, AY], [AX + 25.3, AY + 0.8], [AX + 25.3, AY - 0.8], [AX + 24.5, AY]]),
          cmd('sketch.finish'),
          cmd('solid.extrude', name='PK KnobKnurl', sketch='PK Knurl profile', distance='17', direction='positive',
              operation='cut', targets=[K]),
          cmd('solid.pattern.circular', name='PK KnobKnurls', features=['PK KnobKnurl'], count='100',
              axis={'origin': [AX, AY, 0], 'dir': [0, 0, 1]})]
-# shaft (6 mm steel, two 0.5 mm flats), spacer (brass), magnet hub (aluminium), grub screws, magnet
-unit += [cyl('PK Shaft', AX, AY, -13.1, 3.0, 35.1, 'new', 'Knob shaft'),
-         box('PK ShaftKnobFlat', AX - 3.5, AY - 3.5, 10.0, 7.0, 1.0, 12.1, 'cut', 'Knob shaft'),
-         box('PK ShaftHubFlat', AX + 2.5, AY - 3.5, -13.2, 1.0, 7.0, 3.25, 'cut', 'Knob shaft'),
-         cyl('PK Spacer', AX, AY, 2.0, 3.5, 3.5, 'new', 'Knob spacer'),
-         cyl('PK SpacerBore', AX, AY, 1.9, 3.05, 3.7, 'cut', 'Knob spacer'),
-         cyl('PK Hub', AX, AY, -16.6, 6.0, 6.4, 'new', 'Magnet hub'),
-         cyl('PK HubBoss', AX, AY, -10.2, 3.6, 0.3, 'join', 'Magnet hub'),
-         cyl('PK HubBore', AX, AY, -13.1, 3.015, 3.3, 'cut', 'Magnet hub'),
-         cyl('PK HubMagnetPocket', AX, AY, -16.7, 3.0, 2.6, 'cut', 'Magnet hub'),
-         cyl('PK HubGrubHole', AX + 2.0, AY, -11.65, 1.25, 4.2, 'cut', 'Magnet hub', axis=(1, 0, 0)),
-         cyl('PK KnobGrub', AX, AY - 2.5, 18.0, 1.5, 3.5, 'new', 'Knob grub screw (reference)', axis=(0, -1, 0)),
-         cyl('PK HubGrub', AX + 2.5, AY, -11.65, 1.25, 3.5, 'new', 'Hub grub screw (reference)', axis=(1, 0, 0)),
-         cyl('PK Magnet', AX, AY, -16.6, 3.0, 2.5, 'new', 'Magnet (reference)')]
+# shaft (6 mm stainless, two 0.5 mm flats), spacer (brass), magnet hub (aluminium), grub screws, magnet.
+# Hub -16.2..-9.4 with a boss to -9.1 on the bottom bearing's inner ring; magnet face 1.0 mm above the chip,
+# 1.0 mm of aluminium between the magnet and the shaft end (-12.7).
+unit += [cyl('PK Shaft', AX, AY, -12.7, 3.0, KB + 16.5 + 12.7, 'new', 'Knob shaft'),
+         box('PK ShaftKnobFlat', AX - 3.5, AY - 3.5, KB + 4.5, 7.0, 1.0, 12.1, 'cut', 'Knob shaft'),
+         box('PK ShaftHubFlat', AX + 2.5, AY - 3.5, -12.8, 1.0, 7.0, 3.25, 'cut', 'Knob shaft'),
+         cyl('PK Spacer', AX, AY, 2.8, 3.5, KB - 2.8, 'new', 'Knob spacer'),
+         cyl('PK SpacerBore', AX, AY, 2.7, 3.05, KB - 2.6, 'cut', 'Knob spacer'),
+         cyl('PK Hub', AX, AY, -16.2, 6.0, 6.8, 'new', 'Magnet hub'),
+         cyl('PK HubBoss', AX, AY, -9.4, 3.6, 0.3, 'join', 'Magnet hub'),
+         cyl('PK HubBore', AX, AY, -12.7, 3.015, 3.7, 'cut', 'Magnet hub'),
+         cyl('PK HubMagnetPocket', AX, AY, -16.3, 3.0, 2.6, 'cut', 'Magnet hub'),
+         cyl('PK HubGrubHole', AX + 2.0, AY, -11.1, 1.25, 4.2, 'cut', 'Magnet hub', axis=(1, 0, 0)),
+         cyl('PK KnobGrub', AX, AY - 2.5, KB + 12.5, 1.5, 3.5, 'new', 'Knob grub screw (reference)', axis=(0, -1, 0)),
+         cyl('PK HubGrub', AX + 2.5, AY, -11.1, 1.25, 3.5, 'new', 'Hub grub screw (reference)', axis=(1, 0, 0)),
+         cyl('PK Magnet', AX, AY, -16.2, 3.0, 2.5, 'new', 'Magnet (reference)')]
 # MR106ZZ bearings (6 x 10 x 3): inner ring turns with the shaft, outer ring (with its shields) stays
-for tag, z0 in (('Top', -1.0), ('Bottom', -9.9)):
+for tag, z0 in (('Top', -0.2), ('Bottom', -9.1)):
     unit += [cyl(f'PK {tag}Inner', AX, AY, z0, 3.65, 3.0, 'new', f'{tag} bearing inner ring (reference)'),
              cyl(f'PK {tag}InnerBore', AX, AY, z0 - 0.1, 3.0, 3.2, 'cut', f'{tag} bearing inner ring (reference)'),
              cyl(f'PK {tag}Outer', AX, AY, z0, 5.0, 3.0, 'new', f'{tag} bearing outer ring (reference)'),
              cyl(f'PK {tag}OuterBore', AX, AY, z0 - 0.1, 3.75, 3.2, 'cut', f'{tag} bearing outer ring (reference)')]
-unit += [cyl('PK WaveWasher', AX, AY, -6.9, 4.95, 0.8, 'new', 'Wave washer (reference)'),
-         cyl('PK WaveWasherBore', AX, AY, -7.0, 3.9, 1.0, 'cut', 'Wave washer (reference)'),
-         box('PK SensorBoard', AX - 11.5, AY - 11.5, ZB, 23.0, 23.0, 1.6, 'new', 'AS5600 board (reference)'),
-         box('PK SensorChip', AX - 2.5, AY - 2.0, ZB + 1.6, 5.0, 4.0, 1.5, 'join', 'AS5600 board (reference)'),
-         # 6 x 6 x 4.3 mm SMD tactile switch: body in the plate pocket, actuator 0.05 mm below the board's back at rest,
-         # so a full press moves it 0.25 mm and the back plate, not the switch, takes the push
-         box('PK SwitchBody', AX - 3.0, AY - 3.0, -25.05, 6.0, 6.0, 3.5, 'new', 'Click switch (reference)'),
-         cyl('PK SwitchActuator', AX, AY, -21.55, 1.75, 0.8, 'join', 'Click switch (reference)')]
+unit += [cyl('PK WaveWasher', AX, AY, -1.0, 4.95, 0.8, 'new', 'Wave washer (reference)'),
+         cyl('PK WaveWasherBore', AX, AY, -1.1, 3.9, 1.0, 'cut', 'Wave washer (reference)'),
+         box('PK SensorBoard', AX - 11.5, AY - 11.5, ZB + 0.1, 23.0, 23.0, 1.6, 'new', 'AS5600 board (reference)'),
+         box('PK SensorChip', AX - 2.5, AY - 2.0, ZB + 1.7, 5.0, 4.0, 1.5, 'join', 'AS5600 board (reference)'),
+         # 6 x 6 x 4.3 mm tactile switch on the pocket floor; its button is SW_GAP below the board's back at rest
+         box('PK SwitchBody', AX - 3.0, AY - 3.0, SW_TOP - 4.3, 6.0, 6.0, 3.5, 'new', 'Click switch (reference)'),
+         cyl('PK SwitchActuator', AX, AY, SW_TOP - 0.8, 1.75, 0.8, 'join', 'Click switch (reference)')]
 for i, sy in ((1, 1), (2, -1)):
-    unit += [cyl(f'PK Spring{i}', AX, AY + sy * PIN_DY, -21.0, 3.0, 4.8, 'new', f'Knob spring {i} (reference)'),
-             cyl(f'PK Spring{i}Bore', AX, AY + sy * PIN_DY, -21.1, 2.6, 5.0, 'cut', f'Knob spring {i} (reference)')]
+    unit += [cyl(f'PK Spring{i}', AX, AY + sy * PIN_DY, -21.0, 3.0, ZB - 0.1 + 4.6 + 21.0, 'new', f'Knob spring {i} (reference)'),
+             cyl(f'PK Spring{i}Bore', AX, AY + sy * PIN_DY, -21.1, 2.6, 6.0, 'cut', f'Knob spring {i} (reference)')]
 replace('EncBody', unit)
 for n in OLD[1:] + [f'oak back {i}' for i in range(1, 5)]:
     drop(n)
