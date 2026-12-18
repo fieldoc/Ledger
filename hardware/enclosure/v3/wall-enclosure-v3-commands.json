@@ -752,42 +752,6 @@
   {
    "command": "solid.box",
    "params": {
-    "name": "SeamRevealTop",
-    "corner": [
-     -0.4,
-     60.9,
-     4.0
-    ],
-    "length": "0.8",
-    "width": "31.775",
-    "height": "4.0",
-    "operation": "cut",
-    "targets": [
-     "Frame whole"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "SeamRevealBot",
-    "corner": [
-     -0.4,
-     -74.325,
-     4.0
-    ],
-    "length": "0.8",
-    "width": "13.425",
-    "height": "4.0",
-    "operation": "cut",
-    "targets": [
-     "Frame whole"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
     "name": "SpeakerSlotL1",
     "corner": [
      -104.0,
@@ -2157,150 +2121,10 @@
    }
   },
   {
-   "command": "solid.move",
-   "params": {
-    "name": "FrameCopy",
-    "bodies": [
-     "Frame whole"
-    ],
-    "translate": [
-     0,
-     0,
-     0
-    ],
-    "copy": true,
-    "body_name": "Frame left"
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "CutRightHalf",
-    "corner": [
-     0,
-     -78.325,
-     -30
-    ],
-    "length": "194.0",
-    "width": "175.0",
-    "height": "45",
-    "operation": "cut",
-    "targets": [
-     "Frame left"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "CutLeftHalf",
-    "corner": [
-     -119.5,
-     -78.325,
-     -30
-    ],
-    "length": "119.5",
-    "width": "175.0",
-    "height": "45",
-    "operation": "cut",
-    "targets": [
-     "Frame whole"
-    ]
-   }
-  },
-  {
    "command": "body.rename",
    "params": {
     "body": "Frame whole",
-    "name": "Frame right"
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "SeamPin_87.675_-10",
-    "base": [
-     -0.5,
-     87.675,
-     -10
-    ],
-    "axis": [
-     1,
-     0,
-     0
-    ],
-    "radius": "1.5",
-    "height": "5.5",
-    "operation": "join",
-    "targets": [
-     "Frame left"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "SeamHole_87.675_-10",
-    "base": [
-     -0.1,
-     87.675,
-     -10
-    ],
-    "axis": [
-     1,
-     0,
-     0
-    ],
-    "radius": "1.7",
-    "height": "5.6",
-    "operation": "cut",
-    "targets": [
-     "Frame right"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "SeamPin_87.675_-17",
-    "base": [
-     -0.5,
-     87.675,
-     -17
-    ],
-    "axis": [
-     1,
-     0,
-     0
-    ],
-    "radius": "1.5",
-    "height": "5.5",
-    "operation": "join",
-    "targets": [
-     "Frame left"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "SeamHole_87.675_-17",
-    "base": [
-     -0.1,
-     87.675,
-     -17
-    ],
-    "axis": [
-     1,
-     0,
-     0
-    ],
-    "radius": "1.7",
-    "height": "5.6",
-    "operation": "cut",
-    "targets": [
-     "Frame right"
-    ]
+    "name": "Frame"
    }
   },
   {
@@ -2312,18 +2136,18 @@
      -73.325,
      -25.8
     ],
-    "length": "174.5",
+    "length": "303.5",
     "width": "165.0",
     "height": "4.8",
     "operation": "new",
-    "body_name": "Back plate left"
+    "body_name": "Back plate"
    }
   },
   {
    "command": "solid.fillet",
    "params": {
     "name": "B1Corners",
-    "body": "Back plate left",
+    "body": "Back plate",
     "edges": [
      [
       -114.5,
@@ -2334,45 +2158,19 @@
       -114.5,
       91.675,
       -23
+     ],
+     [
+      189.0,
+      -73.325,
+      -23
+     ],
+     [
+      189.0,
+      91.675,
+      -23
      ]
     ],
     "radius": "14"
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "B1TabA",
-    "corner": [
-     59.9,
-     20,
-     -25.8
-    ],
-    "length": "12.1",
-    "width": "25",
-    "height": "4.8",
-    "operation": "join",
-    "targets": [
-     "Back plate left"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "B1TabB",
-    "corner": [
-     59.9,
-     -45,
-     -25.8
-    ],
-    "length": "12.1",
-    "width": "25",
-    "height": "4.8",
-    "operation": "join",
-    "targets": [
-     "Back plate left"
-    ]
    }
   },
   {
@@ -2393,7 +2191,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2415,7 +2213,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2437,7 +2235,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2459,7 +2257,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2481,7 +2279,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2503,7 +2301,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2525,7 +2323,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2547,7 +2345,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2569,7 +2367,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2591,7 +2389,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2613,7 +2411,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2635,7 +2433,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2657,7 +2455,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2679,7 +2477,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2701,7 +2499,7 @@
     "height": "11.832",
     "operation": "join",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2723,7 +2521,7 @@
     "height": "4.1",
     "operation": "join",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2745,7 +2543,7 @@
     "height": "4.1",
     "operation": "join",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -2767,79 +2565,7 @@
     "height": "4.1",
     "operation": "join",
     "targets": [
-     "Back plate left"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "B2Block",
-    "corner": [
-     60,
-     -73.325,
-     -25.8
-    ],
-    "length": "129.0",
-    "width": "165.0",
-    "height": "4.8",
-    "operation": "new",
-    "body_name": "Back plate right"
-   }
-  },
-  {
-   "command": "solid.fillet",
-   "params": {
-    "name": "B2Corners",
-    "body": "Back plate right",
-    "edges": [
-     [
-      189.0,
-      -73.325,
-      -23
-     ],
-     [
-      189.0,
-      91.675,
-      -23
-     ]
-    ],
-    "radius": "14"
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "B2PocketA",
-    "corner": [
-     59.9,
-     19.8,
-     -26.8
-    ],
-    "length": "12.4",
-    "width": "25.4",
-    "height": "6.8",
-    "operation": "cut",
-    "targets": [
-     "Back plate right"
-    ]
-   }
-  },
-  {
-   "command": "solid.box",
-   "params": {
-    "name": "B2PocketB",
-    "corner": [
-     59.9,
-     -45.2,
-     -26.8
-    ],
-    "length": "12.4",
-    "width": "25.4",
-    "height": "6.8",
-    "operation": "cut",
-    "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -2861,7 +2587,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -2883,7 +2609,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -2905,7 +2631,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -2927,7 +2653,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -2949,7 +2675,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -2971,7 +2697,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -2993,7 +2719,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3015,7 +2741,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3037,7 +2763,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3059,7 +2785,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3081,7 +2807,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3103,7 +2829,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3125,7 +2851,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3147,7 +2873,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3169,7 +2895,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3191,7 +2917,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3213,7 +2939,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3235,7 +2961,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3257,7 +2983,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3279,7 +3005,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3301,7 +3027,7 @@
     "height": "11.832",
     "operation": "join",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3323,7 +3049,7 @@
     "height": "14.841",
     "operation": "join",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3345,7 +3071,7 @@
     "height": "6.6",
     "operation": "join",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3367,7 +3093,7 @@
     "height": "6.6",
     "operation": "join",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3389,7 +3115,7 @@
     "height": "4.1",
     "operation": "join",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3411,7 +3137,7 @@
     "height": "4.1",
     "operation": "join",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3433,7 +3159,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -3451,7 +3177,7 @@
     "height": "2.5",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -5730,7 +5456,7 @@
     "height": "24",
     "operation": "join",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -5748,7 +5474,7 @@
     "height": "24",
     "operation": "join",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -5766,7 +5492,7 @@
     "height": "24",
     "operation": "join",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -5784,7 +5510,7 @@
     "height": "24",
     "operation": "join",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -5802,7 +5528,7 @@
     "height": "8.1",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -5820,7 +5546,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -5838,7 +5564,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -5856,7 +5582,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -5874,7 +5600,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -5892,7 +5618,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -5910,7 +5636,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -5928,7 +5654,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -5946,7 +5672,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -5964,7 +5690,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -5982,7 +5708,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6000,7 +5726,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6018,7 +5744,7 @@
     "height": "9.0",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6040,7 +5766,7 @@
     "height": "8.1",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -6062,7 +5788,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6084,7 +5810,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6106,7 +5832,7 @@
     "height": "8.1",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -6128,7 +5854,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6150,7 +5876,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6172,7 +5898,7 @@
     "height": "8.1",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6194,7 +5920,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6216,7 +5942,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6238,7 +5964,7 @@
     "height": "8.1",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6260,7 +5986,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -6282,95 +6008,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "FixA SeamPinB_-10",
-    "base": [
-     -0.5,
-     -69.325,
-     -10
-    ],
-    "axis": [
-     1,
-     0,
-     0
-    ],
-    "radius": "1.5",
-    "height": "5.5",
-    "operation": "join",
-    "targets": [
-     "Frame left"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "FixA SeamHoleB_-10",
-    "base": [
-     -0.1,
-     -69.325,
-     -10
-    ],
-    "axis": [
-     1,
-     0,
-     0
-    ],
-    "radius": "1.7",
-    "height": "5.6",
-    "operation": "cut",
-    "targets": [
-     "Frame right"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "FixA SeamPinB_-17",
-    "base": [
-     -0.5,
-     -69.325,
-     -17
-    ],
-    "axis": [
-     1,
-     0,
-     0
-    ],
-    "radius": "1.5",
-    "height": "5.5",
-    "operation": "join",
-    "targets": [
-     "Frame left"
-    ]
-   }
-  },
-  {
-   "command": "solid.cylinder",
-   "params": {
-    "name": "FixA SeamHoleB_-17",
-    "base": [
-     -0.1,
-     -69.325,
-     -17
-    ],
-    "axis": [
-     1,
-     0,
-     0
-    ],
-    "radius": "1.7",
-    "height": "5.6",
-    "operation": "cut",
-    "targets": [
-     "Frame right"
+     "Back plate"
     ]
    }
   },
@@ -6388,7 +6026,7 @@
     "height": "22.2",
     "operation": "join",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6406,7 +6044,7 @@
     "height": "12.775",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6428,7 +6066,7 @@
     "height": "3.2",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6450,7 +6088,7 @@
     "height": "8.05",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6472,7 +6110,7 @@
     "height": "8.374999999999986",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6494,7 +6132,7 @@
     "height": "6.6",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6516,7 +6154,7 @@
     "height": "6.6",
     "operation": "cut",
     "targets": [
-     "Frame right"
+     "Frame"
     ]
    }
   },
@@ -6828,7 +6466,7 @@
     "height": "8.0",
     "operation": "join",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -6850,7 +6488,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6868,7 +6506,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6886,7 +6524,7 @@
     "height": "2.5",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6908,7 +6546,7 @@
     "height": "2.5",
     "operation": "cut",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -6930,7 +6568,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -6948,7 +6586,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -6966,7 +6604,7 @@
     "height": "2.5",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -6988,7 +6626,7 @@
     "height": "2.5",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -7006,7 +6644,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -7028,7 +6666,7 @@
     "height": "15.185",
     "operation": "join",
     "targets": [
-     "Back plate left"
+     "Back plate"
     ]
    }
   },
@@ -7046,7 +6684,7 @@
     "height": "10.834",
     "operation": "cut",
     "targets": [
-     "Frame left"
+     "Frame"
     ]
    }
   },
@@ -7064,8 +6702,7 @@
     "height": "2.95",
     "operation": "cut",
     "targets": [
-     "Back plate left",
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -7359,7 +6996,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -7381,7 +7018,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -7425,7 +7062,7 @@
     "height": "5.0",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -7447,7 +7084,7 @@
     "height": "2.4",
     "operation": "cut",
     "targets": [
-     "Back plate right"
+     "Back plate"
     ]
    }
   },
@@ -7926,7 +7563,7 @@
   {
    "command": "body.print_face",
    "params": {
-    "body": "Frame right",
+    "body": "Frame",
     "point": [
      60,
      -67.3,
@@ -7937,29 +7574,7 @@
   {
    "command": "body.print_face",
    "params": {
-    "body": "Frame left",
-    "point": [
-     -60,
-     -67.3,
-     5.0
-    ]
-   }
-  },
-  {
-   "command": "body.print_face",
-   "params": {
-    "body": "Back plate right",
-    "point": [
-     170,
-     -30,
-     -25.8
-    ]
-   }
-  },
-  {
-   "command": "body.print_face",
-   "params": {
-    "body": "Back plate left",
+    "body": "Back plate",
     "point": [
      -60,
      -30,
@@ -7994,10 +7609,8 @@
    "params": {
     "bodies": [
      "Screen (reference)",
-     "Frame right",
-     "Frame left",
-     "Back plate left",
-     "Back plate right",
+     "Frame",
+     "Back plate",
      "Oak insert (reference)",
      "Encoder EC11 (reference)",
      "Encoder nut (reference)",
@@ -8037,10 +7650,8 @@
    "command": "appearance.assign",
    "params": {
     "bodies": [
-     "Frame left",
-     "Frame right",
-     "Back plate left",
-     "Back plate right",
+     "Frame",
+     "Back plate",
      "Encoder bracket",
      "ESP32 cradle",
      "Power spring (reference)",
