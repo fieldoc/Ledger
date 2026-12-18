@@ -1,8 +1,24 @@
 # Wall enclosure for the Lenovo Yoga Tab 3 8 (version 3)
 
-A dark grey printed frame holds the tablet behind a tight window with a 45 degree bevel, so only the lit display shows, with a strip of oak and one aluminium knob on the right. The knob turns an EC11 rotary encoder read by an ESP32-C3 SuperMini, which sends the three encoder inputs (turn left, turn right, click) to the tablet. A small round cap on the top edge presses the tablet's own power button. The whole unit hangs on two wall screws. Total depth from the wall to the front face is 30.8 mm, and the knob stands another 17.5 mm proud of that.
+A dark grey printed frame holds the tablet behind a tight window with a 45 degree bevel, so only the lit display shows, with a strip of oak and one 50 mm knurled aluminium knob on the right. The knob turns smoothly with no steps, damped by grease, on two ball bearings. A magnetic angle sensor (AS5600) reads it, and an ESP32-C3 SuperMini sends the encoder inputs (turn left, turn right, click) to the tablet. A small round cap on the top edge presses the tablet's own power button. The whole unit hangs on two wall screws. Total depth from the wall to the front face is 30.8 mm, and the knob stands another 22.5 mm proud of that.
 
 Front is z = 0 at the glass, x runs right, y runs up. The frame, back plate and every part below are in `print\` already turned to their print orientation.
+
+## Premium damped knob (18 Dec 2026)
+
+The EC11 encoder, its bracket and the 33 mm knob are gone. In their place is a damped knob unit with no detents, made by `src/premium_knob.py` (applied after `power_button.py`). The pictures are `renders/premium-knob-front.png` and `renders/premium-knob-section.png`.
+
+**What shows.** A 50 mm aluminium knob, 22 mm tall, with 100 straight knurl grooves and 0.8 mm and 0.5 mm chamfers. It stands 0.5 mm off the front face, centred on the oak at the old axis (x 158.5, y 4.675). It is wider than the 42 mm oak window, so it overhangs the frame lip by 4 mm each side. Its grub screw faces the floor, out of sight.
+
+**How it feels.** Under the knob is a ring groove that runs round a fixed printed grease collar with a 0.3 mm gap on each side, filled with damping grease (Nyogel 767A). The collar keys into the housing with two tabs, so it can't turn with the knob. Two small grooves in the collar stop grease creeping into the bearing or out under the knob.
+
+**Behind the oak.** A printed housing, 39 mm across and 14.6 mm deep, sits where the bracket was. Its 15 mm boss goes through a 15.9 mm (5/8 in) hole in the oak. It holds two MR106ZZ bearings (6 x 10 x 3) 8.9 mm apart, with a wave washer between their outer rings for preload. A 6 mm steel shaft carries the knob at the front and an aluminium magnet hub at the back. Between them, a 3.5 mm brass spacer bears on the top bearing's inner ring. The 6 x 2.5 mm diametric magnet sits 1.0 mm above the AS5600 chip, with 1.0 mm of aluminium between it and the steel shaft end. The AS5600 board lies in a recess in the housing's back face, on the back plate, over the old pin relief.
+
+**Fixing.** The housing is held by four M3 x 8 screws through the back plate into four heat-set inserts on a 31 mm circle round the axis. These replace the bracket's four holes. The oak's four foam pads moved onto the housing face, in a 1.0 mm gap like every other pad. The shell's ESP32 and cradle stay and read the AS5600. Its wires leave through a channel in the housing's back. The ESP32's USB-C lead now runs round the housing, close to the pocket's right wall (x 180.45).
+
+**Checked in the model.** There are no overlaps. The tightest running gaps are 0.015 mm (knob bore on the shaft), 0.15 mm (magnet hub to the bottom bearing), and 0.3 mm (the grease gaps and hub to housing). The knob clears the frame face by 0.5 mm. A revolute joint, "Knob rotation", turns the shaft and everything on it through a full turn with no contact with any still part. The USB-C lead comes within 0.2 mm of the housing and touches the pocket wall, so dress it there.
+
+**Not checked.** The MR106ZZ, magnet and AS5600 board sizes are typical values, not measured. A 23 x 23 mm AS5600 board is assumed. The wave washer (about 7.8 x 9.9 mm, 0.8 mm working height, a bearing preload spring for 10 mm bearings) is the part most likely to need a substitute. The printed fits and the 0.3 mm grease gap need a test print. A turned collar holds the gap better.
 
 ## Design overhaul (18 Dec 2026)
 
@@ -84,7 +100,8 @@ Print the frame and back plate in PETG (carbon fibre PETG is planned), because t
 |---|---|---|---|---|
 | Frame | 1 | PETG | front face down | 303.5 x 174 x 26 |
 | Back plate | 1 | PETG | outer (wall) face down | 303.5 x 174 x 19.9 |
-| Encoder bracket | 1 | PETG or PLA | plate face down, pillars up | 22 x 37.6 x 13.3 |
+| Knob housing | 1 | PETG | back face down, boss up | 39 x 39 x 23.5 |
+| Grease collar | 1 | PETG or PLA | ring top down | 30 x 30 x 11.4 |
 | ESP32 cradle | 1 | PLA | base down | 23.4 x 27.9 x 11.2 |
 | Power pin | 1 | PLA | lying flat on its side | 19 x 10.2 x 4 |
 | Power button plunger | 1 | PLA | cap down, stem up | 7.4 x 7.4 x 25.1 |
@@ -99,10 +116,17 @@ The back plate has a 20.5 mm wide, 2.85 mm deep recess across the inside face be
 
 ## Bought parts
 
-- 1 EC11 rotary encoder with a 25 mm D-shaft (6 mm), with its nut.
 - 1 ESP32-C3 SuperMini.
-- 1 aluminium knob, 32 to 34 mm across, for a 6 mm D-shaft (modelled at 33 mm, 18.5 mm tall), with its grub screw.
-- 19 M3 heat-set inserts, 5.7 mm long (13 in the frame, 4 in the encoder bracket, 2 in the ESP32 cradle).
+- 1 AS5600 magnetic angle sensor board (modelled 23 x 23 mm) and 1 diametric magnet, 6 x 2.5 mm, usually sold with it.
+- 2 MR106ZZ bearings (6 x 10 x 3 mm).
+- 1 wave washer for preload, about 7.8 mm inside and 9.9 mm outside, 0.8 mm working height. It must bear only on the bearing's outer ring.
+- 1 piece of 6 mm ground steel rod, 35.4 mm long, with two 0.5 mm flats: one 12 mm long at the front for the knob, one 3.5 mm long at the back end for the hub, at right angles to each other as modelled.
+- 1 knob, turned from aluminium to the model (50 mm across, 22 mm tall, ring groove underneath, 6.03 mm blind bore, M3 tapped hole facing down).
+- 1 magnet hub, turned from aluminium (12 mm across, 6.7 mm long, plus a 7.2 mm boss 0.3 mm tall, 6 mm blind bore, 6 mm magnet pocket, M2.5 tapped hole).
+- 1 brass spacer, 3.5 mm long, cut from 7 mm outside, 6 mm inside brass tube.
+- 1 M3 x 4 grub screw (knob) and 1 M2.5 x 4 grub screw (hub).
+- Damping grease, Nyogel 767A (a few grams).
+- 19 M3 heat-set inserts, 5.7 mm long (13 in the frame, 4 in the knob housing, 2 in the ESP32 cradle).
 - 19 M3 x 8 button-head screws (back plate into those inserts).
 - 4 M3 x 6 self-tapping screws (back plate into the top edge of the frame).
 - 2 compression springs, 6.0 mm outside diameter, 0.4 mm wire, 8 mm free length, about 0.35 N/mm. The same spring is used for the button return and the pin return.
@@ -118,12 +142,14 @@ The board is 47.5 x 159 mm and 7.9 mm (5/16 in) thick, with the grain running th
 1. Plane and sand a board to 7.9 mm.
 2. Cut it to 47.5 mm wide (the pocket is 48.5 mm, so there is 0.5 mm each side for seasonal movement across the grain) and 159 mm long.
 3. Round all four corners to a 3.2 mm radius (a 1/4 in router bit or a template).
-4. Drill the shaft hole, 7.4 mm, on the centre line, 79.5 mm from each end.
+4. Drill the knob hole, 15.9 mm (5/8 in Forstner bit), on the centre line, 79.5 mm from each end.
 5. Sand, finish with a non-yellowing oil such as Osmo Polyx-Oil 3044 Raw (plain oil turns orange), and let it cure before fitting.
 
 ## Wiring
 
-The encoder's common pin goes to ground, and its A and B pins and the push switch each go to a free ESP32 pin. The firmware picks the pins and turns on the internal pull-ups. Keep the wires under the oak, clear of the springs.
+The AS5600 runs on 3.3 V from the ESP32. Wire VCC, GND, SDA and SCL to the ESP32 (DIR to ground for clockwise counting). The firmware reads the angle and turns it into turn-left and turn-right steps. The wires leave the housing through the channel in its back and run up to the cradle. Keep them clear of the springs.
+
+The new knob has no push switch. Click needs its own plan, such as a small switch the knob presses when pushed in, or a separate button. Until then the knob gives only turn left and turn right.
 
 ## Assembly order
 
@@ -131,12 +157,18 @@ The encoder's common pin goes to ground, and its A and B pins and the push switc
 2. Button: lay the pin in the cavity on the back of the frame at its right end, rod through the small hole. Drop a spring in the bore and put the plunger in from the top with the flat tooth towards the pin. Press it down at least 3 mm, slide the retainer fork in from the back through the slot in the top wall so it sits in the groove under the cap, then release. The back plate traps the fork later. Press the cap once to check it springs back.
 3. Fit the pin return spring on the pin rod before the pin goes in.
 4. Stick the foam: 2.5 mm strips on the tablet's front border at both short ends and the bottom, pads in the recess behind the barrel, pads on the four pillars behind the slab, pads on the bracket under the oak, and a pad on each of the two left end ribs. Every pad except the end-rib pads sits in a 1.0 mm gap, so 1.5 to 2 mm tape squeezes to hold the tablet. The end-rib pads fill whatever gap is left at the tablet's left end (2.2 mm if the tablet is exactly 210 mm long), so stack tape until the tablet sits firmly against the right end.
-5. Lay the tablet in face down. Fit the oak, then the encoder through the oak, then its nut and the bracket.
-6. Put the ESP32 in the cradle and screw the cradle to the plate. Connect the encoder and the splitter.
-7. Plug the right-angle lead into the tablet, close the back plate with the 19 + 4 screws, press the knob on and tighten the grub screw.
-8. Hang the unit on the two wall screws and feed the power cable through the cable entry hole and down the channel in the back plate to the bottom edge.
+5. Build the knob unit on the bench. Press the top bearing into the housing's boss from the front until it sits on the ledge. Turn the housing over, drop in the wave washer, then press in the bottom bearing. Glue the magnet into the hub. Push the shaft in from the front until it bottoms in the hub. Tighten the hub's M2.5 grub screw on the shaft's back flat through the access hole in the side of the housing.
+6. Wire the AS5600 board, lay it in the housing's back recess and lead the wires out through the channel.
+7. Lay the tablet in face down. Fit the oak, then the knob unit from behind, with its boss through the oak's hole.
+8. Put the ESP32 in the cradle and screw the cradle to the plate. Connect the sensor and the splitter.
+9. Plug the right-angle lead into the tablet. Close the back plate with the 19 + 4 screws. Four of them go into the knob housing.
+10. From the front, drop the grease collar over the shaft so its tabs sit in the boss's slots. Grease both walls of its ring. Slide the brass spacer on, then the knob. Press the knob down firmly to squeeze the wave washer, and tighten its grub screw on the flat. The knob should sit 0.5 mm off the face and turn with no play.
+11. Hang the unit on the two wall screws and feed the power cable through the cable entry hole and down the channel in the back plate to the bottom edge.
 
 ## To check on the real tablet
+
+- Measure the real AS5600 board, bearings and magnet before printing the knob housing. The board recess is 23.5 x 23.5 mm.
+- The new knob has no click yet (see Wiring).
 
 - Before printing the frame, measure the position of the screen's active area and of the light sensor on the real tablet, and set the four parameters `scr_cx`, `scr_cy`, `sens_x` and `sens_y`. Check them with the window test strip.
 - Check that the Yoga Tab 3 8's speakers really sit under the two round-hole grilles.
