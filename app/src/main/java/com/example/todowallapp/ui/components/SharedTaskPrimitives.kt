@@ -6,6 +6,25 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -169,7 +188,8 @@ internal class ColorEase(
 internal fun Modifier.wallFocusGlow(
     focused: Boolean,
     cornerRadius: Dp,
-    spread: Dp = FocusGlowSpread
+    spread: Dp = FocusGlowSpread,
+    outerClip: GlowOuterClip? = null
 ): Modifier {
     val colors = LocalWallColors.current
     val scope = rememberCoroutineScope()
@@ -182,7 +202,8 @@ internal fun Modifier.wallFocusGlow(
         peakAlpha = glowPeakAlpha(colors.isDark),
         cornerRadius = cornerRadius,
         spread = spread,
-        ownLayer = ease.needsLayer(target, 0f)
+        ownLayer = ease.needsLayer(target, 0f),
+        outerClip = outerClip
     )
 }
 
@@ -202,7 +223,8 @@ internal fun Modifier.wallFocusGlowFrom(
     peakAlpha: Float,
     cornerRadius: Dp,
     spread: Dp = FocusGlowSpread,
-    ownLayer: Boolean
+    ownLayer: Boolean,
+    outerClip: GlowOuterClip? = null
 ): Modifier = this
     .then(if (ownLayer) Modifier.graphicsLayer { } else Modifier)
     .drawWithCache {
@@ -210,23 +232,151 @@ internal fun Modifier.wallFocusGlowFrom(
         val ringWidth = spreadPx / FOCUS_GLOW_RINGS
         val baseRadius = cornerRadius.toPx()
         val ringStroke = Stroke(width = ringWidth)
-        onDrawBehind {
-            val progress = ease.value
-            if (progress <= 0f) return@onDrawBehind
-            for (ring in 0 until FOCUS_GLOW_RINGS) {
-                val outset = ringWidth * (ring + 0.5f)
-                val falloff = 1f - ring.toFloat() / FOCUS_GLOW_RINGS
-                val radius = baseRadius + outset
-                drawRoundRect(
-                    color = glowColor.copy(alpha = peakAlpha * progress * falloff * falloff),
-                    topLeft = Offset(-outset, -outset),
-                    size = Size(size.width + outset * 2f, size.height + outset * 2f),
-                    cornerRadius = CornerRadius(radius, radius),
-                    style = ringStroke
+        val outerClipPath = outerClip?.let {
+            Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = -it.left.toPx(),
+                        top = -it.top.toPx(),
+                        right = size.width + it.right.toPx(),
+                        bottom = size.height + GlowClipBottomReach,
+                        cornerRadius = CornerRadius(it.cornerRadius.toPx())
+                    )
                 )
             }
         }
+        onDrawBehind {
+            val progress = ease.value
+            if (progress <= 0f) return@onDrawBehind
+            if (outerClipPath != null) {
+                clipPath(outerClipPath) { drawGlowRings(progress, glowColor, peakAlpha, baseRadius, ringWidth, ringStroke) }
+            } else {
+                drawGlowRings(progress, glowColor, peakAlpha, baseRadius, ringWidth, ringStroke)
+            }
+        }
     }
+
+/**
+ * A rounded box a glow may not draw outside, for an item inside a clipped card (a folder header
+ * inside its folder). [left], [top] and [right] are how far the box reaches past the item. It
+ * has no bottom edge.
+ */
+internal class GlowOuterClip(val left: Dp, val top: Dp, val right: Dp, val cornerRadius: Dp)
+
+private const val GlowClipBottomReach = 4000f
+
+private fun DrawScope.drawGlowRings(
+    progress: Float,
+    glowColor: Color,
+    peakAlpha: Float,
+    baseRadius: Float,
+    ringWidth: Float,
+    ringStroke: Stroke
+) {
+    for (ring in 0 until FOCUS_GLOW_RINGS) {
+        val outset = ringWidth * (ring + 0.5f)
+        val falloff = 1f - ring.toFloat() / FOCUS_GLOW_RINGS
+        val radius = baseRadius + outset
+        drawRoundRect(
+            color = glowColor.copy(alpha = peakAlpha * progress * falloff * falloff),
+            topLeft = Offset(-outset, -outset),
+            size = Size(size.width + outset * 2f, size.height + outset * 2f),
+            cornerRadius = CornerRadius(radius, radius),
+            style = ringStroke
+        )
+    }
+}
+
+/**
+ * The platform ripple, clipped to [shape] while a touch, focus or hover layer is showing. A ripple
+ * is bounded to a square box, so a rounded item needs the clip, but only while the ripple runs:
+ * the rest of the time the item is drawn with no clip. It stays clipped a little after release,
+ * for the ripple's fade-out. Pass it as `indication` with a null interactionSource, so the
+ * clickable still builds it lazily on the first touch.
+ */
+@Composable
+internal fun rememberRoundedRipple(shape: Shape): Indication {
+    val base = LocalIndication.current
+    return remember(base, shape) {
+        if (base is IndicationNodeFactory) RoundedRippleIndication(base, shape) else base
+    }
+}
+
+private class RoundedRippleIndication(
+    private val base: IndicationNodeFactory,
+    private val shape: Shape
+) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        RoundedRippleNode(base.create(interactionSource), interactionSource, shape)
+
+    override fun equals(other: Any?): Boolean =
+        other is RoundedRippleIndication && other.base == base && other.shape == shape
+
+    override fun hashCode(): Int = 31 * base.hashCode() + shape.hashCode()
+}
+
+// Delegates to the ripple node. This node sits ahead of it in the draw chain, so while it is
+// active the ripple and the card content under it are drawn inside the clip.
+private class RoundedRippleNode(
+    rippleNode: DelegatableNode,
+    private val interactionSource: InteractionSource,
+    private val shape: Shape
+) : DelegatingNode(), DrawModifierNode {
+    private var held = 0
+    private var clipping = false
+    private var fadeJob: Job? = null
+
+    init {
+        delegate(rippleNode)
+    }
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press, is FocusInteraction.Focus, is HoverInteraction.Enter -> {
+                        held++
+                        fadeJob?.cancel()
+                        setClipping(true)
+                    }
+                    is PressInteraction.Release, is PressInteraction.Cancel,
+                    is FocusInteraction.Unfocus, is HoverInteraction.Exit -> {
+                        held = (held - 1).coerceAtLeast(0)
+                        if (held == 0) {
+                            fadeJob?.cancel()
+                            fadeJob = launch {
+                                delay(RIPPLE_FADE_MS)
+                                setClipping(false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setClipping(value: Boolean) {
+        if (clipping == value) return
+        clipping = value
+        invalidateDraw()
+    }
+
+    override fun ContentDrawScope.draw() {
+        if (!clipping) {
+            drawContent()
+            return
+        }
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val path = when (outline) {
+            is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+            is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+            is Outline.Generic -> outline.path
+        }
+        clipPath(path) { this@draw.drawContent() }
+    }
+}
+
+private const val RIPPLE_FADE_MS = 600L
 
 /**
  * Focus treatment for a header pill (the Tasks/Calendar switcher, the calendar view switcher):
@@ -276,6 +426,7 @@ internal fun TaskStatusIndicator(
     isSelected: Boolean,
     subtaskProgress: SubtaskProgress?,
     checkmarkAlpha: () -> Float = ConstantOne,
+    checkmarkLayer: Boolean = true,
     ringSize: Dp = 36.dp,
     innerSize: Dp = 28.dp,
     checkmarkSize: Dp = 20.dp
@@ -367,10 +518,14 @@ internal fun TaskStatusIndicator(
                     tint = colors.textSecondary,
                     modifier = Modifier
                         .size(checkmarkSize)
-                        .graphicsLayer {
-                            alpha = checkmarkAlpha()
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
-                        }
+                        .then(
+                            if (checkmarkLayer) {
+                                Modifier.graphicsLayer {
+                                    alpha = checkmarkAlpha()
+                                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                                }
+                            } else Modifier
+                        )
                 )
             }
         }

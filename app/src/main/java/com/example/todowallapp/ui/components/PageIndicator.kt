@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.components
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -14,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -76,6 +76,7 @@ fun PageIndicator(
                 label = "pageIndicatorColor"
             )
 
+            val ripple = rememberRoundedRipple(CircleShape)
             Box(
                 modifier = Modifier
                     .layout { measurable, _ ->
@@ -84,16 +85,22 @@ fun PageIndicator(
                         val placeable = measurable.measure(Constraints.fixed(width, height))
                         layout(width, height) { placeable.place(0, 0) }
                     }
-                    .clip(CircleShape)
                     .drawBehind {
                         // The fade is folded into the colour, so no offscreen layer is needed.
                         val colour = pillColor.value
-                        drawRect(colour.copy(alpha = colour.alpha * pillAlpha.value * dimAlpha.value))
+                        drawRoundRect(
+                            color = colour.copy(alpha = colour.alpha * pillAlpha.value * dimAlpha.value),
+                            cornerRadius = CornerRadius(size.minDimension / 2f)
+                        )
                     }
                     .semantics {
                         contentDescription = "Page ${index + 1} of $pageCount"
                     }
-                    .clickable(role = Role.Button) {
+                    .clickable(
+                        interactionSource = null,
+                        indication = ripple,
+                        role = Role.Button
+                    ) {
                         if (!isSelected) onPageSelected(index)
                     }
             )

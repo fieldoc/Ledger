@@ -35,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -200,8 +199,10 @@ fun ClockHeader(
                             Box(
                                 modifier = Modifier
                                     .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isOnline && !syncFailed) colors.connectivityOnline else colors.urgencyOverdue)
+                                    .background(
+                                        if (isOnline && !syncFailed) colors.connectivityOnline else colors.urgencyOverdue,
+                                        CircleShape
+                                    )
                             )
                             if (!compact) {
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -248,10 +249,9 @@ private fun HeaderBentoTile(
 
     Box(
         modifier = Modifier
-            .clip(shape)
             .then(
                 if (isAmbientMode) Modifier else Modifier
-                    .background(containerColor ?: colors.surfaceCard.copy(alpha = 0.4f))
+                    .background(containerColor ?: colors.surfaceCard.copy(alpha = 0.4f), shape)
                     .border(1.dp, colors.rimGloss, shape)
             )
             .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = 12.dp)
