@@ -84,3 +84,4 @@ Read the matching file before working in that area:
 - `docs/claude/voice-pipeline.md`: `voice/`, `capture/`, the Claude calls and the voice overlay.
 - `docs/claude/day-organizer.md`: the day planner and plan undo.
 - `docs/claude/purchase-list.md`: the purchase list and its nightly sorting job (script in `tools/nightly/`).
+- `docs/claude/wall-tablet-flash-plan.md`: the plan for flashing the wall tablet to Android 7.1 or 10 so minSdk can rise to 24. Not started; read it before raising minSdk or unlocking the tablet.
