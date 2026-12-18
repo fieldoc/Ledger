@@ -8,6 +8,10 @@ Front is z = 0 at the glass, x runs right, y runs up. The frame, back plate and 
 
 On 18 Dec 2026 the frame and the back plate became single parts. They had each been printed in two halves to fit the old printer's bed, and the Creality K2 Plus has a 350 x 350 x 350 mm build volume. The printed seam pins on the frame, the two small grooves on the front face at the centre line that hid the frame seam, and the lap tabs on the back plate are gone. The full-height groove beside the oak strip is kept, and everything else (fit, screws, inserts, button, foam, oak) is unchanged. The split version's command list and STLs are in `..\backup-2026-12-18-before-split-removal\`, and `src\one_piece.py` makes the change to the earlier command list. The frame is 303.5 mm long, which takes up most of the bed's 350 mm, so centre it and keep any brim or purge line within the roughly 23 mm left at each end. The pictures in `renders\` were made before this and still show the split parts.
 
+## Extra room at the left end
+
+On 18 Dec 2026 the pocket grew 2 mm longer, because the real tablet was slightly too tight end to end. All of the extra room is at the left end. The right end stays registered to the tablet's power button, because the power pin only moves 1.4 mm when pressed. The left ribs, the pocket's left wall, the two left screw bosses and the back plate's recess behind the barrel all moved 2 mm left, so the left wall is now 6 mm thick instead of 8. A foam pad on each left rib holds the tablet against the right end. The model fits a tablet from 210 up to 212 mm long, checked with a 212 mm dummy. The parameter is `end_clr`, and `src/end_clearance.py` makes the change.
+
 ## Tablet fit
 
 Refitted on 14 Dec 2026 to the edge-on section measured with the desk test stand (`hardware/yoga-tab3-test-stand/tablet_profile.py`). The first version was modelled on a Fusion file with a 20 mm barrel, and the real barrel is about 2.9 mm bigger, so the tablet would not have gone in.
@@ -21,7 +25,7 @@ Gaps checked in the model against that dummy tablet:
 | Glass to the frame's front lip | 1.0, with foam |
 | Barrel to the back plate recess | 1.0, with foam |
 | Slab back to the four pillars | 1.0, with foam (pillar tops now at z -9.3, -5.9, -9.3, -6.3) |
-| Short ends to the side ribs | 0.2 each side |
+| Short ends to the side ribs | 0.2 at the right end, 2.2 at the left end, with foam |
 | Barrel end to the power pin tip | 0.45 |
 | Right barrel end to the button block | 0.6 |
 | Top corners to the pocket's rounded corners | 0.5 (unchanged, the side ribs stop it moving sideways) |
@@ -87,7 +91,7 @@ The encoder's common pin goes to ground, and its A and B pins and the push switc
 1. Press the inserts into the frame, the bracket and the cradle with a soldering iron.
 2. Button: lay the pin in the cavity on the back of the frame at its right end, rod through the small hole. Drop a spring on the plunger stem, put the plunger in from the top with the flat tooth towards the pin, then fit the ring with its two screws. Press it once to check it springs back.
 3. Fit the pin return spring on the pin rod before the pin goes in.
-4. Stick the foam: 2.5 mm strips on the tablet's front border at both short ends and the bottom, pads in the recess behind the barrel, pads on the four pillars behind the slab, pads on the bracket under the oak. Every pad sits in a 1.0 mm gap, so 1.5 to 2 mm tape squeezes to hold the tablet.
+4. Stick the foam: 2.5 mm strips on the tablet's front border at both short ends and the bottom, pads in the recess behind the barrel, pads on the four pillars behind the slab, pads on the bracket under the oak, and a pad on each of the two left end ribs. Every pad except the end-rib pads sits in a 1.0 mm gap, so 1.5 to 2 mm tape squeezes to hold the tablet. The end-rib pads fill whatever gap is left at the tablet's left end (2.2 mm if the tablet is exactly 210 mm long), so stack tape until the tablet sits firmly against the right end.
 5. Lay the tablet in face down. Fit the oak, then the encoder through the oak, then its nut and the bracket.
 6. Put the ESP32 in the cradle and screw the cradle to the plate. Connect the encoder and the splitter.
 7. Plug the right-angle lead into the tablet, close the back plate with the 19 + 4 screws, press the knob on and tighten the grub screw.
