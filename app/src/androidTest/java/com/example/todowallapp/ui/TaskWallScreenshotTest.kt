@@ -17,6 +17,8 @@ import com.example.todowallapp.ui.screens.TaskWallScreen
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.voice.VoiceInputState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Assume.assumeTrue
@@ -95,14 +97,16 @@ class TaskWallScreenshotTest {
     fun captureVoiceOverlay() {
         renderTaskWall(
             taskLists = defaultLists,
-            voiceState = VoiceInputState.Listening(amplitudeLevel = 0.75f)
+            voiceState = VoiceInputState.Listening,
+            voiceAmplitude = MutableStateFlow(0.75f)
         )
         saveRootScreenshot("04-voice-overlay")
     }
 
     private fun renderTaskWall(
         taskLists: List<TaskListWithTasks>,
-        voiceState: VoiceInputState = VoiceInputState.Idle
+        voiceState: VoiceInputState = VoiceInputState.Idle,
+        voiceAmplitude: StateFlow<Float> = MutableStateFlow(0f)
     ) {
         composeRule.setContent {
             LedgerTheme {
@@ -111,6 +115,7 @@ class TaskWallScreenshotTest {
                     onTaskToggle = {},
                     onRefresh = {},
                     voiceState = voiceState,
+                    voiceAmplitude = voiceAmplitude,
                     isSyncing = false,
                     isLoading = false,
                     isOnline = true,

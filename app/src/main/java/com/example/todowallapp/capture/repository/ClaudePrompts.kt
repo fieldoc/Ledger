@@ -1,9 +1,11 @@
 package com.example.todowallapp.capture.repository
 
+import com.example.todowallapp.capture.DAY_PLAN_TASK_LIMIT
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Companion.DAY_PLAN_SCHEMA
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Companion.LIST_CAPTURE_SCHEMA
 import com.example.todowallapp.capture.repository.ClaudeCaptureRepository.Companion.VOICE_RESPONSE_SCHEMA
 import com.example.todowallapp.data.model.EnergyProfile
+import com.example.todowallapp.data.model.PurchaseCount
 import com.example.todowallapp.data.model.TaskPriority
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -43,6 +45,15 @@ internal val DAY_PLAN_SETTINGS = ClaudeCallSettings(
     promptCaching = true
 )
 
+/** "[waiting on parts: 2 to buy, 1 ordered]" for a task purchases wait on; null when none do. */
+internal fun waitingOnPartsMarker(count: PurchaseCount): String? {
+    val pieces = listOfNotNull(
+        count.toBuy.takeIf { it > 0 }?.let { "$it to buy" },
+        count.ordered.takeIf { it > 0 }?.let { "$it ordered" }
+    )
+    return if (pieces.isEmpty()) null else "[waiting on parts: ${pieces.joinToString(", ")}]"
+}
+
 internal fun createDayPlanClaudePrompt(
     rawTranscription: String,
     existingEvents: List<String>,
@@ -53,8 +64,8 @@ internal fun createDayPlanClaudePrompt(
     wakeHour: Int = 7,
     sleepHour: Int = 23,
     focusedListTitle: String? = null,
-    groundingContext: String? = null,
-    energyProfile: EnergyProfile = EnergyProfile.BALANCED
+    energyProfile: EnergyProfile = EnergyProfile.BALANCED,
+    purchaseContext: String? = null
 ): ClaudePrompt {
     val wakeTime = String.format(Locale.ROOT, "%02d:00", wakeHour)
     val sleepTime = String.format(Locale.ROOT, "%02d:00", sleepHour)
@@ -85,6 +96,15 @@ ${if (weatherRule.isNotEmpty()) "12" else "11"}. Weekday scheduling: assume the 
         EnergyProfile.BALANCED -> "Energy profile: BALANCED. Schedule ACTIVE/DEEP_WORK tasks during mid-morning to early afternoon ($wakeTime–15:00), PASSIVE/LEISURE in the evening (after 17:00)."
     }
 
+    val purchaseSection = if (purchaseContext.isNullOrBlank()) "" else """
+PURCHASES:
+${purchaseContext.trim()}
+- Never schedule a purchase as its own block.
+- A task marked "waiting on parts" with some to buy cannot be done until they are bought. If you schedule it, put a block titled "Store run: <categories>" before it on the same day, naming the categories above that it needs, with category ERRAND, 30 to 60 minutes and no task link. If some of its parts are also on order, say so in its notes.
+- A task waiting only on ordered parts is held up. Do not schedule it, even when it is due on the TARGET DATE, unless the user asks for it by name. If they do, say in the block's notes that the parts are on order.
+- If the user asks for a store run, plan one covering the categories with things to buy.
+"""
+
     val systemInstruction = """
 You are a day planning assistant. The user described what they want to accomplish today.
 Produce a time-blocked schedule as a JSON object.
@@ -107,13 +127,16 @@ RULES:
 4. MEAL blocks at natural meal windows: breakfast $wakeTime–${String.format(Locale.ROOT, "%02d:00", wakeHour + 2)}, lunch 12:00–14:00, dinner 18:00–20:00.
 5. For PASSIVE tasks with follow-up (e.g., laundry needs changeover), add a notes field and schedule a brief follow-up block at the appropriate time.
 6. Estimate durations reasonably. If the user provided durations, use them. Common defaults: dog walk 30min, run 30-45min, bank 30min, grocery 45min, phone call 20-30min.
-7. If the user mentioned an existing Google Task by name (fuzzy match), set sourceTaskId and sourceTaskListId to the id and listId shown in that task's [id=..., listId=...] tag, copied exactly. Only use ids that appear in the EXISTING GOOGLE TASKS list; never invent one and never put a task title in either field. Otherwise leave both null. Respect task metadata: HIGH priority tasks should be scheduled earlier; tasks with a preferred time (morning/afternoon/evening) should be placed accordingly.
+7. When a block is for an existing Google Task (one due today that you are scheduling, or one the user mentioned by name, fuzzy match), set sourceTaskId and sourceTaskListId to the id and listId shown in that task's [id=..., listId=...] tag, copied exactly. Only use ids that appear in the EXISTING GOOGLE TASKS list; never invent one and never put a task title in either field. Otherwise leave both null. Respect task metadata: HIGH priority tasks should be scheduled earlier; tasks with a preferred time (morning/afternoon/evening) should be placed accordingly.
 8. Leave at least 15 minutes buffer between blocks that require location changes. Use COMMUTE category for travel time > 15 minutes.
 9. Return confidence 0.0-1.0 for overall plan AND per-block confidence. Low per-block confidence when: ambiguous duration, unclear categorization, or conflicting constraints.
 10. Set flexibility per block: RIGID for meetings, appointments, and events with fixed times; FLEXIBLE for everything else.
 11. The summary should be concise: "N blocks, M new — key insight" (e.g., "8 blocks, 6 new — errands clustered at 1pm").
 12. Do NOT use emoji in titles. Plain text only.$weatherRule$weekendRule
 
+WHAT TO SCHEDULE:
+Schedule what the user asked for AND every task in EXISTING GOOGLE TASKS that is due on the TARGET DATE, even when the user did not mention it, so a bare "plan my day" plans today's tasks. Schedule an overdue task, a task with no due date or a task due later only when the user mentions it.
+$purchaseSection
 CLARIFYING QUESTION:
 Almost always set question to null and plan. Ask only when an item's length could differ by hours depending on what the user means (e.g. "work on the car" could be a full brake job or a quick wash), or the request is too unclear to schedule. Then set question to one short question (it may cover two items) and return blocks as an empty array. Never ask about something you can sensibly guess.
 
@@ -146,14 +169,15 @@ RESPONSE FORMAT (strict JSON):
     else existingEvents.joinToString("\n") { "- $it" }
 
     val tasksBlock = if (existingTasks.isEmpty()) "No existing tasks."
-    else existingTasks.take(40).joinToString("\n") { ref ->
+    else existingTasks.take(DAY_PLAN_TASK_LIMIT).joinToString("\n") { ref ->
         val parts = mutableListOf(ref.title)
         parts.add("list: ${ref.listTitle ?: ref.listId}")
         ref.dueDate?.let { parts.add("due: $it") }
         if (ref.priority != TaskPriority.NORMAL) parts.add("priority: ${ref.priority.name}")
         ref.preferredTime?.let { parts.add("preferred: $it") }
         ref.recurrenceInfo?.let { parts.add("recurs: $it") }
-        "- ${parts.first()} [id=${ref.id}, listId=${ref.listId}] (${parts.drop(1).joinToString(", ")})"
+        val waiting = ref.waitingOn?.let(::waitingOnPartsMarker)?.let { " $it" }.orEmpty()
+        "- ${parts.first()} [id=${ref.id}, listId=${ref.listId}] (${parts.drop(1).joinToString(", ")})$waiting"
     }
 
     val weatherSection = if (!weatherForecast.isNullOrEmpty()) """
@@ -167,12 +191,6 @@ $weatherForecast
 USER'S FOCUSED LIST: "$focusedListTitle" — prioritize tasks from this list when scheduling.
 """ else ""
 
-    val groundingSection = if (!groundingContext.isNullOrBlank()) """
-
-REAL-TIME WEB CONTEXT (fetched via search, use this for weather/events/holidays):
-$groundingContext
-""" else ""
-
     val userContent = """
 TARGET DATE: $targetDate ($dayTypeLabel — ${dayOfWeek.name.lowercase().replaceFirstChar { it.uppercase() }})
 CURRENT TIME: ${currentTime.format(DateTimeFormatter.ofPattern("HH:mm"))}
@@ -181,8 +199,8 @@ $timeContext
 EXISTING CALENDAR EVENTS (DO NOT move or modify these — schedule around them):
 $eventsBlock
 
-EXISTING GOOGLE TASKS (for reference — match by name if the user mentions one; each line carries its ids in [id=..., listId=...]):
-$tasksBlock$weatherSection$focusedListSection$groundingSection
+EXISTING GOOGLE TASKS (those due on the target date are scheduled by default; others only if the user mentions them; each line carries its ids in [id=..., listId=...]):
+$tasksBlock$weatherSection$focusedListSection
 USER'S REQUEST:
 "$rawTranscription"
 """.trimIndent()
@@ -301,7 +319,7 @@ internal fun buildVoiceClaudePrompt(
     sleepHour: Int = 23
 ): ClaudePrompt {
     val dayPlanIntent = """
-   - "day_plan" — the user wants to plan, organize, or schedule their day/morning/afternoon/evening. They are describing what they need to do and want you to help arrange it. Examples: "what should I do today", "I need to exercise, have a meeting at 2, and do groceries", "organize my afternoon"."""
+   - "day_plan" — ONLY when the user explicitly asks you to plan, organize, or schedule their day/morning/afternoon/evening. Examples: "plan my day", "what should I do today", "organize my afternoon". A plain list of things to do, even with clock times in it ("I need to exercise, have a meeting at 2, and do groceries"), is NOT a day plan: it is "add", one task per item."""
 
     val systemInstruction = """
 You are an expert voice-to-task assistant. You convert natural, conversational speech into structured task operations. Users speak casually and verbosely — your job is to extract precise, actionable intent.
@@ -318,6 +336,7 @@ INSTRUCTIONS:
    - "amend" — modifying the most recent voice input ("actually make that Friday", "change it to...")$dayPlanIntent
 
    For complete/reschedule/delete: match the spoken description to an existing task by semantic similarity. Set the matching task's ID in the first task item's parentTaskId field (repurposed as "target existing task ID").
+   Existing tasks marked "Subtask" sit under a parent task. When the user's words describe a subtask, use the SUBTASK's own ID, never its parent's: "mark buy wood screws as done" completes the subtask "Buy wood screws", not "Go to hardware store". Use a parent's ID only when the user names the parent. A subtask is never a parent for new tasks: when adding subtasks, parentTaskId may only be the ID of a task that is not marked "Subtask".
 
 2) MULTI-TASK EXTRACTION
    A single utterance may contain multiple tasks. Split compound speech into individual tasks:
@@ -343,6 +362,8 @@ INSTRUCTIONS:
    - An unfamiliar name is most likely a real place, business or person. Keep it as
      spoken; do not replace it with a generic word and do not ask what it is.
    - If a phrase is repeated word for word, it was heard twice: return it once.
+   - A spoken list is "add", never "day_plan", unless the user explicitly asks you to plan,
+     organize or schedule the day.
    - For non-add intents, there is typically only 1 task (the target of the action).
 
    SUBTASK GROUPING: When the user describes a main activity with sub-items, use
@@ -546,7 +567,11 @@ INSTRUCTIONS:
         ""
     } else {
         "\nExisting Tasks:\n" + existingTasks.joinToString(separator = "\n") { task ->
-            "- Task: ${task.title} [id=${task.id}] in listId=${task.listId}"
+            if (task.parentId != null) {
+                "- Subtask: ${task.title} [id=${task.id}] of \"${task.parentTitle.orEmpty()}\" [id=${task.parentId}] in listId=${task.listId}"
+            } else {
+                "- Task: ${task.title} [id=${task.id}] in listId=${task.listId}"
+            }
         }
     }
     val hour = currentTime.hour

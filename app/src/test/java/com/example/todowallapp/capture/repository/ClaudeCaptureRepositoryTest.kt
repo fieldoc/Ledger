@@ -216,6 +216,59 @@ class ClaudeCaptureRepositoryTest {
     }
 
     @Test
+    fun `a voice reply that is not valid JSON is a BadResponse, not an unknown error`() = runBlocking {
+        val repository = ClaudeCaptureRepository(
+            apiClient = object : ClaudeApiClient {
+                override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String =
+                    claudeTextResponse("Sure, I added that for you.")
+            }
+        )
+
+        val error = repository.parseVoiceInputV2(
+            apiKey = "test-key",
+            rawText = "buy milk",
+            existingLists = listOf(ExistingListRef("list1", "Home")),
+            todayDate = LocalDate.parse("2026-04-02"),
+            currentTime = LocalTime.of(10, 0)
+        ).exceptionOrNull()
+
+        assertTrue("got $error", error is ClaudeError.BadResponse)
+    }
+
+    @Test
+    fun `a subtask id is kept as the target of a complete but dropped as the parent of an add`() = runBlocking {
+        fun reply(intent: String) = claudeTextResponse(
+            """{"intent": "$intent", "tasks": [{
+              "title": "Buy wood screws", "dueDate": null, "preferredTime": null, "targetListId": null,
+              "newListName": null, "parentTaskId": "kid", "sharedParentName": null,
+              "confidence": 0.9, "duplicateOf": null, "recurrence": null, "priority": "normal"
+            }], "clarification": null}"""
+        )
+        fun parentTaskId(intent: String): String? = runBlocking {
+            ClaudeCaptureRepository(
+                apiClient = object : ClaudeApiClient {
+                    override suspend fun sendMessage(apiKey: String, requestBody: JsonObject, config: ClaudeRequestConfig): String = reply(intent)
+                }
+            ).parseVoiceInputV2(
+                apiKey = "test-key",
+                rawText = "buy wood screws",
+                existingLists = listOf(ExistingListRef("list1", "Home")),
+                existingTasks = listOf(
+                    ExistingTaskRef("p", "Go to hardware store", "list1"),
+                    ExistingTaskRef("kid", "Buy wood screws", "list1", parentId = "p", parentTitle = "Go to hardware store")
+                ),
+                todayDate = LocalDate.parse("2026-04-02"),
+                currentTime = LocalTime.of(10, 0)
+            ).getOrThrow().tasks.single().parentTaskId
+        }
+
+        assertEquals("kid", parentTaskId("complete"))
+        assertEquals("kid", parentTaskId("delete"))
+        assertEquals("kid", parentTaskId("reschedule"))
+        assertNull(parentTaskId("add"))
+    }
+
+    @Test
     fun `voice parsing reads suggestedListName and treats blank as none`() = runBlocking {
         fun task(title: String, suggested: String?) = """
             {

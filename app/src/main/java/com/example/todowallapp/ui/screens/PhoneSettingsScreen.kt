@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,30 +16,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import com.example.todowallapp.data.model.EnergyProfile
+import com.example.todowallapp.data.model.NightlyMove
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.ui.components.CollapsibleSection
 import com.example.todowallapp.ui.components.ConfirmDialog
@@ -47,12 +49,19 @@ import com.example.todowallapp.ui.components.Grouped
 import com.example.todowallapp.ui.components.ScreenTitle
 import com.example.todowallapp.ui.components.SectionHeader
 import com.example.todowallapp.ui.components.Segmented
+import com.example.todowallapp.ui.components.rememberPhoneTimeFormat
+import java.time.LocalTime
 import com.example.todowallapp.ui.theme.Spacing
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.example.todowallapp.util.currentBuildLabel
+import com.example.todowallapp.viewmodel.NightlyLogUiState
 
 private val PHONE_SYNC_INTERVAL_CHOICES = listOf(1, 2, 5, 10, 15, 30)
+
+private val PHONE_ENERGY_CHOICES = listOf(
+    EnergyProfile.MORNING_PERSON,
+    EnergyProfile.BALANCED,
+    EnergyProfile.NIGHT_OWL
+)
 
 private val PHONE_THEME_CHOICES = listOf(
     ThemeMode.AUTO to "Auto",
@@ -61,7 +70,7 @@ private val PHONE_THEME_CHOICES = listOf(
 )
 
 /**
- * Phone settings as a tab screen: appearance, refresh interval, the Claude key, weather and the
+ * Phone settings as a tab screen: appearance, refresh interval, day planner hours, the Claude key and the
  * device actions. Replaces the old settings bottom sheet; the parameters are the same minus the sheet's own.
  */
 @Composable
@@ -71,47 +80,47 @@ fun PhoneSettingsScreen(
     claudeKeyPresent: Boolean,
     isValidatingKey: Boolean,
     error: String?,
-    weatherLocation: String = "",
-    weatherApiKeyPresent: Boolean = false,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSyncIntervalChange: (Int) -> Unit,
+    wakeHour: Int = 7,
+    sleepHour: Int = 23,
+    onDayHoursChange: (wake: Int, sleep: Int) -> Unit = { _, _ -> },
+    energyProfile: EnergyProfile = EnergyProfile.BALANCED,
+    onEnergyProfileChange: (EnergyProfile) -> Unit = {},
     onSaveClaudeKey: (String) -> Unit,
     onClearClaudeKey: () -> Unit,
-    onSaveWeatherLocation: (String) -> Unit = {},
-    onSaveWeatherApiKey: (String) -> Unit = {},
-    onClearWeatherApiKey: () -> Unit = {},
-    onSearchCities: (suspend (String) -> List<String>) = { emptyList() },
     onSwitchMode: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
-    accountEmail: String? = null
+    accountEmail: String? = null,
+    nightlyLog: NightlyLogUiState = NightlyLogUiState(),
+    onOpenNightlyLog: () -> Unit = {},
+    onRetryNightlyLog: () -> Unit = {},
+    onPutBackNightlyMove: (entryId: String, move: NightlyMove) -> Unit = { _, _ -> },
+    onNightlyMessageShown: () -> Unit = {}
 ) {
     val gutter = Modifier.padding(horizontal = Spacing.gutter)
     val rowPadding = Modifier.padding(horizontal = Spacing.l)
 
     // Field state lives here, not inside the collapsible sections, so closing a section keeps what was typed.
     var keyInput by remember { mutableStateOf("") }
-    var weatherLocationInput by remember(weatherLocation) { mutableStateOf(weatherLocation) }
-    var weatherKeyInput by remember { mutableStateOf("") }
-    var locationSaved by remember { mutableStateOf(false) }
-    var keySaved by remember { mutableStateOf(false) }
-    var citySuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-    var showSuggestions by remember { mutableStateOf(false) }
-    var searchJob by remember { mutableStateOf<Job?>(null) }
     var confirmSignOut by remember { mutableStateOf(false) }
-    val searchScope = rememberCoroutineScope()
 
-    LaunchedEffect(locationSaved) {
-        if (locationSaved) {
-            delay(2000)
-            locationSaved = false
-        }
-    }
-    LaunchedEffect(keySaved) {
-        if (keySaved) {
-            delay(2000)
-            keySaved = false
-        }
+    val scrollState = rememberScrollState()
+
+    // The nightly sorting log is a page of its own inside Settings; Back returns to the list of settings.
+    var showNightlyLog by remember { mutableStateOf(false) }
+    if (showNightlyLog) {
+        BackHandler { showNightlyLog = false }
+        NightlyLogScreen(
+            state = nightlyLog,
+            onBack = { showNightlyLog = false },
+            onRetry = onRetryNightlyLog,
+            onPutBack = onPutBackNightlyMove,
+            onMessageShown = onNightlyMessageShown,
+            modifier = modifier
+        )
+        return
     }
 
     Column(
@@ -119,7 +128,7 @@ fun PhoneSettingsScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .imePadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
     ) {
         Column(gutter) { ScreenTitle("Settings") }
 
@@ -157,6 +166,42 @@ fun PhoneSettingsScreen(
                     onSelect = { onSyncIntervalChange(PHONE_SYNC_INTERVAL_CHOICES[it]) }
                 )
             }
+        }
+
+        // Day planner hours
+        SectionHeader("Day planner", gutter)
+        Grouped {
+            HourRow(
+                label = "Day starts at",
+                hour = wakeHour,
+                onPick = { onDayHoursChange(it, sleepHour) }
+            )
+            GroupDivider(inset = Spacing.l)
+            HourRow(
+                label = "Day ends at",
+                hour = sleepHour,
+                onPick = { onDayHoursChange(wakeHour, it) }
+            )
+            GroupDivider(inset = Spacing.l)
+            // The same saved setting as the wall's Energy row, so both plan the day alike.
+            Column(
+                modifier = Modifier.padding(Spacing.l),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s)
+            ) {
+                Text("Most energy", style = MaterialTheme.typography.bodyLarge)
+                Segmented(
+                    options = PHONE_ENERGY_CHOICES.map { it.displayName() },
+                    selected = PHONE_ENERGY_CHOICES.indexOf(energyProfile),
+                    onSelect = { onEnergyProfileChange(PHONE_ENERGY_CHOICES[it]) }
+                )
+            }
+            GroupDivider(inset = Spacing.l)
+            Text(
+                text = "Plan my day schedules blocks between these hours, and puts harder tasks when you have the most energy.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(Spacing.l)
+            )
         }
 
         // Voice and scanning
@@ -210,131 +255,32 @@ fun PhoneSettingsScreen(
             }
         }
 
-        // Weather
-        SectionHeader("Weather", gutter)
+        // Nightly sorting log (phone only: never on the wall)
+        SectionHeader("Purchases", gutter)
         Grouped {
-            Text(
-                text = "Add your city and a free OpenWeatherMap key to show the weather. City suggestions work once the key is saved.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(Spacing.l)
-            )
-            GroupDivider(inset = Spacing.l)
-
-            CollapsibleSection(
-                title = "Location",
-                summary = weatherLocation.ifBlank { "Not set" },
-                modifier = rowPadding
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) {
+                        onOpenNightlyLog()
+                        showNightlyLog = true
+                    }
+                    .padding(Spacing.l),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier.padding(bottom = Spacing.m),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.m)
-                ) {
-                    Box {
-                        OutlinedTextField(
-                            value = weatherLocationInput,
-                            onValueChange = { input ->
-                                weatherLocationInput = input
-                                locationSaved = false
-                                if (weatherApiKeyPresent && input.length >= 2) {
-                                    searchJob?.cancel()
-                                    searchJob = searchScope.launch {
-                                        delay(300) // debounce
-                                        val results = onSearchCities(input)
-                                        citySuggestions = results
-                                        showSuggestions = results.isNotEmpty()
-                                    }
-                                } else {
-                                    citySuggestions = emptyList()
-                                    showSuggestions = false
-                                }
-                            },
-                            placeholder = { Text("City, Country (e.g. London, UK)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        DropdownMenu(
-                            expanded = showSuggestions && citySuggestions.isNotEmpty(),
-                            onDismissRequest = { showSuggestions = false },
-                            modifier = Modifier.fillMaxWidth(0.9f)
-                        ) {
-                            citySuggestions.forEach { suggestion ->
-                                DropdownMenuItem(
-                                    text = { Text(suggestion, style = MaterialTheme.typography.bodyMedium) },
-                                    onClick = {
-                                        weatherLocationInput = suggestion
-                                        showSuggestions = false
-                                        locationSaved = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Button(
-                        onClick = {
-                            onSaveWeatherLocation(weatherLocationInput)
-                            locationSaved = true
-                        },
-                        enabled = weatherLocationInput.isNotBlank() && !locationSaved
-                    ) {
-                        Text(if (locationSaved) "Saved" else "Save location")
-                    }
-                }
-            }
-            GroupDivider(inset = Spacing.l)
-
-            CollapsibleSection(
-                title = "Weather API key",
-                summary = if (weatherApiKeyPresent) "Saved" else "Not set",
-                modifier = rowPadding
-            ) {
-                Column(
-                    modifier = Modifier.padding(bottom = Spacing.m),
-                    verticalArrangement = Arrangement.spacedBy(Spacing.m)
-                ) {
-                    OutlinedTextField(
-                        value = weatherKeyInput,
-                        onValueChange = {
-                            weatherKeyInput = it
-                            keySaved = false
-                        },
-                        placeholder = { Text(if (weatherApiKeyPresent) "Key is active" else "OpenWeatherMap API key") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Tonal, not filled: the location button above is this group's one filled button.
-                        FilledTonalButton(
-                            onClick = {
-                                onSaveWeatherApiKey(weatherKeyInput)
-                                keySaved = true
-                            },
-                            enabled = weatherKeyInput.isNotBlank() && !keySaved
-                        ) {
-                            Text(if (keySaved) "Saved" else "Save key")
-                        }
-                        if (weatherApiKeyPresent) {
-                            TextButton(
-                                onClick = onClearWeatherApiKey,
-                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Text("Remove")
-                            }
-                        }
-                    }
-
+                Column(Modifier.weight(1f)) {
+                    Text("Nightly sorting", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        text = "Free key at openweathermap.org/api",
+                        text = "What the nightly job filed and moved, with a way to put a move back.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -369,6 +315,16 @@ fun PhoneSettingsScreen(
             )
         }
 
+        Text(
+            text = remember { currentBuildLabel() },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = gutter
+                .fillMaxWidth()
+                .padding(top = Spacing.l)
+        )
+
         Spacer(Modifier.height(Spacing.xxl))
     }
 
@@ -384,6 +340,41 @@ fun PhoneSettingsScreen(
             },
             onDismiss = { confirmSignOut = false }
         )
+    }
+}
+
+/** A row with a label and an hour; tapping it opens the 24 hours of the day to pick from. */
+@Composable
+private fun HourRow(label: String, hour: Int, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val format = rememberPhoneTimeFormat()
+    Box {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button) { open = true }
+                .padding(Spacing.l),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = LocalTime.of(hour.coerceIn(0, 23), 0).format(format),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            (0..23).forEach { h ->
+                DropdownMenuItem(
+                    text = { Text(LocalTime.of(h, 0).format(format), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = {
+                        open = false
+                        onPick(h)
+                    }
+                )
+            }
+        }
     }
 }
 

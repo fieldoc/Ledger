@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: built. Historical; see docs/claude/ for how it works now.
+
 # UI Enhancement Design: Phone Elevation + Calendar Polish
 
 **Date**: 2026-02-23

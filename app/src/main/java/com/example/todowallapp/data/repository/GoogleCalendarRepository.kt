@@ -184,7 +184,8 @@ class GoogleCalendarRepository(
         startDateTime: LocalDateTime,
         endDateTime: LocalDateTime,
         calendarId: String,
-        description: String?
+        description: String?,
+        recurrence: List<String>?
     ): Result<CalendarEvent> = withContext(Dispatchers.IO) {
         if (!endDateTime.isAfter(startDateTime)) {
             return@withContext Result.failure(
@@ -202,6 +203,11 @@ class GoogleCalendarRepository(
                 .apply { if (description != null) setDescription(description) }
                 .setStart(startInstant.toEventDateTime(zoneId))
                 .setEnd(endInstant.toEventDateTime(zoneId))
+
+            // Google needs the time zone on start and end for a repeating event, and
+            // toEventDateTime sets it. Only well-formed RRULE lines are sent.
+            val rules = recurrence.orEmpty().filter { it.startsWith("RRULE:") && it.length > "RRULE:".length }
+            if (rules.isNotEmpty()) event.recurrence = rules
 
             val taskIdMatch = TASK_ID_IN_DESCRIPTION.find(description ?: "")
             if (taskIdMatch != null) {
@@ -267,7 +273,6 @@ class GoogleCalendarRepository(
             ?.getOrNull(1)
             ?.takeIf { it.isNotBlank() }
         val sourceTaskId = taskIdFromExt ?: taskIdFromDescription
-        val isDayOrganized = description?.contains("[Day Organizer]") == true
         return CalendarEvent(
             id = eventId,
             calendarId = calendarId,
@@ -281,8 +286,7 @@ class GoogleCalendarRepository(
             allDayEndDateExclusive = endDateOnly,
             isPromotedTask = sourceTaskId != null,
             sourceTaskId = sourceTaskId,
-            htmlLink = htmlLink,
-            isDayOrganized = isDayOrganized
+            htmlLink = htmlLink
         )
     }
 

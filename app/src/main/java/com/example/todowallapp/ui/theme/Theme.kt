@@ -162,6 +162,4 @@ object WallAnimations {
     const val SHORT = 200
     const val MEDIUM = 300
     const val LONG = 350
-    const val STAGGER_ENTER = 40
-    const val STAGGER_EXIT = 25
 }

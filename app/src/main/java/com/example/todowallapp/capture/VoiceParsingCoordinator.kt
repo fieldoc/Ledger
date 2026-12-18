@@ -44,7 +44,9 @@ data class RescheduleRetryContext(
 class VoiceParsingCoordinator(
     private val voiceCaptureManager: VoiceCaptureManager,
     private val claudeCaptureRepository: ClaudeCaptureRepository,
-    private val claudeKeyStore: ClaudeKeyStore
+    private val claudeKeyStore: ClaudeKeyStore,
+    /** True on the phone, where "check the wall is online" would be the wrong thing to say. */
+    private val onPhone: Boolean = false
 ) {
     var lastResponse: ParsedVoiceResponse? = null
         private set
@@ -130,6 +132,9 @@ class VoiceParsingCoordinator(
         val taskProvider = captureTaskProvider ?: { emptyList() }
         val listIdValidator = captureListIdValidator ?: return
         val text = lastTranscript ?: return
+        // Show Processing at once: the error card used to sit unchanged for the whole call,
+        // which looked like a dead button and invited a Dismiss that then let a draft appear.
+        voiceCaptureManager.setProcessing()
         handleRawTranscription(
             rawText = text,
             scope = scope,
@@ -155,6 +160,21 @@ class VoiceParsingCoordinator(
             voiceCaptureManager.setError("Didn't catch that")
             return
         }
+
+        // Words that start with "buy", "pick up" or "order" are a purchase. The draft is made
+        // here in plain code, with no API key check and no Claude call, so it works offline.
+        // A reschedule retry is waiting for its own answer, so it never takes this path.
+        val purchase = if (rescheduleRetryContext == null) detectPurchase(normalizedText) else null
+        if (purchase != null) {
+            parseJob?.cancel()
+            // A draft is not a retryable failure: nothing stays stashed for retryLastParse().
+            lastTranscript = null
+            val draft = buildPurchaseDraft(purchase, listProvider(), normalizedText)
+            lastResponse = draft
+            voiceCaptureManager.showPreview(draft)
+            return
+        }
+
         lastTranscript = normalizedText
 
         parseJob?.cancel()
@@ -252,7 +272,7 @@ class VoiceParsingCoordinator(
                 onFailure = { error ->
                     if (error is CancellationException) throw error
                     clearMetadata()
-                    voiceCaptureManager.setRetryableError(errorToMessage(error))
+                    voiceCaptureManager.setRetryableError(errorToMessage(error, onPhone))
                 }
             )
         }
@@ -288,13 +308,13 @@ class VoiceParsingCoordinator(
          * Maps a failed Claude parse to the retryable-error text shown on the voice overlay.
          * Lives in the companion so tests can call it without building a coordinator.
          */
-        fun errorToMessage(error: Throwable): String = when (error) {
+        fun errorToMessage(error: Throwable, onPhone: Boolean = false): String = when (error) {
             is ClaudeError.Overloaded ->
                 "Claude's busy — try again in a minute"
             is ClaudeError.BadApiKey ->
                 "Claude API key looks wrong — check Settings"
             is ClaudeError.NoNetwork ->
-                "No connection — check the wall is online"
+                if (onPhone) "No connection — check your connection" else "No connection — check the wall is online"
             is ClaudeError.BadResponse ->
                 "Claude sent something unexpected — try again"
             else ->

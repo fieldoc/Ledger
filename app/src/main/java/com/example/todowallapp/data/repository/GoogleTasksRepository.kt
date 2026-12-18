@@ -3,10 +3,14 @@ package com.example.todowallapp.data.repository
 import android.accounts.Account
 import android.content.Context
 import android.util.Log
+import com.example.todowallapp.data.model.LEDGER_LOG_LIST_TITLE
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskMetadata
+import com.example.todowallapp.data.model.isLedgerLogList
+import com.example.todowallapp.data.model.isLedgerLogListTitle
 import com.example.todowallapp.data.model.sortTasksForDisplay
+import com.example.todowallapp.data.model.withoutLedgerLog
 import com.example.todowallapp.util.suspendRunCatching
 import com.google.api.client.googleapis.extensions.android.gms.auth.GoogleAccountCredential
 import com.google.api.client.googleapis.extensions.android.gms.auth.UserRecoverableAuthIOException
@@ -59,16 +63,51 @@ class GoogleTasksRepository(
 
     override suspend fun getTaskLists(): Result<List<TaskList>> = withContext(Dispatchers.IO) {
         withTasksService { service ->
-            val response = service.tasklists().list().execute()
-            val taskLists = response.items?.map { googleTaskList ->
-                TaskList(
-                    id = googleTaskList.id,
-                    title = googleTaskList.title,
-                    updatedAt = parseDateTime(googleTaskList.updated) ?: LocalDateTime.MIN
-                )
-            } ?: emptyList()
+            val taskLists = fetchAllTaskLists(service).withoutLedgerLog()
             Log.d(TAG, "Fetched ${taskLists.size} task lists")
             taskLists
+        }
+    }
+
+    /** Every list on the account, the nightly log list included. Only [getTaskLists] and [getLedgerLogTasks] call it. */
+    private fun fetchAllTaskLists(service: Tasks): List<TaskList> {
+        val found = mutableListOf<TaskList>()
+        var pageToken: String? = null
+        do {
+            val request = service.tasklists().list().setMaxResults(100)
+            if (pageToken != null) request.setPageToken(pageToken)
+            val response = request.execute()
+            response.items?.forEach { googleTaskList ->
+                found += TaskList(
+                    id = googleTaskList.id,
+                    title = googleTaskList.title ?: "",
+                    updatedAt = parseDateTime(googleTaskList.updated) ?: LocalDateTime.MIN
+                )
+            }
+            pageToken = response.nextPageToken
+        } while (pageToken != null)
+        return found
+    }
+
+    override suspend fun getLedgerLogTasks(): Result<List<Task>> = withContext(Dispatchers.IO) {
+        withTasksService { service ->
+            val logList = fetchAllTaskLists(service).firstOrNull { it.isLedgerLogList() }
+                ?: return@withTasksService emptyList<Task>()
+            val all = mutableListOf<com.google.api.services.tasks.model.Task>()
+            var pageToken: String? = null
+            do {
+                // Completed and hidden are both on: each night's entry is a completed task, and
+                // clearing completed tasks in Google's app only hides them.
+                val request = service.tasks().list(logList.id)
+                    .setShowCompleted(true)
+                    .setShowHidden(true)
+                    .setMaxResults(100)
+                if (pageToken != null) request.setPageToken(pageToken)
+                val response = request.execute()
+                response.items?.let { all.addAll(it) }
+                pageToken = response.nextPageToken
+            } while (pageToken != null)
+            all.filter { it.deleted != true }.map { it.toAppTask() }
         }
     }
 
@@ -104,19 +143,29 @@ class GoogleTasksRepository(
         }
     }
 
-    override suspend fun completeTask(taskListId: String, taskId: String): Result<Task> = withContext(Dispatchers.IO) {
-        withTasksService { service ->
-            // Get the current task
-            val currentTask = service.tasks().get(taskListId, taskId).execute()
+    override suspend fun completeTask(taskListId: String, taskId: String): Result<Task> =
+        completeTaskChecked(taskListId, taskId).map { it.task }
 
-            // Update status to completed
-            currentTask.status = "completed"
+    override suspend fun completeTaskChecked(taskListId: String, taskId: String): Result<CompleteOutcome> =
+        withContext(Dispatchers.IO) {
+            withTasksService { service ->
+                // Get the current task
+                val currentTask = service.tasks().get(taskListId, taskId).execute()
 
-            // Execute update
-            val updatedTask = service.tasks().update(taskListId, taskId, currentTask).execute()
-            updatedTask.toAppTask()
+                // Already done on Google (ticked off on another screen): nothing to write, and the
+                // caller must not treat this as a fresh completion.
+                if (currentTask.status == "completed") {
+                    return@withTasksService CompleteOutcome(currentTask.toAppTask(), wasAlreadyCompleted = true)
+                }
+
+                // Update status to completed
+                currentTask.status = "completed"
+
+                // Execute update
+                val updatedTask = service.tasks().update(taskListId, taskId, currentTask).execute()
+                CompleteOutcome(updatedTask.toAppTask(), wasAlreadyCompleted = false)
+            }
         }
-    }
 
     override suspend fun uncompleteTask(taskListId: String, taskId: String): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->
@@ -162,6 +211,11 @@ class GoogleTasksRepository(
     }
 
     override suspend fun createTaskList(title: String): Result<TaskList> = withContext(Dispatchers.IO) {
+        if (isLedgerLogListTitle(title)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("\"$LEDGER_LOG_LIST_TITLE\" is kept for the nightly sorting job.")
+            )
+        }
         withTasksService { service ->
             val request = com.google.api.services.tasks.model.TaskList()
                 .setTitle(title)
@@ -210,12 +264,16 @@ class GoogleTasksRepository(
     override suspend fun moveTask(
         taskListId: String,
         taskId: String,
-        previousTaskId: String?
+        previousTaskId: String?,
+        parentTaskId: String?
     ): Result<Task> = withContext(Dispatchers.IO) {
         withTasksService { service ->
             val request = service.tasks().move(taskListId, taskId)
             if (previousTaskId != null) {
                 request.previous = previousTaskId
+            }
+            if (parentTaskId != null) {
+                request.parent = parentTaskId
             }
             val movedTask = request.execute()
             movedTask.toAppTask()
@@ -235,6 +293,33 @@ class GoogleTasksRepository(
         }
     }
 
+    override suspend fun updateTaskTitle(
+        taskListId: String,
+        taskId: String,
+        title: String
+    ): Result<Task> = withContext(Dispatchers.IO) {
+        withTasksService { service ->
+            val currentTask = service.tasks().get(taskListId, taskId).execute()
+            currentTask.title = title
+            val updatedTask = service.tasks().update(taskListId, taskId, currentTask).execute()
+            updatedTask.toAppTask()
+        }
+    }
+
+    override suspend fun moveTaskToList(
+        fromListId: String,
+        taskId: String,
+        toListId: String
+    ): Result<Task> = withContext(Dispatchers.IO) {
+        withTasksService { service ->
+            // tasks.move with destinationTasklist (present in v1-rev20261201) moves the task
+            // and its subtasks to the top of the other list in one call.
+            val request = service.tasks().move(fromListId, taskId)
+            request.destinationTasklist = toListId
+            request.execute().toAppTask()
+        }
+    }
+
     companion object {
         private const val TAG = "TasksRepo"
 
@@ -250,6 +335,13 @@ class GoogleTasksRepository(
                 else -> false
             }
         }
+
+        /**
+         * True when Google answered 404: the task or list is gone (deleted, or moved by someone
+         * else), as opposed to a failure of the connection or the sign-in.
+         */
+        fun isNotFound(e: Throwable): Boolean =
+            e is com.google.api.client.http.HttpResponseException && e.statusCode == 404
     }
 
     /**
@@ -272,7 +364,8 @@ class GoogleTasksRepository(
             recurrenceRule = decoded.recurrenceRule,
             priority = decoded.priority,
             cleanNotes = decoded.cleanNotes,
-            preferredTime = decoded.preferredTime
+            preferredTime = decoded.preferredTime,
+            purchase = decoded.purchase
         )
     }
 

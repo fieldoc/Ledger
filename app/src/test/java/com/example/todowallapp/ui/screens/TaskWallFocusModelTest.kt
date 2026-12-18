@@ -1,10 +1,13 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.data.model.PurchaseInfo
+import com.example.todowallapp.data.model.PurchaseKind
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskList
 import com.example.todowallapp.data.model.TaskListWithTasks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,6 +29,22 @@ class TaskWallFocusModelTest {
             listOf(VoiceButtonKey, SearchButtonKey, SettingsButtonKey, "folder-a", "folder-b"),
             keys
         )
+    }
+
+    @Test
+    fun collapsedPreview_isTheFirstPendingTaskTitle() {
+        val models = buildFolderSectionModels(
+            listOf(list("a", task("1", position = "01", done = true), task("2", position = "02"), task("3", position = "03")))
+        )
+
+        assertEquals("Task 2", models.single().collapsedPreview)
+    }
+
+    @Test
+    fun collapsedPreview_isNullWhenNothingIsPending() {
+        val models = buildFolderSectionModels(listOf(list("a"), list("b", task("1", done = true))))
+
+        assertTrue(models.all { it.collapsedPreview == null })
     }
 
     @Test
@@ -108,6 +127,25 @@ class TaskWallFocusModelTest {
     }
 
     @Test
+    fun purchasesFolder_keepsPurchaseOrderAndEveryOpenItemIsAFocusStop() {
+        fun item(id: String, kind: PurchaseKind = PurchaseKind.NEED, ordered: Boolean = false) =
+            Task(id = id, title = "Item $id", position = id, purchase = PurchaseInfo(kind = kind, ordered = ordered))
+        val purchases = TaskListWithTasks(
+            TaskList(id = "purchases", title = "Purchases"),
+            listOf(item("w1", kind = PurchaseKind.WISH), item("o1", ordered = true), item("n1"), item("n2"))
+        )
+
+        val models = buildFolderSectionModels(listOf(purchases))
+        val order = buildFocusOrder(models, expandedFolderId = "purchases")
+
+        assertEquals(listOf("n1", "n2", "o1", "w1"), models[0].pendingGroups.map { it.parent.id })
+        assertEquals(
+            listOf("task-purchases-n1", "task-purchases-n2", "task-purchases-o1", "task-purchases-w1"),
+            order.drop(4).map { it.key }
+        )
+    }
+
+    @Test
     fun sleepSchedule_overnightRangeWrapsPastMidnight() {
         assertFalse(isInSleepSchedule(23, 7, currentHour = 22))
         assertTrue(isInSleepSchedule(23, 7, currentHour = 23))
@@ -121,5 +159,79 @@ class TaskWallFocusModelTest {
         assertTrue(isInSleepSchedule(1, 5, currentHour = 1))
         assertTrue(isInSleepSchedule(1, 5, currentHour = 4))
         assertFalse(isInSleepSchedule(1, 5, currentHour = 5))
+    }
+
+    private fun order(vararg tasks: Task) =
+        buildFocusOrder(buildFolderSectionModels(listOf(list("a", *tasks))), expandedFolderId = "a")
+
+    @Test
+    fun completingTheFocusedTask_keepsFocusOnTheTaskThatTookItsPlace() {
+        val before = order(task("1", position = "01"), task("2", position = "02"), task("3", position = "03"))
+        val after = order(task("1", position = "01", done = true), task("2", position = "02"), task("3", position = "03"))
+
+        assertEquals("task-a-2", focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun completingTheLastOpenTask_movesFocusUpToTheOneAboveIt() {
+        val before = order(task("1", position = "01"), task("2", position = "02"))
+        val after = order(task("1", position = "01"), task("2", position = "02", done = true))
+
+        assertEquals("task-a-1", focusKeyAfterCompletion(before, after, "task-a-2"))
+    }
+
+    @Test
+    fun completingTheOnlyOpenTask_movesFocusToTheFolderHeader() {
+        val before = order(task("1"))
+        val after = order(task("1", done = true))
+
+        assertEquals("folder-a", focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun focusDoesNotMoveWhenTheTaskIsStillOpenOrWasAlreadyCompleted() {
+        val open = order(task("1"), task("2"))
+        val done = order(task("1", done = true), task("2"))
+
+        assertNull(focusKeyAfterCompletion(open, open, "task-a-1"))
+        assertNull(focusKeyAfterCompletion(done, done, "task-a-1"))
+        // Un-completing a task: it goes from Completed to open, and focus stays with it.
+        assertNull(focusKeyAfterCompletion(done, open, "task-a-1"))
+    }
+
+    @Test
+    fun focusOnAButtonOrHeaderIsLeftAlone() {
+        val before = order(task("1"))
+        val after = order(task("1", done = true))
+
+        assertNull(focusKeyAfterCompletion(before, after, SettingsButtonKey))
+        assertNull(focusKeyAfterCompletion(before, after, "folder-a"))
+    }
+
+    @Test
+    fun deferredClick_actsOnTheTaskThatWasFocusedAtTheClick() {
+        val order = buildFocusOrder(buildFolderSectionModels(listOf(list("a", task("1"), task("2")))), "a")
+
+        val acted = taskForDeferredClick(taskFocusKey("a", "2"), taskFocusKey("a", "2"), order)
+
+        assertEquals("2", acted?.id)
+    }
+
+    @Test
+    fun deferredClick_doesNothingWhenASyncRemovedTheFocusedTask() {
+        // Task 1 was clicked. A sync removed it, and focus fell back to the first task, now 2.
+        val after = buildFocusOrder(buildFolderSectionModels(listOf(list("a", task("2"), task("3")))), "a")
+
+        val acted = taskForDeferredClick(taskFocusKey("a", "1"), taskFocusKey("a", "2"), after)
+
+        assertNull(acted)
+    }
+
+    @Test
+    fun deferredClick_doesNothingWhenFocusMovedOnEvenIfTheTaskSurvives() {
+        val order = buildFocusOrder(buildFolderSectionModels(listOf(list("a", task("1"), task("2")))), "a")
+
+        assertNull(taskForDeferredClick(taskFocusKey("a", "1"), taskFocusKey("a", "2"), order))
+        assertNull(taskForDeferredClick(taskFocusKey("a", "1"), null, order))
     }
 }

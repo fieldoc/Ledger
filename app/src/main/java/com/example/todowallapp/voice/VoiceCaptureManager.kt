@@ -15,7 +15,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
+import com.example.todowallapp.capture.withEditedTitles
 import com.example.todowallapp.capture.withNewListOfferToggled
+import com.example.todowallapp.capture.withPurchaseToggled
 import com.example.todowallapp.capture.repository.ParsedVoiceTaskItem
 import com.example.todowallapp.capture.repository.VoiceIntent
 import java.time.LocalDate
@@ -23,16 +25,14 @@ import java.util.Locale
 
 sealed class VoiceInputState {
     object Idle : VoiceInputState()
-    data class Listening(
-        val amplitudeLevel: Float = 0f,
-        val partialText: String? = null
-    ) : VoiceInputState()
+    // Carries no data, so the many level and partial-text callbacks while listening do not
+    // publish a new state; the microphone level is [VoiceCaptureManager.amplitude].
+    object Listening : VoiceInputState()
     object Processing : VoiceInputState()
     data class Preview(
         val response: ParsedVoiceResponse
     ) : VoiceInputState() {
         // Convenience accessors for backwards compatibility
-        val transcribedText: String get() = response.tasks.firstOrNull()?.title ?: response.rawTranscript
         val dueDate: LocalDate? get() = response.tasks.firstOrNull()?.dueDate
         val targetListId: String? get() = response.tasks.firstOrNull()?.targetListId
         val clarification: String? get() = response.clarification
@@ -43,6 +43,11 @@ sealed class VoiceInputState {
 class VoiceCaptureManager(private val context: Context) {
     private val _state = MutableStateFlow<VoiceInputState>(VoiceInputState.Idle)
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
+
+    // Microphone level, 0 to 1, many times a second while listening. Kept apart from [state] so
+    // only the waveform's draw reads it and the rest of the screen never re-runs for it.
+    private val _amplitude = MutableStateFlow(0f)
+    val amplitude: StateFlow<Float> = _amplitude.asStateFlow()
     var rawResultCallback: ((String) -> Unit)? = null
 
     private var speechRecognizer: SpeechRecognizer? = null
@@ -111,9 +116,6 @@ class VoiceCaptureManager(private val context: Context) {
             }
         }
     }
-
-    /** Everything heard so far, confirmed or not, for the Listening overlay. */
-    private fun heardSoFar(): String? = transcript.heardSoFar().ifEmpty { null }
 
     /** One line per recognizer callback, so a lost phrase can be traced in logcat. */
     private fun logHeard(event: String, text: String?, extra: String = "") {
@@ -219,7 +221,8 @@ class VoiceCaptureManager(private val context: Context) {
     }
 
     private fun restartRecognizer() {
-        mainHandler.removeCallbacks(timeoutRunnable)
+        // The 120 s cap ([timeoutRunnable]) is posted once, in startListening(), and is not
+        // touched here: restarting a segment must not give the session more time.
         // Keep streams muted across the restart — the session is still active,
         // so any early unmute lets the next segment-end chime play and the user
         // perceives it as being cut off. Unmute only when listening truly ends
@@ -235,7 +238,6 @@ class VoiceCaptureManager(private val context: Context) {
         newRecognizer.setRecognitionListener(listener)
         speechRecognizer = newRecognizer
         newRecognizer.startListening(buildSpeechIntent())
-        mainHandler.postDelayed(timeoutRunnable, LISTENING_TIMEOUT_MS)
     }
 
     /**
@@ -267,7 +269,8 @@ class VoiceCaptureManager(private val context: Context) {
         // Show Listening straight away. Waiting for onReadyForSpeech left the screen
         // unchanged for up to a second, and a second click in that gap started over
         // instead of stopping.
-        _state.value = VoiceInputState.Listening(amplitudeLevel = 0f, partialText = null)
+        _amplitude.value = 0f
+        _state.value = VoiceInputState.Listening
         mainHandler.post {
             // Bail out if cancel() was called between startListening() and this post executing.
             if (sessionId != capturedSessionId) return@post
@@ -300,7 +303,8 @@ class VoiceCaptureManager(private val context: Context) {
                     failedStartsInARow = 0
                     currentAmplitude = 0f
                     if (userRequestedStop) return
-                    _state.value = VoiceInputState.Listening(amplitudeLevel = 0f, partialText = heardSoFar())
+                    _amplitude.value = 0f
+                    _state.value = VoiceInputState.Listening
                 }
 
                 override fun onBeginningOfSpeech() {
@@ -320,10 +324,7 @@ class VoiceCaptureManager(private val context: Context) {
                     if (normalized > IDLE_RMS_THRESHOLD) {
                         lastSpeechTimestamp = System.currentTimeMillis()
                     }
-                    _state.value = VoiceInputState.Listening(
-                        amplitudeLevel = currentAmplitude,
-                        partialText = heardSoFar()
-                    )
+                    _amplitude.value = currentAmplitude
                 }
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
@@ -381,7 +382,6 @@ class VoiceCaptureManager(private val context: Context) {
 
                 override fun onResults(results: Bundle?) {
                     if (stale()) return
-                    mainHandler.removeCallbacks(timeoutRunnable)
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -397,10 +397,8 @@ class VoiceCaptureManager(private val context: Context) {
                         // If we got text OR already have accumulation, keep going.
                         // If both are empty, restart anyway (keep waiting for speech)
                         // rather than erroring — the idle timeout will handle true silence.
-                        _state.value = VoiceInputState.Listening(
-                            amplitudeLevel = 0f,
-                            partialText = heardSoFar()
-                        )
+                        _amplitude.value = 0f
+                        _state.value = VoiceInputState.Listening
                         restartRecognizer()
                     }
                 }
@@ -422,10 +420,7 @@ class VoiceCaptureManager(private val context: Context) {
                         lastSpeechTimestamp = System.currentTimeMillis()
                     }
                     if (userRequestedStop) return
-                    _state.value = VoiceInputState.Listening(
-                        amplitudeLevel = currentAmplitude,
-                        partialText = heardSoFar()
-                    )
+                    _state.value = VoiceInputState.Listening
                 }
 
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -433,6 +428,7 @@ class VoiceCaptureManager(private val context: Context) {
 
             speechRecognizer?.setRecognitionListener(activeListener)
             speechRecognizer?.startListening(buildSpeechIntent())
+            // One timer for the whole session, started here and never re-armed.
             mainHandler.postDelayed(timeoutRunnable, LISTENING_TIMEOUT_MS)
             // Start idle check polling
             mainHandler.postDelayed(idleCheckRunnable, IDLE_CHECK_INTERVAL_MS)
@@ -508,6 +504,26 @@ class VoiceCaptureManager(private val context: Context) {
         val preview = _state.value as? VoiceInputState.Preview ?: return
         val toggled = preview.response.withNewListOfferToggled()
         if (toggled != preview.response) _state.value = VoiceInputState.Preview(response = toggled)
+    }
+
+    /**
+     * Switches a purchase draft between the Purchases list and an ordinary task in the default
+     * list. Does nothing unless a draft holding a purchase is showing.
+     */
+    fun togglePurchaseDestination() {
+        val preview = _state.value as? VoiceInputState.Preview ?: return
+        val toggled = preview.response.withPurchaseToggled()
+        if (toggled != preview.response) _state.value = VoiceInputState.Preview(response = toggled)
+    }
+
+    /**
+     * Puts the titles typed on the phone's draft sheet into the draft, keyed by task index.
+     * Does nothing unless a draft is showing.
+     */
+    fun editTaskTitles(edits: Map<Int, String>) {
+        val preview = _state.value as? VoiceInputState.Preview ?: return
+        val edited = preview.response.withEditedTitles(edits)
+        if (edited != preview.response) _state.value = VoiceInputState.Preview(response = edited)
     }
 
     fun showPreviewFallback(rawText: String, clarification: String? = null) {

@@ -1,0 +1,148 @@
+# Wall enclosure for the Lenovo Yoga Tab 3 8 (version 3)
+
+A dark grey printed frame holds the tablet behind a tight window with a 45 degree bevel, so only the lit display shows, with a strip of oak and one aluminium knob on the right. The knob turns an EC11 rotary encoder read by an ESP32-C3 SuperMini, which sends the three encoder inputs (turn left, turn right, click) to the tablet. A small round cap on the top edge presses the tablet's own power button. The whole unit hangs on two wall screws. Total depth from the wall to the front face is 30.8 mm, and the knob stands another 17.5 mm proud of that.
+
+Front is z = 0 at the glass, x runs right, y runs up. The frame, back plate and every part below are in `print\` already turned to their print orientation.
+
+## Design overhaul (18 Dec 2026)
+
+**Do not print the frame until the screen window and the light sensor hole have been measured on the real tablet.** The window position (`scr_cx`, `scr_cy`) and the sensor position (`sens_x`, `sens_y`) are placeholders taken from the old Fusion model, not measured values. Print `print\window-test-strip.stl` first. It is only the 4 mm lip with the window, sensor and speaker holes, 220 x 158 mm. Lay it on the tablet with a calibration image showing, and check that no black glass border shows and no pixels are cut off. Then set the four parameters and rebuild the frame.
+
+The look of the unit was reworked on 18 Dec 2026 for a quieter face. The scripts are in `src\` and were applied in this order: `taller_frame.py`, `front_face.py`, `edges_back.py`, `power_button.py`. Everything is in the model and the print STLs.
+
+**Taller frame.** The frame and back plate are 9 mm taller, all at the bottom (parameter `bottom_ext`). They are now 303.5 x 174 mm, the frame 26 mm deep and the plate 19.9 mm as printed. The new bottom band is hollowed from the back, with a 2.5 mm outer wall. Both parts still fit the K2 Plus bed. The extra height balances the margins round the face now that the window is tight.
+
+**Oak.** The board is now plain, with no routed slots, and 159 mm long (47.5 x 159 x 7.9). The pocket and the oak window grew 9 mm at the bottom, and the oak window corners are now R4.5, concentric with the frame's R14 corners. The encoder, knob, bracket and the plate's bracket holes moved 4.5 mm down, so the encoder axis is at x 158.5, y 4.675 and the knob stays centred on the board. The shaft hole is on the board's centre line, 79.5 mm from each end.
+
+**Front face.**
+- The tall groove beside the oak is gone.
+- The screen window is tight so only the lit display shows. It is 171.3 x 106.7 mm at the glass with R1 corners, which hides 0.5 mm of the active area (172.3 x 107.7 mm) on each side. A 45 degree bevel runs over 3.3 mm of the lip's 4 mm, so the window is 177.9 x 113.3 mm at the front face, with R4.3 corners.
+- A 3 mm hole for the light sensor has a 45 degree countersink, 5 mm across at the face. The wall dims itself from the tablet's light sensor, so the hole is needed.
+- The speaker slots became round-hole grilles: 39 holes of 2.0 mm on a 2.8 mm staggered pitch per side, 122.5 mm2 open (the slots were 152 mm2).
+- The front edge is a 1.5 mm chamfer plus a 3 mm round, in place of the 4 mm chamfer plus 7 mm round.
+
+**Edges and back.**
+- The six notched vents on each long edge became 31 slots per edge, each 1.5 x 7 mm at 4 mm pitch, on the wall half of the edge. The open area is the same, 325 mm2 per edge.
+- The back plate has a 2 mm, 45 degree chamfer round its wall face, which puts the seam in shadow.
+- To make room for the chamfer the four top screws moved from y 87.675 to 85.1. They now go into 5 mm deep pilots on small pads, and they are M3 x 6 self-tapping screws (they were M3 x 10; M3 x 8 would bottom out).
+- The power cable now runs in a 5.6 x 5.6 mm channel in the back plate's wall face, from the cable entry hole down to the bottom edge, hidden behind the unit. The bottom-edge notch is gone.
+
+**Power button.** The screwed-on ring is gone. Only a 7.4 mm round cap shows, 1.0 mm proud of the top face, in a 14 mm, 45 degree finger dimple. A flat printed retainer fork (PLA, 12.2 x 14 x 1.8 mm, printed flat) slides in from the back through a slot in the top wall and into a groove under the cap. The back plate traps the fork, so it needs no screws. The press stroke is still 3.0 mm for 1.4 mm of pin travel, and the rest gap is 0.45 mm. The plunger prints cap down and is 7.4 x 7.4 x 25.1 mm. The two M3 x 8 ring screws are no longer needed. Whether a fingertip reaches the full press in the dimple is untested. If not, a fingernail or a pen tip works.
+
+**Pictures.** The pictures in `renders\` were made before this overhaul and show the old look, and the split frame from before 18 Dec 2026 as well.
+
+## Finish
+
+The frame and back plate are to be printed in dark grey PETG carbon fibre and possibly painted. Painting gives the best result, because the bed-side front face never matches the layered sides when left raw. Left raw, PETG carbon fibre looks best printed on a textured plate.
+
+For paint, print the frame on a smooth plate, then:
+1. Wet-sand with 220 grit. Dry sanding gums up PETG.
+2. Scuff the surface and apply a plastic adhesion promoter, because paint grips PETG worse than PLA.
+3. Spray 2 to 3 coats of high-build filler primer.
+4. Wet-sand with 320, then 400, on a block so the bevel edges stay crisp.
+5. Spot-fill any pits and prime again.
+6. Wet-sand with 600.
+7. Spray 2 to 3 light coats of a warm charcoal such as RAL 7022 Umbra grey.
+8. Finish with a matte to eggshell clear, about 10 to 20 gloss units. Avoid soft-touch coatings, which go sticky. A 2K clear needs an organic-vapour respirator.
+
+## One-piece frame and back plate
+
+On 18 Dec 2026 the frame and the back plate became single parts. They had each been printed in two halves to fit the old printer's bed, and the Creality K2 Plus has a 350 x 350 x 350 mm build volume. The printed seam pins on the frame, the two small grooves on the front face at the centre line that hid the frame seam, and the lap tabs on the back plate are gone. Everything else (fit, screws, inserts, button, foam, oak) was unchanged by this step. The split version's command list and STLs are in `..\backup-2026-12-18-before-split-removal\`, and `src\one_piece.py` makes the change to the earlier command list. The frame is 303.5 x 174 mm, which takes up most of the bed's 350 mm length, so centre it and keep any brim or purge line within the roughly 23 mm left at each end.
+
+## Extra room at the left end
+
+On 18 Dec 2026 the pocket grew 2 mm longer, because the real tablet was slightly too tight end to end. All of the extra room is at the left end. The right end stays registered to the tablet's power button, because the power pin only moves 1.4 mm when pressed. The left ribs, the pocket's left wall, the two left screw bosses and the back plate's recess behind the barrel all moved 2 mm left, so the left wall is now 6 mm thick instead of 8. A foam pad on each left rib holds the tablet against the right end. The model fits a tablet from 210 up to 212 mm long, checked with a 212 mm dummy. The parameter is `end_clr`, and `src/end_clearance.py` makes the change.
+
+## Tablet fit
+
+Refitted on 14 Dec 2026 to the edge-on section measured with the desk test stand (`hardware/yoga-tab3-test-stand/tablet_profile.py`). The first version was modelled on a Fusion file with a 20 mm barrel, and the real barrel is about 2.9 mm bigger, so the tablet would not have gone in.
+
+The fitted section is 146 mm from the barrel edge to the far edge, with a 22.85 mm barrel, a back 9.05 mm thick where it flares into the barrel and 4.45 mm at the far edge, and a 23 mm concave sweep between them. The long side stays 210 mm. The model's `Tablet (reference)` is now this section extruded, in place of the Fusion part.
+
+Gaps checked in the model against that dummy tablet:
+
+| Where | Gap (mm) |
+|---|---|
+| Glass to the frame's front lip | 1.0, with foam |
+| Barrel to the back plate recess | 1.0, with foam |
+| Slab back to the four pillars | 1.0, with foam (pillar tops now at z -9.3, -5.9, -9.3, -6.3) |
+| Short ends to the side ribs | 0.2 at the right end, 2.2 at the left end, with foam |
+| Barrel end to the power pin tip | 0.45 |
+| Right barrel end to the button block | 0.6 |
+| Top corners to the pocket's rounded corners | 0.5 (unchanged, the side ribs stop it moving sideways) |
+| Slab back to the trimmed boss web | 1.0 |
+
+Nothing else in the frame, back plate or button parts comes within 1 mm of it, and the only overlaps in the model are the foam pads, drawn 0.75 mm into the tablet to show the squeeze.
+
+What changed: the back plate recess behind the barrel; the four slab pillars re-heighted to the sloping back (the two at y 20 are 1.8 mm shorter, the other two 1.6 and 1.2 mm taller); the barrel foam pads moved into the recess; the power button parts, the headphone hole and the micro-USB plug moved to suit the new barrel; and the boss web trimmed. `src/fit_tablet_profile.py` makes these changes to the previous command list, which is kept with its STLs in `..\backup-2026-12-14-before-fitted-profile\`.
+
+## Printed parts
+
+Print the frame and back plate in PETG (carbon fibre PETG is planned), because the tablet gets warm while it charges. PLA is fine for the small parts. 0.2 mm layers, 4 walls, 25 percent infill. No supports anywhere.
+
+| Part | Count | Material | Print orientation | Rough size (mm) |
+|---|---|---|---|---|
+| Frame | 1 | PETG | front face down | 303.5 x 174 x 26 |
+| Back plate | 1 | PETG | outer (wall) face down | 303.5 x 174 x 19.9 |
+| Encoder bracket | 1 | PETG or PLA | plate face down, pillars up | 22 x 37.6 x 13.3 |
+| ESP32 cradle | 1 | PLA | base down | 23.4 x 27.9 x 11.2 |
+| Power pin | 1 | PLA | lying flat on its side | 19 x 10.2 x 4 |
+| Power button plunger | 1 | PLA | cap down, stem up | 7.4 x 7.4 x 25.1 |
+| Power button retainer | 1 | PLA | flat | 12.2 x 14 x 1.8 |
+| Window test strip | 1 | PLA or PETG | front face down | 220 x 158 x 4 (print first, to check the window) |
+
+The frame and the back plate need a bed of at least about 310 x 180 mm.
+
+The frame prints front-down so the visible face comes off the bed and the 23 mm lip over the tablet's top barrel is a first layer, not a bridge. The boss under each screw hole has a 45 degree web to the wall so it prints without support. The web on the left boss at y 35 has its top cut flat to clear the tablet's back, which leaves a 2.6 mm ledge off the wall: it prints without support but may droop slightly, and nothing touches it.
+
+The back plate has a 20.5 mm wide, 2.85 mm deep recess across the inside face behind the tablet's barrel, so the plate is 1.95 mm thick there. It is on the top side as printed, so it needs no support.
+
+## Bought parts
+
+- 1 EC11 rotary encoder with a 25 mm D-shaft (6 mm), with its nut.
+- 1 ESP32-C3 SuperMini.
+- 1 aluminium knob, 32 to 34 mm across, for a 6 mm D-shaft (modelled at 33 mm, 18.5 mm tall), with its grub screw.
+- 19 M3 heat-set inserts, 5.7 mm long (13 in the frame, 4 in the encoder bracket, 2 in the ESP32 cradle).
+- 19 M3 x 8 button-head screws (back plate into those inserts).
+- 4 M3 x 6 self-tapping screws (back plate into the top edge of the frame).
+- 2 compression springs, 6.0 mm outside diameter, 0.4 mm wire, 8 mm free length, about 0.35 N/mm. The same spring is used for the button return and the pin return.
+- 3.0 mm dowel pins: optional. The alignment pins are printed, but a steel dowel can replace one if it snaps.
+- Foam tape, 1.5 to 2 mm thick.
+- 1 USB splitter that passes data and full charging current to the tablet and gives the ESP32 power only.
+- 1 right-angle micro-USB lead for the tablet, and a USB-C lead for the ESP32.
+- 2 low-profile wall screws with heads 2.2 mm or less, with anchors. Space them 168 mm apart, level.
+
+## Oak insert
+
+The board is 47.5 x 159 mm and 7.9 mm (5/16 in) thick, with the grain running the long way. It is plain, with no routed slots. Rift-sawn white oak is recommended.
+1. Plane and sand a board to 7.9 mm.
+2. Cut it to 47.5 mm wide (the pocket is 48.5 mm, so there is 0.5 mm each side for seasonal movement across the grain) and 159 mm long.
+3. Round all four corners to a 3.2 mm radius (a 1/4 in router bit or a template).
+4. Drill the shaft hole, 7.4 mm, on the centre line, 79.5 mm from each end.
+5. Sand, finish with a non-yellowing oil such as Osmo Polyx-Oil 3044 Raw (plain oil turns orange), and let it cure before fitting.
+
+## Wiring
+
+The encoder's common pin goes to ground, and its A and B pins and the push switch each go to a free ESP32 pin. The firmware picks the pins and turns on the internal pull-ups. Keep the wires under the oak, clear of the springs.
+
+## Assembly order
+
+1. Press the inserts into the frame, the bracket and the cradle with a soldering iron.
+2. Button: lay the pin in the cavity on the back of the frame at its right end, rod through the small hole. Drop a spring in the bore and put the plunger in from the top with the flat tooth towards the pin. Press it down at least 3 mm, slide the retainer fork in from the back through the slot in the top wall so it sits in the groove under the cap, then release. The back plate traps the fork later. Press the cap once to check it springs back.
+3. Fit the pin return spring on the pin rod before the pin goes in.
+4. Stick the foam: 2.5 mm strips on the tablet's front border at both short ends and the bottom, pads in the recess behind the barrel, pads on the four pillars behind the slab, pads on the bracket under the oak, and a pad on each of the two left end ribs. Every pad except the end-rib pads sits in a 1.0 mm gap, so 1.5 to 2 mm tape squeezes to hold the tablet. The end-rib pads fill whatever gap is left at the tablet's left end (2.2 mm if the tablet is exactly 210 mm long), so stack tape until the tablet sits firmly against the right end.
+5. Lay the tablet in face down. Fit the oak, then the encoder through the oak, then its nut and the bracket.
+6. Put the ESP32 in the cradle and screw the cradle to the plate. Connect the encoder and the splitter.
+7. Plug the right-angle lead into the tablet, close the back plate with the 19 + 4 screws, press the knob on and tighten the grub screw.
+8. Hang the unit on the two wall screws and feed the power cable through the cable entry hole and down the channel in the back plate to the bottom edge.
+
+## To check on the real tablet
+
+- Before printing the frame, measure the position of the screen's active area and of the light sensor on the real tablet, and set the four parameters `scr_cx`, `scr_cy`, `sens_x` and `sens_y`. Check them with the window test strip.
+- Check that the Yoga Tab 3 8's speakers really sit under the two round-hole grilles.
+- Check that a fingertip reaches the full 3 mm press in the power button's dimple.
+- The tablet's edge-on shape comes from the desk test stand's fit prints, not from Lenovo. If a fit print against the real tablet shows the barrel or back is thicker than below, the 1.0 mm foam gaps are the margin.
+- The power button and headphone jack are taken to sit on the barrel's axis, which moved 1.4 mm down and 1.4 mm back with the larger barrel.
+- The micro-USB port and the power button positions come from photos.
+- The power pin moves 1.4 mm for a 3 mm press (0.4 mm gap, 1.0 mm into the button). Check the real button's travel and the pin tip against it before closing the back plate.
+- The front camera sits under the top rail and the lip. The light sensor now has its own 3 mm hole, so confirm it sees through that hole once its position is measured.

@@ -1,5 +1,7 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.ui.components.PhoneTaskEdits
+
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -47,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.data.model.PurchaseInfo
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.ui.components.LocalSnackbar
 import com.example.todowallapp.ui.theme.Spacing
@@ -80,7 +83,7 @@ internal fun countLabel(count: Int, one: String, many: String): String =
  *
  * Completing a task offers Undo in the snackbar for as long as the ViewModel keeps the undo open (5 s),
  * and so does accepting a day plan (8 s);
- * info messages show there too.
+ * info messages show there too, and an error shows there on the Lists and Settings tabs (on Today it is a card).
  *
  * Each tab keeps its state while the app is open: an opened list stays open and every tab keeps its
  * scroll position when the user moves to another tab and back. Tapping the Lists tab while it is
@@ -97,6 +100,7 @@ fun PhoneRoot(
     isOnline: Boolean,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     onUndoCompletion: () -> Unit,
     onUndoDayPlan: () -> Unit,
     onRetryPendingCapture: (String) -> Unit,
@@ -109,14 +113,22 @@ fun PhoneRoot(
     onDismissMessage: () -> Unit,
     settingsContent: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
+    onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
+    onUpdatePurchaseDetails: (Task, PurchaseInfo) -> Unit = { _, _ -> },
+    onSetPurchasesBought: (List<Task>, Boolean) -> Unit = { _, _ -> },
 ) {
     var tab by rememberSaveable { mutableStateOf(PhoneTab.TODAY) }
     var openListId by rememberSaveable { mutableStateOf<String?>(null) }
+    // The store trip lives inside the Purchases page: no tab of its own, and leaving it forgets what was ticked.
+    var trip by rememberSaveable(stateSaver = TripSession.Saver) { mutableStateOf(TripSession()) }
     val tabStates = rememberSaveableStateHolder()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val selectTab: (PhoneTab) -> Unit = { t ->
         // Tapping Lists again goes back to the overview; switching tabs keeps the open list.
-        if (t == tab && t == PhoneTab.LISTS) openListId = null
+        if (t == tab && t == PhoneTab.LISTS) {
+            openListId = null
+            trip = TripSession()
+        }
         tab = t
     }
     val snackbar = remember { SnackbarHostState() }
@@ -124,14 +136,20 @@ fun PhoneRoot(
     val currentUndo by rememberUpdatedState(onUndoCompletion)
     val currentDismissMessage by rememberUpdatedState(onDismissMessage)
 
+    // How many day-plan snackbars (Undo, Try again) are showing or about to. The plan's Undo is the
+    // only way to take back what it wrote to the calendar, so nothing else may dismiss it: a
+    // completed task's Undo waits its turn behind it instead (a ticked task can be unticked).
+    val planSnackbars = remember { intArrayOf(0) }
+
     // Undo lives exactly as long as uiState.undoTask: when the ViewModel's timer clears it,
     // this effect restarts and cancelling showSnackbar takes the snackbar down.
     val undoTask = uiState.undoTask
     LaunchedEffect(undoTask) {
         if (undoTask != null) {
-            snackbar.currentSnackbarData?.dismiss()
+            if (planSnackbars[0] == 0) snackbar.currentSnackbarData?.dismiss()
             val result = snackbar.showSnackbar(
-                message = "Task completed",
+                // A completion, a delete or a spoken move; the ViewModel names which.
+                message = uiState.undoLabel ?: "Task completed",
                 actionLabel = "Undo",
                 duration = SnackbarDuration.Indefinite,
             )
@@ -146,12 +164,36 @@ fun PhoneRoot(
     LaunchedEffect(planUndoCount) {
         if (planUndoCount != null) {
             snackbar.currentSnackbarData?.dismiss()
-            val result = snackbar.showSnackbar(
-                message = "Added ${countLabel(planUndoCount, "block", "blocks")} to your calendar",
-                actionLabel = "Undo",
-                duration = SnackbarDuration.Indefinite,
-            )
-            if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
+            planSnackbars[0]++
+            try {
+                val result = snackbar.showSnackbar(
+                    message = "Added ${countLabel(planUndoCount, "block", "blocks")} to your calendar",
+                    actionLabel = "Undo",
+                    duration = SnackbarDuration.Indefinite,
+                )
+                if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
+            } finally {
+                planSnackbars[0]--
+            }
+        }
+    }
+
+    // An undo that left some events on the calendar says so, with one Try again for those.
+    val planUndoRetryMessage = uiState.planUndoRetryMessage
+    LaunchedEffect(planUndoRetryMessage) {
+        if (planUndoRetryMessage != null) {
+            snackbar.currentSnackbarData?.dismiss()
+            planSnackbars[0]++
+            try {
+                val result = snackbar.showSnackbar(
+                    message = planUndoRetryMessage,
+                    actionLabel = "Try again",
+                    duration = SnackbarDuration.Indefinite,
+                )
+                if (result == SnackbarResult.ActionPerformed) currentUndoPlan()
+            } finally {
+                planSnackbars[0]--
+            }
         }
     }
 
@@ -162,6 +204,16 @@ fun PhoneRoot(
         if (infoMessage != null) {
             scope.launch { snackbar.showSnackbar(infoMessage) }
             currentDismissMessage()
+        }
+    }
+
+    // An error (a failed delete, a scan that would not read) is a card on Today. On the other tabs
+    // there is no card, so it shows as a snackbar there, where he is looking when it happens.
+    val error = uiState.error
+    val currentTab by rememberUpdatedState(tab)
+    LaunchedEffect(error) {
+        if (error != null && currentTab != PhoneTab.TODAY) {
+            scope.launch { snackbar.showSnackbar(error) }
         }
     }
 
@@ -238,6 +290,8 @@ fun PhoneRoot(
                         BackHandler(enabled = tab != PhoneTab.TODAY && !(tab == PhoneTab.LISTS && openList != null)) {
                             tab = PhoneTab.TODAY
                         }
+                        // Declared last, so it goes first: Back from a trip returns to the Purchases page.
+                        BackHandler(enabled = tab == PhoneTab.LISTS && trip.open) { trip = TripSession() }
                         // One saved-state slot per tab, so scroll positions and open sections survive a tab switch.
                         tabStates.SaveableStateProvider(tab.name) {
                             when (tab) {
@@ -246,6 +300,7 @@ fun PhoneRoot(
                                     isOnline = isOnline,
                                     onTaskToggle = onTaskToggle,
                                     onDeleteTask = onDeleteTask,
+                                    taskEdits = taskEdits,
                                     onRetryPendingCapture = onRetryPendingCapture,
                                     onRemovePendingCapture = onRemovePendingCapture,
                                     onCameraClick = onCameraClick,
@@ -259,10 +314,25 @@ fun PhoneRoot(
                                 PhoneTab.LISTS -> PhoneListsScreen(
                                     taskLists = uiState.taskLists,
                                     openList = openList,
-                                    onOpenList = { id -> openListId = id },
-                                    onCloseList = { openListId = null },
+                                    onOpenList = { id ->
+                                        openListId = id
+                                        trip = TripSession()
+                                    },
+                                    onCloseList = {
+                                        openListId = null
+                                        trip = TripSession()
+                                    },
                                     onTaskToggle = onTaskToggle,
                                     onDeleteTask = onDeleteTask,
+                                    taskEdits = taskEdits,
+                                    onSetPurchaseOrdered = onSetPurchaseOrdered,
+                                    onUpdatePurchaseDetails = onUpdatePurchaseDetails,
+                                    trip = trip,
+                                    onTripChange = { trip = it },
+                                    queuedTickCount = uiState.queuedTickCount,
+                                    purchasesCachedAtMillis = uiState.purchasesCachedAtMillis,
+                                    isOnline = isOnline,
+                                    onSetPurchasesBought = onSetPurchasesBought,
                                 )
 
                                 PhoneTab.SETTINGS -> settingsContent(Modifier.fillMaxSize())

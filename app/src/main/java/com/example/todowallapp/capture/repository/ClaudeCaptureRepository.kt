@@ -51,12 +51,15 @@ class ClaudeCaptureRepository(
 
     companion object {
         private const val TAG = "ClaudeCapture"
-        private const val TAG_GROUNDING = "ClaudeGrounding"
         const val DAY_PLAN_MODEL = CLAUDE_MODEL_PRIMARY
+
+        /** Intents whose `parentTaskId` is the parent of a new task, not the task acted on. */
+        private val PARENT_ID_INTENTS = setOf(VoiceIntent.ADD, VoiceIntent.AMEND)
 
         /**
          * Day plans can take about 12 s with thinking on, so the read timeout leaves plenty of room.
-         * The day organizer gives up on its own after 60 s.
+         * The day organizer gives up after 60 s: the wait ends there and the request is closed, so the
+         * 90 s read timeout only matters to a caller with no time limit of its own.
          */
         private val DAY_PLAN_CONFIG = ClaudeRequestConfig(
             model = DAY_PLAN_MODEL,
@@ -69,19 +72,6 @@ class ClaudeCaptureRepository(
             model = CLAUDE_MODEL_PRIMARY,
             connectTimeoutMs = 20_000,
             readTimeoutMs = 60_000
-        )
-
-        /** Two web searches can take a while; the answer is short, so only the wait is long. */
-        private val GROUNDING_CONFIG = ClaudeRequestConfig(
-            model = CLAUDE_MODEL_PRIMARY,
-            connectTimeoutMs = 15_000,
-            readTimeoutMs = 60_000
-        )
-
-        /** Plain text out, so no schema. */
-        private val GROUNDING_SETTINGS = ClaudeCallSettings(
-            thinking = ClaudeThinking.DISABLED,
-            maxTokens = 4000
         )
 
         // ── Response schemas (JSON Schema, as Claude's structured output wants it) ──
@@ -408,8 +398,8 @@ class ClaudeCaptureRepository(
         wakeHour: Int = 7,
         sleepHour: Int = 23,
         focusedListTitle: String? = null,
-        groundingContext: String? = null,
-        energyProfile: EnergyProfile = EnergyProfile.BALANCED
+        energyProfile: EnergyProfile = EnergyProfile.BALANCED,
+        purchaseContext: String? = null
     ): ClaudePrompt = createDayPlanClaudePrompt(
         rawTranscription = rawTranscription,
         existingEvents = existingEvents,
@@ -420,8 +410,8 @@ class ClaudeCaptureRepository(
         wakeHour = wakeHour,
         sleepHour = sleepHour,
         focusedListTitle = focusedListTitle,
-        groundingContext = groundingContext,
-        energyProfile = energyProfile
+        energyProfile = energyProfile,
+        purchaseContext = purchaseContext
     )
 
     /**
@@ -544,80 +534,27 @@ class ClaudeCaptureRepository(
         text
     }
 
-    /**
-     * Fetches real-time context (weather, local events, holidays) with Claude's web search tool.
-     * Returns plain text on success, null on any failure (grounding failures are silent).
-     *
-     * Anthropic runs the search on its side: this is one request, with at most two searches.
-     * It is a plain-text call on purpose, so it carries no output schema.
-     */
-    suspend fun fetchGroundingContext(
-        apiKey: String,
-        location: String?,
-        date: LocalDate
-    ): String? = withContext(Dispatchers.IO) {
-        try {
-            val dayOfWeek = date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault())
-            val dateStr = date.format(DateTimeFormatter.ofPattern("MMMM d, yyyy"))
-
-            val locationLine = if (!location.isNullOrBlank()) {
-                "My location is: $location."
-            } else {
-                "Location not configured."
-            }
-
-            val userContent = buildString {
-                appendLine("Today is $dayOfWeek, $dateStr. $locationLine")
-                appendLine()
-                appendLine("Please search the web and provide a concise plain-text summary (under 150 words) of:")
-                if (!location.isNullOrBlank()) {
-                    appendLine("1. Today's weather conditions and forecast for $location")
-                    appendLine("2. Any noteworthy local events or activities happening today near $location")
-                }
-                appendLine("${if (!location.isNullOrBlank()) "3" else "1"}. Any national holidays, observances, or culturally significant events today")
-                appendLine()
-                appendLine("Plain text only. No markdown, no bullet points, no headers.")
-            }
-
-            val systemInstruction =
-                "You are a helpful assistant. Use your web search tool to look up real-time information. " +
-                "Summarize your findings concisely in plain prose."
-
-            val tools = JsonArray().apply {
-                add(JsonObject().apply {
-                    addProperty("type", CLAUDE_WEB_SEARCH_TOOL_TYPE)
-                    addProperty("name", "web_search")
-                    addProperty("max_uses", 2)
-                })
-            }
-            val requestBody = buildClaudeRequestBody(
-                model = GROUNDING_CONFIG.model,
-                system = systemInstruction,
-                turns = listOf("user" to userContent),
-                settings = GROUNDING_SETTINGS,
-                tools = tools
-            )
-
-            val start = System.currentTimeMillis()
-            val responseJson = apiClient.sendMessage(apiKey, requestBody, GROUNDING_CONFIG)
-            val elapsed = System.currentTimeMillis() - start
-
-            Log.d(TAG_GROUNDING, "Grounding context fetched in ${elapsed}ms")
-            this@ClaudeCaptureRepository.latencyCallback?.invoke("grounding", elapsed)
-
-            val text = extractClaudeText(responseJson)
-            if (text.isBlank()) null else text
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG_GROUNDING, "Grounding context fetch failed: ${e.message}")
-            null
-        }
-    }
-
     // ── Response parsers ──────────────────────────────────────────────
 
+    /**
+     * Reads a voice reply. Text that is not the JSON object asked for is a [ClaudeError.BadResponse],
+     * like a reply that stopped on max_tokens, so the user reads "Claude sent something
+     * unexpected" and not "Couldn't reach Claude".
+     */
     private fun parseVoiceResponseJson(
+        rawJson: String,
+        rawTranscript: String,
+        existingLists: List<ExistingListRef>,
+        existingTasks: List<ExistingTaskRef>
+    ): ParsedVoiceResponse = try {
+        readVoiceResponseJson(rawJson, rawTranscript, existingLists, existingTasks)
+    } catch (e: ClaudeError) {
+        throw e
+    } catch (e: RuntimeException) {
+        throw ClaudeError.BadResponse("Voice reply was not usable JSON: ${e.message}")
+    }
+
+    private fun readVoiceResponseJson(
         rawJson: String,
         rawTranscript: String,
         existingLists: List<ExistingListRef>,
@@ -652,8 +589,15 @@ class ClaudeCaptureRepository(
                 val targetListId = obj.stringValue("targetListId")
                     ?.takeIf { candidateId -> existingLists.any { it.id == candidateId } }
                 val newListName = obj.stringValue("newListName")
+                // For add and amend this id is the parent of a new task, and Google Tasks has
+                // only one level, so a subtask is no use there. For the other intents it is the
+                // task acted on, and a subtask is a fair target.
                 val parentTaskId = obj.stringValue("parentTaskId")
-                    ?.takeIf { pId -> existingTasks.any { it.id == pId } }
+                    ?.takeIf { pId ->
+                        existingTasks.any {
+                            it.id == pId && (it.parentId == null || intent !in PARENT_ID_INTENTS)
+                        }
+                    }
                 val confidence = try {
                     obj.get("confidence")?.asFloat ?: 0.5f
                 } catch (e: Exception) {

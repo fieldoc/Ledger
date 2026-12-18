@@ -52,9 +52,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.data.model.EnergyProfile
+import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.ThemeMode
+import com.example.todowallapp.ui.screens.OneShotClickGuard
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.ui.theme.LocalWallColors
+import com.example.todowallapp.util.currentBuildLabel
 import kotlinx.coroutines.delay
 
 private val SYNC_INTERVAL_OPTIONS = listOf(1, 2, 5, 10, 15, 30)
@@ -66,10 +69,11 @@ private enum class SettingsItemType {
     LIGHT_HOURS,
     SLEEP_SCHEDULE,
     SYNC_INTERVAL,
+    CALENDAR,
     ENERGY_PROFILE,
     CLAUDE_KEY,
-    SEARCH_GROUNDING,
     WEATHER,
+    PHOTOS,
     SWITCH_MODE,
     SIGN_OUT,
     CLOSE
@@ -113,23 +117,34 @@ fun SettingsPanel(
     onDismiss: () -> Unit,
     onPlanDay: () -> Unit = {},
     hasCalendarScope: Boolean = false,
-    groundingEnabled: Boolean = false,
-    onGroundingToggle: (Boolean) -> Unit = {},
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
-    onEnergyProfileChange: (EnergyProfile) -> Unit = {}
+    onEnergyProfileChange: (EnergyProfile) -> Unit = {},
+    /** Every calendar on the account. The Calendar row shows only with two or more writable ones. */
+    calendars: List<GoogleCalendar> = emptyList(),
+    selectedCalendarId: String? = null,
+    onSelectCalendar: (String) -> Unit = {}
 ) {
     val colors = LocalWallColors.current
-    val items = remember(themeMode, claudeKeyPresent, hasCalendarScope) {
+    // The daytime photos. Null (previews, tests) leaves the Photos row out.
+    val photosModel = LocalWallPhotos.current
+    val hasPhotosRow = photosModel != null
+    // New events and day plans go to this calendar. Click moves on to the next writable one.
+    val writableCalendars = calendars.filter { it.isWritable }
+    val hasCalendarRow = hasCalendarScope && writableCalendars.size > 1
+    val selectedCalendarTitle = (writableCalendars.firstOrNull { it.id == selectedCalendarId }
+        ?: writableCalendars.firstOrNull { it.isPrimary })?.title ?: "Primary"
+    val items = remember(themeMode, claudeKeyPresent, hasCalendarScope, hasPhotosRow, hasCalendarRow) {
         buildList {
             if (claudeKeyPresent && hasCalendarScope) add(SettingsItemType.PLAN_DAY)
             add(SettingsItemType.THEME_MODE)
             if (themeMode == ThemeMode.AUTO) add(SettingsItemType.LIGHT_HOURS)
             add(SettingsItemType.SLEEP_SCHEDULE)
             add(SettingsItemType.SYNC_INTERVAL)
+            if (hasCalendarRow) add(SettingsItemType.CALENDAR)
             add(SettingsItemType.ENERGY_PROFILE)
             add(SettingsItemType.CLAUDE_KEY)
-            if (claudeKeyPresent) add(SettingsItemType.SEARCH_GROUNDING)
             add(SettingsItemType.WEATHER)
+            if (hasPhotosRow) add(SettingsItemType.PHOTOS)
             add(SettingsItemType.SWITCH_MODE)
             add(SettingsItemType.SIGN_OUT)
             add(SettingsItemType.CLOSE)
@@ -137,7 +152,7 @@ fun SettingsPanel(
     }
 
     // Focus is held by row, not by index, so a row appearing or disappearing above it
-    // (Plan my day, Light hours, Web lookup) does not shift the highlight to a neighbour.
+    // (Plan my day, Light hours, Calendar) does not shift the highlight to a neighbour.
     // Settings opens on the first harmless row, never on Plan my day: one stray click there
     // starts a Claude call. Plan my day stays one turn back, at the top.
     var focusedItem by remember {
@@ -149,6 +164,8 @@ fun SettingsPanel(
     var isEditingValue by remember { mutableStateOf(false) }
     var switchModeConfirmPending by remember { mutableStateOf(false) }
     var signOutConfirmPending by remember { mutableStateOf(false) }
+    // The Photos page sits over the whole panel while it is open, and takes the dial's keys.
+    var showPhotos by remember { mutableStateOf(false) }
     var panelHasKeyFocus by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -207,11 +224,12 @@ fun SettingsPanel(
             val activeField = if (sleepFieldFocus == 0) "start time" else "end time"
             if (isEditingValue) "Sleep hours selected, editing $activeField" else "Sleep hours selected"
         }
+        SettingsItemType.CALENDAR -> "Calendar selected"
         SettingsItemType.SYNC_INTERVAL -> "Sync interval selected"
         SettingsItemType.ENERGY_PROFILE -> "Energy profile selected"
         SettingsItemType.CLAUDE_KEY -> "Claude API key selected"
-        SettingsItemType.SEARCH_GROUNDING -> "Web lookup selected"
         SettingsItemType.WEATHER -> "Weather settings selected"
+        SettingsItemType.PHOTOS -> "Photos selected"
         SettingsItemType.SWITCH_MODE -> "Switch mode selected"
         SettingsItemType.SIGN_OUT -> "Sign out selected"
         SettingsItemType.CLOSE -> "Close settings selected"
@@ -219,6 +237,11 @@ fun SettingsPanel(
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
+    }
+
+    // The dial comes back here when the Photos page closes.
+    LaunchedEffect(showPhotos) {
+        if (!showPhotos) focusRequester.requestFocus()
     }
 
     fun nextThemeMode(): ThemeMode {
@@ -251,7 +274,12 @@ fun SettingsPanel(
         onSyncIntervalChange(next)
     }
 
+    // The two rows below ask for a deliberate second click. A fast double press is one gesture,
+    // so its second half must not count as that confirmation.
+    val confirmGuard = remember { OneShotClickGuard() }
+
     fun triggerSwitchMode() {
+        if (!confirmGuard.accept(System.currentTimeMillis())) return
         if (switchModeConfirmPending) {
             switchModeConfirmPending = false
             onSwitchMode()
@@ -262,6 +290,7 @@ fun SettingsPanel(
     }
 
     fun triggerSignOut() {
+        if (!confirmGuard.accept(System.currentTimeMillis())) return
         if (signOutConfirmPending) {
             signOutConfirmPending = false
             onSignOut()
@@ -304,10 +333,20 @@ fun SettingsPanel(
                 else -> { sleepFieldFocus = 0; isEditingValue = false }
             }
             SettingsItemType.SYNC_INTERVAL -> nextSyncInterval()
+            SettingsItemType.CALENDAR -> if (writableCalendars.isNotEmpty()) {
+                val current = writableCalendars.indexOfFirst { it.id == selectedCalendarId }
+                    .takeIf { it >= 0 }
+                    ?: writableCalendars.indexOfFirst { it.isPrimary }.coerceAtLeast(0)
+                onSelectCalendar(writableCalendars[(current + 1) % writableCalendars.size].id)
+            }
             SettingsItemType.ENERGY_PROFILE -> onEnergyProfileChange(energyProfile.next())
             SettingsItemType.CLAUDE_KEY -> { /* typed by touch: field and buttons */ }
-            SettingsItemType.SEARCH_GROUNDING -> onGroundingToggle(!groundingEnabled)
             SettingsItemType.WEATHER -> { /* typed by touch: fields and buttons */ }
+            SettingsItemType.PHOTOS -> {
+                // The same guard as Switch mode and Sign out: the second half of a double press
+                // must not also act on the Photos page that the first one opened.
+                if (confirmGuard.accept(System.currentTimeMillis())) showPhotos = true
+            }
             SettingsItemType.SWITCH_MODE -> triggerSwitchMode()
             SettingsItemType.SIGN_OUT -> triggerSignOut()
             SettingsItemType.CLOSE -> onDismiss()
@@ -534,6 +573,21 @@ fun SettingsPanel(
                     SettingsValueChip(text = "$syncIntervalMinutes min")
                 }
                 SettingsGroupDivider()
+                if (hasCalendarRow) {
+                    SettingsRow(
+                        modifier = rowModifier(SettingsItemType.CALENDAR),
+                        label = "Calendar",
+                        description = "Where new events and day plans go",
+                        isFocused = focusedItem == SettingsItemType.CALENDAR,
+                        onClick = {
+                            select(SettingsItemType.CALENDAR)
+                            activate(SettingsItemType.CALENDAR)
+                        }
+                    ) {
+                        SettingsValueChip(text = selectedCalendarTitle)
+                    }
+                    SettingsGroupDivider()
+                }
                 SettingsRow(
                     modifier = rowModifier(SettingsItemType.ENERGY_PROFILE),
                     label = "Energy profile",
@@ -559,21 +613,6 @@ fun SettingsPanel(
                     onSave = onSaveClaudeKey,
                     onClear = onClearClaudeKey
                 )
-                if (SettingsItemType.SEARCH_GROUNDING in items) {
-                    SettingsGroupDivider()
-                    SettingsRow(
-                        modifier = rowModifier(SettingsItemType.SEARCH_GROUNDING),
-                        label = "Web lookup",
-                        description = "Lets Claude check the web for weather and local events. Experimental.",
-                        isFocused = focusedItem == SettingsItemType.SEARCH_GROUNDING,
-                        onClick = {
-                            select(SettingsItemType.SEARCH_GROUNDING)
-                            activate(SettingsItemType.SEARCH_GROUNDING)
-                        }
-                    ) {
-                        SettingsStatusChip(text = if (groundingEnabled) "On" else "Off", isOn = groundingEnabled)
-                    }
-                }
             }
 
             SettingsSectionHeader("Weather")
@@ -589,6 +628,24 @@ fun SettingsPanel(
                     onSearchCities = onSearchCities,
                     scrollState = scrollState
                 )
+            }
+
+            if (photosModel != null) {
+                SettingsSectionHeader("Photos")
+                SettingsGroup {
+                    SettingsRow(
+                        modifier = rowModifier(SettingsItemType.PHOTOS),
+                        label = "Photos",
+                        description = "Your own pictures on the dimmed screen, by day",
+                        isFocused = focusedItem == SettingsItemType.PHOTOS,
+                        onClick = {
+                            select(SettingsItemType.PHOTOS)
+                            activate(SettingsItemType.PHOTOS)
+                        }
+                    ) {
+                        SettingsValueChip(text = photosRowValue(photosModel.photoCount, photosModel.enabled))
+                    }
+                }
             }
 
             SettingsSectionHeader("Account")
@@ -655,7 +712,26 @@ fun SettingsPanel(
                     .fillMaxWidth()
                     .padding(top = 16.dp)
             )
+
+            // Which build this is. Plain text, not a row, so the encoder never stops on it.
+            Text(
+                text = remember { currentBuildLabel() },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+            )
         }
+    }
+
+    if (showPhotos && photosModel != null) {
+        WallPhotosOverlay(
+            model = photosModel,
+            clickGuard = confirmGuard,
+            onClose = { showPhotos = false }
+        )
     }
 }
 

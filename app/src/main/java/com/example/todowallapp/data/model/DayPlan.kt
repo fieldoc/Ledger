@@ -69,10 +69,6 @@ enum class EnergyProfile {
     }
 }
 
-class DayPlanValidationException(val errors: List<String>) : Exception(
-    "Day plan validation failed: ${errors.joinToString("; ")}"
-)
-
 /**
  * Validate a parsed day plan for logical consistency.
  * Returns the plan with a warning appended if issues found (soft validation).

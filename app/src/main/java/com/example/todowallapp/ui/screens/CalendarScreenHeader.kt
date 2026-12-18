@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.todowallapp.data.model.CalendarViewMode
 import com.example.todowallapp.data.model.GoogleCalendar
+import com.example.todowallapp.ui.components.calendarTextSecondary
 import com.example.todowallapp.ui.components.wallFocusGlow
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.WallAnimations
@@ -278,7 +279,8 @@ internal fun rememberMicPermissionAction(
 internal fun BoxScope.PlanDayHint(onDismiss: () -> Unit) {
     var hintVisible by remember { mutableStateOf(true) }
     val hintAlpha by animateFloatAsState(
-        targetValue = if (hintVisible) 0.5f else 0f,
+        // Full strength so it can be read (at least 4.5:1); the fade is for the exit only.
+        targetValue = if (hintVisible) 1f else 0f,
         animationSpec = tween(600),
         label = "hintAlpha"
     )
@@ -293,7 +295,7 @@ internal fun BoxScope.PlanDayHint(onDismiss: () -> Unit) {
         Text(
             text = "Navigate here & click to plan your day",
             style = MaterialTheme.typography.labelSmall,
-            color = LocalWallColors.current.textMuted.copy(alpha = hintAlpha),
+            color = LocalWallColors.current.calendarTextSecondary.copy(alpha = hintAlpha),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 8.dp, top = 4.dp)

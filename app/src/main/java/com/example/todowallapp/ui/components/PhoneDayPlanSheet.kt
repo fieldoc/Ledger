@@ -34,7 +34,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.PlanTimelineRow
+import com.example.todowallapp.capture.PlannerRetry
 import com.example.todowallapp.capture.planTimelineRows
+import com.example.todowallapp.data.model.Flexibility
+import com.example.todowallapp.data.model.PlanBlock
+import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
 import java.time.LocalTime
@@ -75,8 +79,15 @@ fun PhoneDayPlanSheet(
     onAccept: () -> Unit,
     onRetryFailed: () -> Unit,
     onStartOver: () -> Unit,
+    onTryCalendarAgain: () -> Unit,
+    onPlanAnyway: () -> Unit,
     onCancel: () -> Unit,
-    amplitudeLevel: Float = 0f
+    onCancelListening: () -> Unit,
+    amplitudeLevel: () -> Float = { 0f },
+    /** Try again on an error that keeps the plan (a failed write or request). */
+    onRetry: () -> Unit = onStartOver,
+    /** Task titles by id, to name the task a planned block came from. */
+    taskNames: Map<String, String> = emptyMap()
 ) {
     if (!visible) return
     val cs = MaterialTheme.colorScheme
@@ -87,6 +98,11 @@ fun PhoneDayPlanSheet(
         confirmValueChange = { value -> value != SheetValue.Hidden || !writing }
     )
     val timeFormat = rememberPhoneTimeFormat()
+    // With a plan or a question on the sheet, Cancel on the listening screens goes back to it
+    // instead of dropping it.
+    val somethingWaiting = organizerState is DayOrganizerState.PlanReady ||
+        organizerState is DayOrganizerState.AwaitingAnswer
+    val cancelListening = if (somethingWaiting) onCancelListening else onCancel
 
     ModalBottomSheet(
         onDismissRequest = { if (!writing) onCancel() },
@@ -126,10 +142,10 @@ fun PhoneDayPlanSheet(
                         modifier = Modifier.size(Spacing.xxl * 3)
                     )
                     MainButton("Stop", onStopListening)
-                    TextButton(onClick = onCancel) { Text("Cancel") }
+                    TextButton(onClick = cancelListening) { Text("Cancel") }
                 }
 
-                voiceState is VoiceInputState.Processing -> Waiting("Thinking", onCancel)
+                voiceState is VoiceInputState.Processing -> Waiting("Thinking", cancelListening)
 
                 voiceState is VoiceInputState.Error -> {
                     SheetTitle("Something went wrong")
@@ -182,8 +198,10 @@ fun PhoneDayPlanSheet(
                             verticalArrangement = Arrangement.spacedBy(Spacing.s)
                         ) {
                             rows.forEach { row ->
+                                val block = organizerState.plan.blocks.getOrNull(row.blockIndex)
                                 TimelineRow(
                                     row = row,
+                                    details = block?.let { planBlockDetails(it, taskNames) },
                                     pendingRemove = organizerState.pendingRemoveIndex == row.blockIndex,
                                     timeFormat = timeFormat,
                                     onTap = { onTapBlock(row.blockIndex) }
@@ -228,10 +246,25 @@ fun PhoneDayPlanSheet(
                     }
 
                     is DayOrganizerState.Error -> {
-                        SheetTitle("Something went wrong")
-                        SheetBody(organizerState.message, error = true)
-                        MainButton("Start over", onStartOver)
-                        TextButton(onClick = onCancel) { Text("Close") }
+                        if (organizerState.retry == PlannerRetry.CALENDAR_READ) {
+                            SheetTitle(organizerState.message)
+                            SheetBody("You can plan without it, but Claude will not know what is already on today.")
+                            MainButton("Try again", onTryCalendarAgain)
+                            TextButton(onClick = onPlanAnyway) { Text("Plan anyway") }
+                            TextButton(onClick = onCancel) { Text("Close") }
+                        } else if (organizerState.canRetry && organizerState.retry != PlannerRetry.LISTEN_AGAIN) {
+                            // Try again repeats only the failed step, so the plan is kept.
+                            SheetTitle("Something went wrong")
+                            SheetBody(organizerState.message, error = true)
+                            MainButton("Try again", onRetry)
+                            TextButton(onClick = onStartOver) { Text("Start over") }
+                            TextButton(onClick = onCancel) { Text("Close") }
+                        } else {
+                            SheetTitle("Something went wrong")
+                            SheetBody(organizerState.message, error = true)
+                            MainButton("Start over", onStartOver)
+                            TextButton(onClick = onCancel) { Text("Close") }
+                        }
                     }
                 }
             }
@@ -291,14 +324,38 @@ private fun timeRange(start: LocalTime, end: LocalTime, format: DateTimeFormatte
  * One block of the plan: its start time at the left, then the block. Existing events are greyed
  * and cannot be tapped; planned blocks are highlighted, and the first tap marks one for removal.
  */
+/**
+ * The quiet line under a planned block, with what the wall shows when a block is opened: that
+ * it is fixed, the task it came from, Claude's note and a low-confidence warning. Null when there
+ * is nothing to add, and always for an event already on the calendar.
+ */
+internal fun planBlockDetails(block: PlanBlock, taskNames: Map<String, String>): String? {
+    if (block.isExistingEvent) return null
+    val parts = buildList {
+        if (block.flexibility == Flexibility.RIGID) add("Fixed time")
+        block.sourceTaskId?.let { taskNames[it] }?.takeIf { it != block.title }?.let { add("From: $it") }
+        block.notes?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+        if (block.confidence < LOW_CONFIDENCE) add("Claude isn't sure of this one")
+    }
+    return parts.joinToString(" · ").ifEmpty { null }
+}
+
+/** Below this, the wall marks a block as low confidence. */
+private const val LOW_CONFIDENCE = 0.6f
+
 @Composable
 private fun TimelineRow(
     row: PlanTimelineRow,
+    details: String?,
     pendingRemove: Boolean,
     timeFormat: DateTimeFormatter,
     onTap: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    // Sage, as on the wall, so Accept is the only coral on the sheet. The Material scheme has no
+    // sage role, so it is read from WallColors (the third allowed exception on the phone).
+    val wall = LocalWallColors.current
+    val planBlockColor = wall.planAccent.copy(alpha = if (wall.isDark) 0.28f else 0.20f)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
         Text(
             text = row.start.format(timeFormat),
@@ -319,6 +376,13 @@ private fun TimelineRow(
                     },
                     style = MaterialTheme.typography.bodySmall
                 )
+                if (details != null && !pendingRemove) {
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
             }
         }
         if (row.isExisting) {
@@ -332,8 +396,8 @@ private fun TimelineRow(
         } else {
             Surface(
                 onClick = onTap,
-                color = if (pendingRemove) cs.errorContainer else cs.primaryContainer,
-                contentColor = if (pendingRemove) cs.onErrorContainer else cs.onPrimaryContainer,
+                color = if (pendingRemove) cs.errorContainer else planBlockColor,
+                contentColor = if (pendingRemove) cs.onErrorContainer else cs.onSurface,
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.weight(1f),
                 content = body

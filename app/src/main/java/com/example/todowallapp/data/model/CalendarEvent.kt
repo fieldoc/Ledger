@@ -25,8 +25,7 @@ data class CalendarEvent(
     val allDayEndDateExclusive: LocalDate? = null,
     val isPromotedTask: Boolean = false,
     val sourceTaskId: String? = null,
-    val htmlLink: String? = null,
-    val isDayOrganized: Boolean = false
+    val htmlLink: String? = null
 )
 
 data class PromotionDraft(

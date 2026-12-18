@@ -1,5 +1,11 @@
 package com.example.todowallapp.ui.screens
 
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.ui.components.PhoneTaskEdits
+
+import com.example.todowallapp.viewmodel.syncProblemLine
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.LocalDateTime
 import com.example.todowallapp.ui.components.rememberPhoneTimeFormat
@@ -47,7 +53,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.repository.PendingCaptureRecord
+import com.example.todowallapp.data.model.PurchaseCount
 import com.example.todowallapp.data.model.Task
+import com.example.todowallapp.data.model.purchaseCountsByTask
+import com.example.todowallapp.data.model.purchaseLabel
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.data.model.TaskUrgency
@@ -108,6 +117,10 @@ private fun priorityRank(priority: TaskPriority): Int = when (priority) {
     TaskPriority.NORMAL -> 2
 }
 
+/** The clock time of an epoch-millisecond moment, in the phone's own 12 or 24 hour style. */
+private fun clockTimeText(epochMillis: Long, format: DateTimeFormatter): String =
+    Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalTime().format(format)
+
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
 private fun agoText(thenMillis: Long, nowMillis: Long): String {
     val minutes = (nowMillis - thenMillis).coerceAtLeast(0L) / 60_000L
@@ -130,6 +143,7 @@ fun PhoneTodayScreen(
     isOnline: Boolean,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
     onRetryPendingCapture: (String) -> Unit,
     onRemovePendingCapture: (String) -> Unit,
     onCameraClick: () -> Unit,
@@ -157,6 +171,8 @@ fun PhoneTodayScreen(
             subtaskCounts = emptyMap(),
         )
     }
+    // Counted once per change to the lists, never per row.
+    val purchaseCounts = remember(uiState.taskLists) { purchaseCountsByTask(uiState.taskLists) }
     val hasNoTasks = uiState.taskLists.all { it.tasks.isEmpty() }
     // Today's remaining events. The list is empty without calendar access, so the section hides.
     val schedule = remember(uiState.todayEvents, now) { todayScheduleEntries(uiState.todayEvents, LocalDateTime.now()) }
@@ -189,6 +205,19 @@ fun PhoneTodayScreen(
                             Icon(Icons.Outlined.Refresh, contentDescription = "Refresh")
                         }
                     }
+                }
+            }
+        }
+
+        if (uiState.lastSyncFailed) {
+            item(key = "sync_problem") {
+                PhoneGutter {
+                    Text(
+                        text = syncProblemLine(lastSynced?.let { clockTimeText(it, timeFormat) }),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = Spacing.s),
+                    )
                 }
             }
         }
@@ -244,6 +273,14 @@ fun PhoneTodayScreen(
             // While the first load runs, the spinner in the title is enough.
             hasNoTasks && uiState.isLoading -> Unit
 
+            // The lists could not be read, so "No tasks yet" would not be true; the line above says so.
+            hasNoTasks && uiState.lastSyncFailed -> Unit
+
+            // Only the saved Purchases list is on screen: the other lists were never read, so
+            // "Nothing due today" would not be true. The line above says the load failed.
+            uiState.purchasesCachedAtMillis != null &&
+                uiState.taskLists.all { it.taskList.isPurchasesList() } -> Unit
+
             hasNoTasks -> item(key = "empty") {
                 PhoneGutter {
                     EmptyState(
@@ -272,7 +309,9 @@ fun PhoneTodayScreen(
                                 task = nextUp.task,
                                 onToggle = onTaskToggle,
                                 onDelete = onDeleteTask,
+                                edits = taskEdits,
                                 listName = nextUp.listName,
+                                linkedPurchaseLabel = purchaseCounts[nextUp.task.id]?.let(::purchaseLabel),
                             )
                         }
                     }
@@ -280,9 +319,9 @@ fun PhoneTodayScreen(
             }
 
             else -> {
-                taskSection("Overdue", sections.overdue, onTaskToggle, onDeleteTask)
-                taskSection("Due today", sections.dueToday, onTaskToggle, onDeleteTask)
-                taskSection("Coming up", sections.comingUp, onTaskToggle, onDeleteTask)
+                taskSection("Overdue", sections.overdue, purchaseCounts, onTaskToggle, onDeleteTask, taskEdits)
+                taskSection("Due today", sections.dueToday, purchaseCounts, onTaskToggle, onDeleteTask, taskEdits)
+                taskSection("Coming up", sections.comingUp, purchaseCounts, onTaskToggle, onDeleteTask, taskEdits)
             }
         }
     }
@@ -291,8 +330,10 @@ fun PhoneTodayScreen(
 private fun LazyListScope.taskSection(
     title: String,
     entries: List<TodayEntry>,
+    purchaseCounts: Map<String, PurchaseCount>,
     onTaskToggle: (Task) -> Unit,
     onDeleteTask: (Task) -> Unit,
+    taskEdits: PhoneTaskEdits = PhoneTaskEdits.None,
 ) {
     if (entries.isEmpty()) return
     item(key = "header_$title") { PhoneGutter { SectionHeader(title, count = entries.size) } }
@@ -302,8 +343,10 @@ private fun LazyListScope.taskSection(
                 task = entry.task,
                 onToggle = onTaskToggle,
                 onDelete = onDeleteTask,
+                edits = taskEdits,
                 listName = entry.listTitle,
                 parentTitle = entry.parentTitle,
+                linkedPurchaseLabel = purchaseCounts[entry.task.id]?.let(::purchaseLabel),
             )
         }
     }

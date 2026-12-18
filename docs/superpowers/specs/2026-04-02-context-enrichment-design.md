@@ -1,3 +1,5 @@
+> Status on 15 Dec 2026: built differently, now uses Claude. Historical; see docs/claude/ for how it works now.
+
 # Context Enrichment for Day Planner Prompt — Design Spec
 
 **Date:** 2026-04-02

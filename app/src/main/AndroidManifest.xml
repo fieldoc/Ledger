@@ -13,7 +13,6 @@
         android:required="false" />
 
     <!-- Keep screen on permission (optional, handled in code) -->
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:name=".TodoWallApplication"
@@ -33,7 +32,7 @@
             android:exported="true"
             android:theme="@style/Theme.Ledger"
             android:screenOrientation="unspecified"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation"
             android:launchMode="singleTask"
             android:excludeFromRecents="false"
             android:showOnLockScreen="true"

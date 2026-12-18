@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.ui.theme.LedgerTheme
 import com.example.todowallapp.ui.theme.WallAnimations
@@ -67,8 +68,9 @@ fun ViewSwitcherPill(
             val backgroundColor by animateColorAsState(
                 targetValue = when {
                     !option.enabled -> Color.Transparent
-                    isSelected && isAmbientMode -> colors.accentPrimary.copy(alpha = 0.16f)
-                    isSelected -> colors.accentPrimary.copy(alpha = 0.2f)
+                    // Selected reads by fill and weight, not coral: coral is for focus only.
+                    isSelected && isAmbientMode -> colors.textPrimary.copy(alpha = 0.08f)
+                    isSelected -> colors.textPrimary.copy(alpha = 0.12f)
                     else -> Color.Transparent
                 },
                 animationSpec = tween(WallAnimations.MEDIUM),
@@ -117,6 +119,7 @@ fun ViewSwitcherPill(
                         text = option.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = textColor,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -137,7 +140,7 @@ fun ViewSwitcherPill(
                                     maxLines = 1,
                                     softWrap = false,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSelected) colors.accentPrimary else colors.textPrimary.copy(alpha = 0.85f)
+                                    color = if (isSelected) colors.textPrimary else colors.textPrimary.copy(alpha = 0.85f)
                                 )
                             }
                         }

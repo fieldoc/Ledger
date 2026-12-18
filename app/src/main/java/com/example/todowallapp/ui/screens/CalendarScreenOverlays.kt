@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -31,6 +31,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,8 +41,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.purchaseDraftTitle
+import com.example.todowallapp.capture.purchaseQuantityNote
 import com.example.todowallapp.capture.visibleNewListOffer
+import com.example.todowallapp.capture.visiblePurchase
 import com.example.todowallapp.capture.repository.VoiceIntent
+import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.CalendarEvent
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.PlanBlock
@@ -119,20 +125,30 @@ internal fun CalendarOverlayLayer(
     onPlanDayWithoutAnswer: () -> Unit,
     onCancelDayOrganizer: () -> Unit,
     onRetryDayOrganizer: () -> Unit,
+    onPlanAnywayDayOrganizer: () -> Unit,
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit,
     onSetPendingRemoveBlock: (Int?) -> Unit,
     onConfirmRemoveBlock: (Int) -> Unit,
     taskNameById: Map<String, String>,
+    plannerNotice: String?,
     // Unified voice
     voiceState: VoiceInputState,
+    voiceAmplitude: StateFlow<Float>,
     voicePreviewFocus: Int,
+    calendars: List<GoogleCalendar> = emptyList(),
+    selectedCalendarId: String? = null,
+    onSelectCalendar: (String) -> Unit = {},
     voiceErrorFocus: Int,
     onStopVoice: () -> Unit,
     onConfirmVoice: (targetListId: String?) -> Unit,
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
-    onToggleVoiceNewList: () -> Unit
+    onToggleVoiceNewList: () -> Unit,
+    voiceDraftScrollState: ScrollState,
+    onToggleVoicePurchase: () -> Unit = {},
+    voiceDefaultListName: String? = null,
+    onSaveAndPlanVoice: () -> Unit = {}
 ) {
     val overlayColors = LocalWallColors.current
     TaskPickerOverlay(
@@ -197,7 +213,10 @@ internal fun CalendarOverlayLayer(
             onPlanDay = onPlanDay,
             hasCalendarScope = hasCalendarScope,
             energyProfile = energyProfile,
-            onEnergyProfileChange = onEnergyProfileChange
+            onEnergyProfileChange = onEnergyProfileChange,
+            calendars = calendars,
+            selectedCalendarId = selectedCalendarId,
+            onSelectCalendar = onSelectCalendar
         )
     }
 
@@ -208,17 +227,20 @@ internal fun CalendarOverlayLayer(
         onAdjust = onAdjustDayPlan,
         onCancel = onCancelDayOrganizer,
         onRetry = onRetryDayOrganizer,
+        onPlanAnyway = onPlanAnywayDayOrganizer,
         onRetryFailed = onRetryFailedDayPlanBlocks,
         onSetPendingRemove = onSetPendingRemoveBlock,
         onConfirmRemoveBlock = onConfirmRemoveBlock,
         taskNameById = taskNameById,
         onAnswerQuestion = onAnswerDayPlanQuestion,
         onPlanWithoutAnswer = onPlanDayWithoutAnswer,
-        isListening = voiceState is VoiceInputState.Listening
+        isListening = voiceState is VoiceInputState.Listening,
+        notice = plannerNotice
     )
 
     CalendarVoiceOverlay(
         voiceState = voiceState,
+        voiceAmplitude = voiceAmplitude,
         voicePreviewFocus = voicePreviewFocus,
         voiceErrorFocus = voiceErrorFocus,
         onStopVoice = onStopVoice,
@@ -226,7 +248,12 @@ internal fun CalendarOverlayLayer(
         onCancelVoice = onCancelVoice,
         onRetryVoice = onRetryVoice,
         onDismissVoiceError = onDismissVoiceError,
-        onToggleNewList = onToggleVoiceNewList
+        onToggleNewList = onToggleVoiceNewList,
+        onTogglePurchase = onToggleVoicePurchase,
+        defaultListName = voiceDefaultListName,
+        draftScrollState = voiceDraftScrollState,
+        calendarAvailable = hasCalendarScope,
+        onSaveAndPlan = onSaveAndPlanVoice
     )
 }
 
@@ -234,6 +261,7 @@ internal fun CalendarOverlayLayer(
 @Composable
 private fun CalendarVoiceOverlay(
     voiceState: VoiceInputState,
+    voiceAmplitude: StateFlow<Float>,
     voicePreviewFocus: Int,
     voiceErrorFocus: Int,
     onStopVoice: () -> Unit,
@@ -241,7 +269,12 @@ private fun CalendarVoiceOverlay(
     onCancelVoice: () -> Unit,
     onRetryVoice: () -> Unit,
     onDismissVoiceError: () -> Unit,
-    onToggleNewList: () -> Unit
+    onToggleNewList: () -> Unit,
+    onTogglePurchase: () -> Unit,
+    defaultListName: String?,
+    draftScrollState: ScrollState,
+    calendarAvailable: Boolean,
+    onSaveAndPlan: () -> Unit
 ) {
     val colors = LocalWallColors.current
     // Task voice overlay (when unified voice routes to task action)
@@ -267,10 +300,12 @@ private fun CalendarVoiceOverlay(
             when (val state = voiceState) {
                 is VoiceInputState.Listening -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val amplitude = voiceAmplitude.collectAsStateWithLifecycle()
                         WaveformVisualizer(
-                            amplitudeLevel = state.amplitudeLevel,
+                            amplitudeLevel = { amplitude.value },
                             isActive = true,
-                            modifier = Modifier.size(200.dp)
+                            modifier = Modifier.size(200.dp),
+                            color = colors.onScrim
                         )
                         Spacer(Modifier.height(Spacing.s))
                         // Drawn straight on the scrim, so both lines use the scrim's own text colours.
@@ -303,7 +338,7 @@ private fun CalendarVoiceOverlay(
                 is VoiceInputState.Processing -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(
-                            color = LocalWallColors.current.accentPrimary,
+                            color = colors.onScrimMuted,
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(modifier = Modifier.height(Spacing.l))
@@ -344,14 +379,21 @@ private fun CalendarVoiceOverlay(
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
-                                    .verticalScroll(rememberScrollState())
+                                    .verticalScroll(draftScrollState)
                             ) {
                                 response.tasks.forEach { task ->
                                     Text(
-                                        task.title,
+                                        task.purchaseDraftTitle(),
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = colors.textPrimary
                                     )
+                                    task.purchaseQuantityNote()?.let { note ->
+                                        Text(
+                                            note,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.textSecondary
+                                        )
+                                    }
                                 }
                                 if (response.clarification != null) {
                                     Spacer(modifier = Modifier.height(Spacing.s))
@@ -368,6 +410,22 @@ private fun CalendarVoiceOverlay(
                                     offer = offer,
                                     focused = voicePreviewFocus == VOICE_FOCUS_NEW_LIST,
                                     onToggle = onToggleNewList
+                                )
+                            }
+                            response.visiblePurchase()?.let { purchase ->
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoicePurchaseRow(
+                                    purchase = purchase,
+                                    defaultListName = defaultListName,
+                                    focused = voicePreviewFocus == VOICE_FOCUS_PURCHASE,
+                                    onToggle = onTogglePurchase
+                                )
+                            }
+                            if (showsSaveAndPlanRow(response, calendarAvailable)) {
+                                Spacer(modifier = Modifier.height(Spacing.l))
+                                VoiceSaveAndPlanRow(
+                                    focused = voicePreviewFocus == VOICE_FOCUS_SAVE_AND_PLAN,
+                                    onClick = onSaveAndPlan
                                 )
                             }
                             Spacer(modifier = Modifier.height(Spacing.xl))

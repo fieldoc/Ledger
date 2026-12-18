@@ -1,6 +1,8 @@
 package com.example.todowallapp.capture.repository
 
+import com.example.todowallapp.capture.PurchaseCapture
 import com.example.todowallapp.data.model.DayPlan
+import com.example.todowallapp.data.model.PurchaseCount
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskPriority
 import com.google.gson.JsonObject
@@ -26,9 +28,6 @@ internal const val CLAUDE_API_ENDPOINT = "https://api.anthropic.com/v1/messages"
 
 /** This version rejects `temperature`, `top_p` and `top_k` with a 400, so none are ever sent. */
 internal const val CLAUDE_API_VERSION = "2026-10-21"
-
-/** Claude's server-side web search tool, run by Anthropic, not by this app. */
-internal const val CLAUDE_WEB_SEARCH_TOOL_TYPE = "web_search_20260318"
 
 enum class VoiceIntent { ADD, COMPLETE, RESCHEDULE, DELETE, QUERY, AMEND, DAY_PLAN }
 
@@ -57,7 +56,14 @@ data class ParsedVoiceTaskItem(
      * an event, a project). Only a hint: [decideNewListOffer] decides whether it is offered,
      * and after that only the items of the offered group keep it, set to the offer's name.
      */
-    val suggestedListName: String? = null
+    val suggestedListName: String? = null,
+    /**
+     * Set when the words were a purchase ("buy brake pads"), found by plain code with no Claude
+     * call (see `detectPurchase`). While its switch is on the item goes to the Purchases list,
+     * unsorted; switched off, or with another list picked, it is saved as an ordinary task.
+     * Null for everything Claude parses.
+     */
+    val purchase: PurchaseCapture? = null
 ) {
     /** The spoken time as "4 pm" or "4:30 pm", or null when none was given. */
     fun timeLabel(): String? = startTime?.let { time ->
@@ -93,7 +99,12 @@ data class ExistingTaskRef(
     val dueDate: LocalDate? = null,
     val priority: TaskPriority = TaskPriority.NORMAL,
     val preferredTime: String? = null,
-    val recurrenceInfo: String? = null
+    val recurrenceInfo: String? = null,
+    /** Set for a subtask: the id and title of the task it sits under. */
+    val parentId: String? = null,
+    val parentTitle: String? = null,
+    /** Open purchases this task waits on (day planner only); null when none. */
+    val waitingOn: PurchaseCount? = null
 )
 
 /** How much Claude thinks before it answers. */

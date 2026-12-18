@@ -1,5 +1,6 @@
 package com.example.todowallapp.ui.screens
 
+import androidx.compose.ui.graphics.CompositingStrategy
 import com.example.todowallapp.ui.theme.LocalWallColors
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -41,8 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
@@ -63,7 +63,7 @@ import java.time.temporal.ChronoUnit
 internal fun SyncIndicator() {
     val colors = LocalWallColors.current
     val transition = rememberInfiniteTransition(label = "syncPulse")
-    val alpha by transition.animateFloat(
+    val alpha = transition.animateFloat(
         initialValue = 0.4f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -75,24 +75,25 @@ internal fun SyncIndicator() {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(CircleShape)
-            .background(colors.accentPrimary.copy(alpha = 0.1f))
-            .border(1.dp, colors.accentPrimary.copy(alpha = 0.2f), CircleShape)
+            .background(colors.textPrimary.copy(alpha = 0.06f), CircleShape)
+            .border(1.dp, colors.borderColor, CircleShape)
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(8.dp)
-                .alpha(alpha)
-                .clip(CircleShape)
-                .background(colors.accentPrimary)
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                }
+                .background(colors.textSecondary, CircleShape)
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = "Syncing",
             style = MaterialTheme.typography.labelSmall,
-            color = colors.accentPrimary,
-            fontWeight = FontWeight.Bold
+            color = colors.textSecondary,
+            fontWeight = FontWeight.Medium
         )
     }
 }
@@ -189,8 +190,7 @@ private fun HeaderIconButton(
         modifier = Modifier
             .wallFocusGlow(focused = isFocused, cornerRadius = WallShapes.LargeCornerRadius.dp)
             .size(48.dp)
-            .clip(shape)
-            .background(backgroundColor)
+            .background(backgroundColor, shape)
             // Focused: the same 2 dp coral edge a focused task card gets, so the button reads as
             // the target from across the room in both themes.
             .border(
@@ -235,12 +235,18 @@ internal fun LoadingState(onRefresh: () -> Unit, onStartVoice: () -> Unit) {
 
 /**
  * Quiet tier (design decision 9): the next two or three upcoming or urgent tasks as faint text,
- * and nothing else. The header clock stays, so the time is not repeated here.
+ * and nothing else but the header's one "Last updated" line when the data is old. The header clock
+ * stays, so the time is not repeated here. [today] comes from the screen, which moves it on at
+ * midnight. [loadFailureReason] is set when no task has ever loaded, so the quiet wall does not
+ * claim "All clear."
  */
 @Composable
-internal fun QuietModeContent(tasks: List<SpotlightTask>) {
+internal fun QuietModeContent(
+    tasks: List<SpotlightTask>,
+    today: LocalDate,
+    loadFailureReason: String? = null
+) {
     val colors = LocalWallColors.current
-    val today = LocalDate.now()
 
     Column(
         modifier = Modifier
@@ -249,7 +255,21 @@ internal fun QuietModeContent(tasks: List<SpotlightTask>) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        if (tasks.isEmpty()) {
+        if (tasks.isEmpty() && loadFailureReason != null) {
+            Text(
+                text = "Couldn't load tasks.",
+                style = MaterialTheme.typography.headlineSmall,
+                color = if (colors.isDark) colors.textMuted else colors.textSecondary,
+                fontWeight = FontWeight.Light
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = loadFailureReason,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (colors.isDark) colors.textMuted else colors.textSecondary,
+                textAlign = TextAlign.Center
+            )
+        } else if (tasks.isEmpty()) {
             Text(
                 text = "All clear.",
                 style = MaterialTheme.typography.headlineSmall,
@@ -308,15 +328,14 @@ internal fun EmptyState(isAmbientMode: Boolean, onRefresh: () -> Unit, onStartVo
         Box(
             modifier = Modifier
                 .size(120.dp)
-                .clip(CircleShape)
-                .background(colors.surfaceCard.copy(alpha = 0.2f))
+                .background(colors.surfaceCard.copy(alpha = 0.2f), CircleShape)
                 .border(2.dp, colors.borderColor.copy(alpha = 0.1f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.CheckCircle,
                 contentDescription = null,
-                tint = colors.accentPrimary.copy(alpha = 0.3f),
+                tint = colors.textMuted.copy(alpha = 0.5f),
                 modifier = Modifier.size(64.dp)
             )
         }
@@ -340,6 +359,62 @@ internal fun EmptyState(isAmbientMode: Boolean, onRefresh: () -> Unit, onStartVo
                 ActionPill(text = "Add task", onClick = onStartVoice, primary = true)
             }
         }
+    }
+}
+
+/**
+ * Shown when no tasks have loaded and the last try failed. Calm, in plain words, and it never
+ * says "Nothing pending", because the wall does not know that. The wall tries again by itself.
+ */
+@Composable
+internal fun LoadFailedState(reason: String, isAmbientMode: Boolean, onRefresh: () -> Unit) {
+    val colors = LocalWallColors.current
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "Couldn't load tasks.",
+            style = MaterialTheme.typography.headlineMedium,
+            color = colors.textPrimary,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "$reason It will try again soon.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.textSecondary,
+            textAlign = TextAlign.Center
+        )
+        if (!isAmbientMode) {
+            Spacer(modifier = Modifier.height(48.dp))
+            ActionPill(text = "Try now", onClick = onRefresh)
+        }
+    }
+}
+
+/** Shown when a search or filter chip is on and no task matches it. */
+@Composable
+internal fun NoMatchState() {
+    val colors = LocalWallColors.current
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "No matching tasks.",
+            style = MaterialTheme.typography.headlineMedium,
+            color = colors.textPrimary,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Clear the search to see everything.",
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.textSecondary
+        )
     }
 }
 

@@ -46,6 +46,10 @@ fun UndoToast(
     modifier: Modifier = Modifier,
     taskTitle: String? = null,
     overrideMessage: String? = null,
+    /** The first action. "Undo" unless the toast offers something else, such as "Try again". */
+    actionLabel: String = "Undo",
+    /** The encoder has focus on this toast (one detent counter-clockwise from the content): coral glow and edge. */
+    focused: Boolean = false,
     onUndo: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -69,10 +73,15 @@ fun UndoToast(
             Row(
                 modifier = Modifier
                     .widthIn(max = 560.dp)
+                    .wallFocusGlow(focused = focused, cornerRadius = 16.dp)
                     .clip(cardShape)
                     .background(colors.surfaceElevated)
-                    .border(1.dp, colors.borderColor, cardShape)
-                    .semantics { contentDescription = "$message. Undo available." }
+                    .border(
+                        if (focused) 2.dp else 1.dp,
+                        if (focused) colors.accentPrimary else colors.borderColor,
+                        cardShape
+                    )
+                    .semantics { contentDescription = "$message. $actionLabel available." }
                     .padding(start = Spacing.l, end = Spacing.s, top = Spacing.s, bottom = Spacing.s),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -87,7 +96,7 @@ fun UndoToast(
 
                 Spacer(modifier = Modifier.width(Spacing.m))
 
-                ToastAction(label = "Undo", color = colors.accentPrimary, bold = true, onClick = onUndo)
+                ToastAction(label = actionLabel, color = colors.accentPrimary, bold = true, onClick = onUndo)
 
                 Spacer(modifier = Modifier.width(Spacing.xs))
 

@@ -32,7 +32,7 @@ internal const val AMBIENT_MODE_THRESHOLD_MS = 30_000L
 /** Below this many lux the room counts as dark. */
 internal const val AMBIENT_LOW_LIGHT_LUX = 10f
 
-/** How often a QUIET wall re-checks whether the sleep schedule has started. */
+/** How often a dimmed wall re-checks whether the sleep schedule has started or ended. */
 private const val SLEEP_SCHEDULE_CHECK_MS = 60_000L
 
 /**
@@ -40,6 +40,17 @@ private const val SLEEP_SCHEDULE_CHECK_MS = 60_000L
  */
 private fun restingTier(inSleepSchedule: Boolean): AmbientTier =
     if (inSleepSchedule) AmbientTier.SLEEP else AmbientTier.QUIET
+
+/**
+ * What the once-a-minute schedule check does to a dimmed wall: QUIET goes to SLEEP when the sleep
+ * hours start, and SLEEP goes back to QUIET when they end, so the next tasks are on show again at
+ * the start of the day without anyone touching the encoder. ACTIVE is never changed here.
+ */
+internal fun tierAfterScheduleCheck(tier: AmbientTier, inSleepSchedule: Boolean): AmbientTier = when {
+    tier == AmbientTier.QUIET && inSleepSchedule -> AmbientTier.SLEEP
+    tier == AmbientTier.SLEEP && !inSleepSchedule -> AmbientTier.QUIET
+    else -> tier
+}
 
 /**
  * The tier the light sensor asks for, given the current reading. This describes the move out of
@@ -91,7 +102,7 @@ internal fun idleAmbientTier(
 internal fun nextLowLightStart(lux: Float, lowLightStartMs: Long?, nowMs: Long): Long? =
     if (lux < AMBIENT_LOW_LIGHT_LUX) lowLightStartMs ?: nowMs else null
 
-/** Logcat tag for the wall's idle timer: one line per tier change and per timer restart. */
+/** Logcat tag for the wall's idle timer: one line per tier change and per restart that is not routine input. */
 internal const val WALL_IDLE_LOG_TAG = "WallIdle"
 
 /** Pager index of the calendar page in WALL mode. */
@@ -103,6 +114,13 @@ internal const val WALL_CALENDAR_PAGE = 1
  * input and have no reason here, so they cannot restart it.
  */
 internal enum class WallIdleReset { TASKS_INPUT, CALENDAR_KEY, CALENDAR_TOUCH, PAGE_CHANGE }
+
+/**
+ * How long after an input that woke the dimmed wall every further key-down is swallowed, so the
+ * rest of the same gesture (the other detents of a turn, the second click of a double-click)
+ * cannot act on something the owner could not see. Both pages use it.
+ */
+internal const val WALL_WAKE_GUARD_MS = 400L
 
 /** What a key-down on the calendar page does. */
 internal enum class WallKeyDecision {
@@ -149,6 +167,21 @@ internal class AmbientTierState(nowMs: Long) {
         }
     var lastInteractionMs by mutableLongStateOf(nowMs)
     var lowLightStartMs by mutableStateOf<Long?>(null)
+
+    /**
+     * Whether the light sensor's latest reading was below [AMBIENT_LOW_LIGHT_LUX]. It is kept
+     * across a wake (which clears [lowLightStartMs]) so the daytime photos can tell a dark room
+     * even when the sensor has nothing new to report. Only the crossing is state, not the lux
+     * itself, so screens reading it are redrawn when the room goes dark or light, not on every
+     * reading. It plays no part in the idle timer.
+     */
+    var lastReadingDark by mutableStateOf(false)
+        private set
+
+    /** Called for every light sensor reading. */
+    fun onLuxReading(lux: Float) {
+        lastReadingDark = lux < AMBIENT_LOW_LIGHT_LUX
+    }
     private var shownPage: Int? = null
 
     /** Back to ACTIVE, with the idle clock and the dark spell both restarted. */
@@ -160,7 +193,10 @@ internal class AmbientTierState(nowMs: Long) {
 
     /** Real input, or a page change: logs the reason and restarts the idle clock. */
     fun reset(reason: WallIdleReset, nowMs: Long) {
-        Log.d(WALL_IDLE_LOG_TAG, "reset ${reason.name} (tier was ${tier.name})")
+        // Routine input while awake restarts the timer on every detent; only log what is news.
+        if (tier != AmbientTier.ACTIVE || reason == WallIdleReset.PAGE_CHANGE) {
+            Log.d(WALL_IDLE_LOG_TAG, "reset ${reason.name} (tier was ${tier.name})")
+        }
         wakeUp(nowMs)
     }
 
@@ -220,14 +256,13 @@ internal fun AmbientTierEffects(
         )
     }
 
-    // Periodic sleep schedule check, skipped while an overlay is open.
+    // Periodic sleep schedule check (start and end of the sleep hours), skipped while an overlay is open.
     LaunchedEffect(sleepStartHour, sleepEndHour, isAnyOverlayOpen) {
         if (isAnyOverlayOpen) return@LaunchedEffect
         while (true) {
             delay(SLEEP_SCHEDULE_CHECK_MS)
-            if (state.tier == AmbientTier.QUIET && isInSleepSchedule(sleepStartHour, sleepEndHour)) {
-                state.tier = AmbientTier.SLEEP
-            }
+            val next = tierAfterScheduleCheck(state.tier, isInSleepSchedule(sleepStartHour, sleepEndHour))
+            if (next != state.tier) state.tier = next
         }
     }
 
@@ -247,6 +282,7 @@ internal fun AmbientTierEffects(
                 override fun onSensorChanged(event: SensorEvent?) {
                     val lux = event?.values?.firstOrNull() ?: return
                     val now = System.currentTimeMillis()
+                    state.onLuxReading(lux)
                     state.lowLightStartMs = nextLowLightStart(lux, state.lowLightStartMs, now)
                     if (state.tier != AmbientTier.ACTIVE) return
                     val next = nextAmbientTier(

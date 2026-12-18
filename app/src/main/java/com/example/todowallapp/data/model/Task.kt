@@ -23,8 +23,20 @@ data class Task(
     /** User-visible notes with ||...|| metadata tags stripped. */
     val cleanNotes: String? = null,
     /** Preferred time-of-day decoded from ||PREFERRED:morning|| metadata tag. */
-    val preferredTime: String? = null
+    val preferredTime: String? = null,
+    /** Purchase fields decoded from the notes-field tags; [PurchaseInfo.EMPTY] for an ordinary task. */
+    val purchase: PurchaseInfo = PurchaseInfo.EMPTY
 ) {
+    /**
+     * Where this purchase stands: bought when Google has the task completed, ordered when the
+     * ordered tag is set on an open task, otherwise not bought.
+     */
+    fun purchaseState(): PurchaseState = when {
+        isCompleted -> PurchaseState.BOUGHT
+        purchase.ordered -> PurchaseState.ORDERED
+        else -> PurchaseState.NOT_BOUGHT
+    }
+
     /**
      * Determines the urgency level of the task based on due date
      */
@@ -68,8 +80,27 @@ fun taskDisplayComparator(today: LocalDate = LocalDate.now()): Comparator<Task> 
         .thenByDescending { it.updatedAt }
 }
 
+/** One task with its sort keys worked out once, so comparing two tasks allocates nothing. */
+private class SortEntry(val task: Task, today: LocalDate) {
+    val completed = task.isCompleted
+    val urgencyRank = urgencySortRank(task.getUrgencyLevel(today))
+    val priorityRank = prioritySortRank(task.priority)
+    val dueDate: LocalDate = task.dueDate ?: LocalDate.MAX
+    val position: String = task.position.ifBlank { "~" }
+    val updatedAt = task.updatedAt
+}
+
+private val SORT_ENTRY_ORDER: Comparator<SortEntry> = compareBy<SortEntry> { it.completed }
+    .thenBy { it.urgencyRank }
+    .thenBy { it.priorityRank }
+    .thenBy { it.dueDate }
+    .thenBy { it.position }
+    .thenByDescending { it.updatedAt }
+
+/** Same order as [taskDisplayComparator], but each task's keys are computed once, not per comparison. */
 fun sortTasksForDisplay(tasks: List<Task>, today: LocalDate = LocalDate.now()): List<Task> {
-    return tasks.sortedWith(taskDisplayComparator(today))
+    if (tasks.size < 2) return tasks.toList()
+    return tasks.map { SortEntry(it, today) }.sortedWith(SORT_ENTRY_ORDER).map { it.task }
 }
 
 /**
@@ -150,10 +181,5 @@ object MockData {
             dueDate = LocalDate.now().plusDays(3),
             isCompleted = false
         )
-    )
-
-    val sampleTaskList = TaskList(
-        id = "default",
-        title = "My Tasks"
     )
 }

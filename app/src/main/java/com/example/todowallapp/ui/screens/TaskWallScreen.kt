@@ -9,12 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,7 +20,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.clickable
@@ -54,16 +50,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -77,6 +76,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -91,14 +91,19 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.todowallapp.data.model.GoogleCalendar
 import com.example.todowallapp.data.model.EnergyProfile
 import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.data.model.TaskPriority
+import com.example.todowallapp.data.model.isPurchasesList
+import com.example.todowallapp.data.model.purchaseCountsByList
+import com.example.todowallapp.data.model.purchaseCountsByTask
 import com.example.todowallapp.ui.components.ClockHeader
 import com.example.todowallapp.ui.components.FocusGlowEasing
 import com.example.todowallapp.ui.components.wallFocusGlow
 import com.example.todowallapp.ui.components.wallPillFocus
 import com.example.todowallapp.ui.components.computeNextActions
+import com.example.todowallapp.ui.components.staleAfterMinutes
 import com.example.todowallapp.data.model.RecurrenceRule
 import com.example.todowallapp.data.model.TaskFilter
 import com.example.todowallapp.ui.components.RecurrencePickerOverlay
@@ -106,11 +111,15 @@ import com.example.todowallapp.ui.components.RecurrencePickerState
 import com.example.todowallapp.ui.components.SearchFilterOverlay
 import com.example.todowallapp.ui.components.SearchFilterRows
 import com.example.todowallapp.ui.components.TaskContextMenu
+import com.example.todowallapp.ui.components.MENU_PURCHASE_NOT_ORDERED
+import com.example.todowallapp.ui.components.MENU_PURCHASE_ORDERED
 import com.example.todowallapp.ui.components.TaskContextMenuAction
+import com.example.todowallapp.ui.components.purchaseOrderedMenuAction
 import com.example.todowallapp.ui.components.TaskDetailOverlay
 import com.example.todowallapp.ui.components.ViewSwitcherOption
 import com.example.todowallapp.ui.components.ViewSwitcherPill
 import com.example.todowallapp.ui.components.SettingsPanel
+import com.example.todowallapp.ui.components.TransientMessageToast
 import com.example.todowallapp.ui.components.UndoToast
 import com.example.todowallapp.ui.theme.WallAnimations
 import com.example.todowallapp.ui.utils.AppHapticPattern
@@ -119,13 +128,19 @@ import com.example.todowallapp.ui.utils.rememberLayoutDimensions
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.data.model.TaskListWithTasks
 import com.example.todowallapp.viewmodel.TaskWallViewModel
+import com.example.todowallapp.viewmodel.narrowTaskListsToMatches
 import com.example.todowallapp.data.model.ThemeMode
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.planAddedMessage
+import com.example.todowallapp.capture.tasksIgnoringPurchaseSwitch
 import com.example.todowallapp.capture.visibleNewListOffer
+import com.example.todowallapp.capture.visiblePurchase
 import com.example.todowallapp.ui.components.DayOrganizerOverlay
 import com.example.todowallapp.voice.VoiceInputState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -152,6 +167,10 @@ internal fun TaskWallScreen(
     onOpenScheduledTask: (Task, LocalDateTime?) -> Unit = { _, _ -> },
     onSelectTaskList: (String) -> Unit = {},
     voiceState: VoiceInputState = VoiceInputState.Idle,
+    voiceAmplitude: StateFlow<Float> = SilentVoiceAmplitude,
+    // True when the host already paints the page colour behind this screen, so the screen skips
+    // its own full-screen fill (it still paints black for the sleep tier).
+    hostPaintsPageColour: Boolean = false,
     onStartUnifiedVoice: () -> Unit = {},
     onStopVoice: () -> Unit = {},
     onRetryVoice: () -> Unit = {},
@@ -159,6 +178,11 @@ internal fun TaskWallScreen(
     onConfirmVoice: (targetListId: String?) -> Unit = {},
     onDismissVoiceError: () -> Unit = {},
     onToggleVoiceNewList: () -> Unit = {},
+    onToggleVoicePurchase: () -> Unit = {},
+    // The list a switched-off purchase would be saved in, named on the purchase row.
+    voiceDefaultListName: String? = null,
+    onSaveAndPlanVoice: () -> Unit = {},
+    onRetryRescheduleVoice: () -> Unit = {},
     // Day organizer (routed from unified voice)
     dayOrganizerState: DayOrganizerState = DayOrganizerState.Idle,
     onAcceptDayPlan: () -> Unit = {},
@@ -167,6 +191,7 @@ internal fun TaskWallScreen(
     onPlanDayWithoutAnswer: () -> Unit = {},
     onCancelDayOrganizer: () -> Unit = {},
     onRetryDayOrganizer: () -> Unit = {},
+    onPlanAnywayDayOrganizer: () -> Unit = {},
     onRetryFailedDayPlanBlocks: (List<PlanBlock>) -> Unit = {},
     // Moves the day planner's focused row. Without it the encoder cannot leave the
     // first plan block, so MainActivity must pass it (as it does for CalendarScreen).
@@ -178,10 +203,13 @@ internal fun TaskWallScreen(
     onDismissError: () -> Unit = {},
     isSyncing: Boolean = false,
     isLoading: Boolean = false,
+    // Why there are no tasks to show, when a load failed and there is nothing earlier to keep.
+    loadFailureReason: String? = null,
     isOnline: Boolean = true,
     lastSyncTime: LocalDateTime? = null,
     lastSyncSuccess: Boolean? = null,
     undoVisible: Boolean = false,
+    taskUndoToastId: String? = null,
     undoMessage: String? = null,
     onUndo: () -> Unit = {},
     onDismissUndo: () -> Unit = {},
@@ -209,23 +237,27 @@ internal fun TaskWallScreen(
     onSignOut: () -> Unit = {},
     onPlanDay: () -> Unit = {},
     hasCalendarScope: Boolean = false,
-    groundingEnabled: Boolean = false,
-    onGroundingToggle: (Boolean) -> Unit = {},
     energyProfile: EnergyProfile = EnergyProfile.BALANCED,
     onEnergyProfileChange: (EnergyProfile) -> Unit = {},
     ambientLightMonitoringEnabled: Boolean = true,
     onSetBrightness: (Float) -> Unit = {},
     transientMessage: String? = null,
+    // A short line for the day planner's card (an answer not heard, a change that failed).
+    plannerNotice: String? = null,
     // Search, filter, reorder, priority, recurrence
     isSearchActive: Boolean = false,
-    searchQuery: String? = null,
     activeFilters: Set<TaskFilter> = emptySet(),
     filteredTasks: List<Pair<Task, String>> = emptyList(),
     reorderModeTaskId: String? = null,
     onToggleFilter: (TaskFilter) -> Unit = {},
-    onSetSearchQuery: (String) -> Unit = {},
     onClearSearch: () -> Unit = {},
+    // The calendar new events and day plans go to, chosen in Settings.
+    calendars: List<GoogleCalendar> = emptyList(),
+    selectedCalendarId: String? = null,
+    onSelectCalendar: (String) -> Unit = {},
     onSetPriority: (Task, TaskPriority) -> Unit = { _, _ -> },
+    // Marks a purchase ordered (true) or not ordered yet (false). Only the Purchases list offers it.
+    onSetPurchaseOrdered: (Task, Boolean) -> Unit = { _, _ -> },
     onEnterReorder: (String) -> Unit = {},
     onMoveReorder: (Int) -> Boolean = { false },
     onConfirmReorder: () -> Unit = {},
@@ -254,17 +286,26 @@ internal fun TaskWallScreen(
     val colors = LocalWallColors.current
     val dims = rememberLayoutDimensions()
     var today by remember { mutableStateOf(LocalDate.now()) }
-    // Refresh `today` at midnight so urgency badges stay correct on always-on kiosk
+    // Check the date twice a minute, so `today` moves on at midnight even if the clock jumps or
+    // the tablet was asleep through it. Everything that shows a day, or an urgency, reads `today`.
     LaunchedEffect(Unit) {
         while (true) {
-            val now = LocalDateTime.now()
-            val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay()
-            val msUntilMidnight = java.time.Duration.between(now, nextMidnight).toMillis()
-            delay(msUntilMidnight + 500) // small buffer past midnight
-            today = LocalDate.now()
+            delay(30_000L)
+            val now = LocalDate.now()
+            if (now != today) today = now
         }
     }
     var selectedFocusKey by remember { mutableStateOf<String?>(null) }
+    // The undo toasts showing, top of the stack first, and which one (if any) the encoder is on.
+    // A toast is a focus stop one detent counter-clockwise from where focus was (see UndoFocus).
+    var undoFocus by remember { mutableStateOf(UndoFocus()) }
+    val undoToastIds = listOfNotNull(
+        planUndoState?.let { planUndoStopId(it.serial) },
+        if (undoVisible) taskUndoToastId else null
+    )
+    val focusedUndoToast = undoFocus.focusedAmong(undoToastIds)
+    // For the derived focus states below, which must not be rebuilt when the toast changes.
+    val currentFocusedUndoToast by rememberUpdatedState(focusedUndoToast)
     val ownIdleState = rememberAmbientTierState()
     val ambient = wallIdle ?: ownIdleState
     val ownsIdleState = wallIdle == null
@@ -277,6 +318,17 @@ internal fun TaskWallScreen(
     var ambientPromptOffsetYDp by remember { mutableIntStateOf(0) }
     val clickScope = rememberCoroutineScope()
     var isViewSwitcherFocused by remember { mutableStateOf(false) }
+    // Each header button reads its own flag, which flips only when focus reaches or leaves it, so a
+    // detent among the tasks does not recompose this screen.
+    val voiceButtonFocused = remember {
+        derivedStateOf { !isViewSwitcherFocused && currentFocusedUndoToast == null && selectedFocusKey == VoiceButtonKey }
+    }
+    val searchButtonFocused = remember {
+        derivedStateOf { !isViewSwitcherFocused && currentFocusedUndoToast == null && selectedFocusKey == SearchButtonKey }
+    }
+    val settingsButtonFocused = remember {
+        derivedStateOf { !isViewSwitcherFocused && currentFocusedUndoToast == null && selectedFocusKey == SettingsButtonKey }
+    }
     var contextMenuTask by remember { mutableStateOf<Task?>(null) }
     var contextMenuSelectedIndex by remember { mutableIntStateOf(0) }
     // Priority sub-menu opened by the encoder. Keyed on the task so every opening starts
@@ -297,19 +349,26 @@ internal fun TaskWallScreen(
     // Hoisted so encoder rotation can scroll long notes; fresh for each task.
     val detailScrollState = remember(detailTask?.id) { ScrollState(0) }
     val detailScrollStepPx = with(LocalDensity.current) { 96.dp.toPx() }
+    // The voice draft's task list. The encoder scrolls it when the draft is longer than the card.
+    val voiceDraftScrollState = remember { ScrollState(0) }
     var showRecurrencePicker by remember { mutableStateOf(false) }
     var recurrencePickerTask by remember { mutableStateOf<Task?>(null) }
     // Screen, focused row, adjust mode and Custom field values; driven by both the
     // encoder (key handler below) and touch (the overlay's callbacks).
     val recurrencePickerState = remember { RecurrencePickerState() }
-    var isSearchFocused by remember { mutableStateOf(false) }
     val viewSwitcherOptions = remember {
         listOf(
             ViewSwitcherOption(key = "tasks", label = "Tasks"),
             ViewSwitcherOption(key = "calendar", label = "Calendar")
         )
     }
-    val contextMenuActions = remember(contextMenuTask) {
+    // Only an open item in the Purchases list gets the ordered row.
+    val contextMenuTaskInPurchases = contextMenuTask?.let { menuTask ->
+        !menuTask.isCompleted && taskLists.any { listWithTasks ->
+            listWithTasks.taskList.isPurchasesList() && listWithTasks.tasks.any { it.id == menuTask.id }
+        }
+    } == true
+    val contextMenuActions = remember(contextMenuTask, contextMenuTaskInPurchases) {
         val task = contextMenuTask ?: return@remember emptyList()
         if (task.isCompleted) {
             listOf(
@@ -320,6 +379,7 @@ internal fun TaskWallScreen(
         } else {
             buildList {
                 add(TaskContextMenuAction(id = "details", label = "View details"))
+                if (contextMenuTaskInPurchases) add(purchaseOrderedMenuAction(task))
                 add(TaskContextMenuAction(
                     id = "priority",
                     label = "Priority",
@@ -372,7 +432,6 @@ internal fun TaskWallScreen(
 
     // Focus breadcrumb state
     val breadcrumbVisible = remember { Animatable(0f) }
-    val breadcrumbScope = rememberCoroutineScope()
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -399,22 +458,20 @@ internal fun TaskWallScreen(
 
     val focusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
-    val sectionModels = remember(taskLists) { buildFolderSectionModels(taskLists) }
-    var expandedFolderId by remember { mutableStateOf<String?>(null) }
-    val ambientPromptAlpha by if (isAmbientMode) {
-        val ambientPromptTransition = rememberInfiniteTransition(label = "ambientPromptTransition")
-        ambientPromptTransition.animateFloat(
-            initialValue = if (ambient.tier == AmbientTier.SLEEP) 0.62f else 0.68f,
-            targetValue = if (ambient.tier == AmbientTier.SLEEP) 0.88f else 0.95f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 4000),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "ambientPromptAlpha"
-        )
-    } else {
-        rememberUpdatedState(1f)
+    // The folders as they are, for the dimmed wall; an active search or filter chip narrows the
+    // list on an awake wall to the tasks it names.
+    val allSectionModels = remember(taskLists) { buildFolderSectionModels(taskLists) }
+    // What waits on each task and each list, worked out once per change to the lists, not per row.
+    val purchaseCountsForTasks = remember(taskLists) { purchaseCountsByTask(taskLists) }
+    val purchaseCountsForLists = remember(taskLists) { purchaseCountsByList(taskLists) }
+    val sectionModels = remember(taskLists, isSearchActive, filteredTasks, allSectionModels) {
+        if (isSearchActive) {
+            buildFolderSectionModels(narrowTaskListsToMatches(taskLists, filteredTasks))
+        } else {
+            allSectionModels
+        }
     }
+    var expandedFolderId by remember { mutableStateOf<String?>(null) }
 
     // The "Completed" divider is a plain label, so it is not an encoder stop: a detent there
     // showed nothing on screen. Every remaining stop has a visible focused look.
@@ -448,14 +505,14 @@ internal fun TaskWallScreen(
         }
     }
     // Quiet tier shows the next two or three upcoming or urgent tasks (design decision 9).
-    val quietTasks = remember(sectionModels) {
-        val allTasksWithListName = sectionModels.flatMap { model ->
+    val quietTasks = remember(allSectionModels, today) {
+        val allTasksWithListName = allSectionModels.flatMap { model ->
             model.pendingGroups.flatMap { group ->
                 listOf(model.taskList.title to group.parent) +
                     group.children.map { model.taskList.title to it }
             }
         }
-        val subtaskCounts = sectionModels.flatMap { model ->
+        val subtaskCounts = allSectionModels.flatMap { model ->
             model.subtaskProgressMap.entries.map { (id, progress) ->
                 id to (progress.total to progress.completed)
             }
@@ -466,13 +523,13 @@ internal fun TaskWallScreen(
     // Breadcrumb: derive current folder name and task title from focus state
     // Segments, outermost first: list, then the parent task when the focused task is a subtask,
     // then the focused task. Null when focus is not on a task (header buttons, folder headers).
-    val breadcrumbInfo by remember(focusOrder, focusIndexByKey, sectionModels) {
+    val breadcrumbInfoState = remember(focusOrder, focusIndexByKey, sectionModels, focusedUndoToast) {
         derivedStateOf {
             val node = selectedFocusKey
                 ?.let { key -> focusIndexByKey[key] }
                 ?.let(focusOrder::getOrNull)
             val task = node?.task
-            if (isViewSwitcherFocused || node == null || task == null || task.title.isEmpty() ||
+            if (isViewSwitcherFocused || focusedUndoToast != null || node == null || task == null || task.title.isEmpty() ||
                 node.type == FocusNodeType.SETTINGS_BUTTON || node.type == FocusNodeType.VOICE_BUTTON || node.type == FocusNodeType.SEARCH_BUTTON
             ) {
                 null
@@ -493,14 +550,16 @@ internal fun TaskWallScreen(
     // Breadcrumb: stays visible for as long as a task has focus, and fades out only when focus
     // moves off the tasks. Its line is always laid out, so showing or hiding it never moves the
     // rest of the screen. The last text is kept so it can fade out instead of vanishing.
-    var lastBreadcrumb by remember { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(breadcrumbInfo) {
-        val info = breadcrumbInfo
-        if (info != null) {
-            lastBreadcrumb = info
-            breadcrumbVisible.animateTo(1f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
-        } else {
-            breadcrumbVisible.animateTo(0f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
+    val lastBreadcrumb = remember { mutableStateOf<List<String>?>(null) }
+    // Collected rather than read in the body, so a detent does not recompose the whole screen.
+    LaunchedEffect(breadcrumbInfoState) {
+        snapshotFlow { breadcrumbInfoState.value }.collectLatest { info ->
+            if (info != null) {
+                lastBreadcrumb.value = info
+                breadcrumbVisible.animateTo(1f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
+            } else {
+                breadcrumbVisible.animateTo(0f, tween(WallAnimations.LONG, easing = FocusGlowEasing))
+            }
         }
     }
 
@@ -515,7 +574,10 @@ internal fun TaskWallScreen(
     }
 
 
+    var lastFocusOrder by remember { mutableStateOf(focusOrder) }
     LaunchedEffect(focusOrder, focusIndexByKey) {
+        val orderBefore = lastFocusOrder
+        lastFocusOrder = focusOrder
         if (focusOrder.isEmpty()) {
             selectedFocusKey = null
             if (!isLoading) {
@@ -538,6 +600,12 @@ internal fun TaskWallScreen(
             return@LaunchedEffect
         }
 
+        // A task just completed leaves the open list. Focus stays in the open list, on the task
+        // that took its place, instead of riding down into Completed with the card.
+        selectedFocusKey?.let { key ->
+            focusKeyAfterCompletion(orderBefore, focusOrder, key)?.let { selectedFocusKey = it }
+        }
+
         if (selectedFocusKey !in focusIndexByKey) {
             val fallback = focusOrder.firstOrNull { node ->
                 node.folderId == expandedFolderId && (
@@ -551,13 +619,15 @@ internal fun TaskWallScreen(
         }
     }
 
-    LaunchedEffect(selectedFocusKey, focusOrder, focusIndexByKey, expandedFolderId) {
-        val selectedNode = selectedFocusKey
-            ?.let { key -> focusIndexByKey[key] }
-            ?.let(focusOrder::getOrNull)
-            ?: return@LaunchedEffect
-        if (selectedNode.type != FocusNodeType.SETTINGS_BUTTON && selectedNode.type != FocusNodeType.VOICE_BUTTON && selectedNode.type != FocusNodeType.SEARCH_BUTTON && selectedNode.folderId != expandedFolderId) {
-            expandedFolderId = selectedNode.folderId
+    LaunchedEffect(focusOrder, focusIndexByKey, expandedFolderId) {
+        snapshotFlow { selectedFocusKey }.collect { focusKey ->
+            val selectedNode = focusKey
+                ?.let { key -> focusIndexByKey[key] }
+                ?.let(focusOrder::getOrNull)
+                ?: return@collect
+            if (selectedNode.type != FocusNodeType.SETTINGS_BUTTON && selectedNode.type != FocusNodeType.VOICE_BUTTON && selectedNode.type != FocusNodeType.SEARCH_BUTTON && selectedNode.folderId != expandedFolderId) {
+                expandedFolderId = selectedNode.folderId
+            }
         }
     }
 
@@ -628,9 +698,18 @@ internal fun TaskWallScreen(
     }
 
     // Every call comes from a key or a touch on this page. Restarts the wall's idle timer.
+    // The last brightness this screen sent, so a turn of the encoder does not rewrite the window
+    // attributes (a relayout) when the screen is already at full brightness. A dimmed tier always
+    // sends, whatever was sent last, because the activity dimmed it.
+    val lastBrightnessSent = remember { floatArrayOf(Float.NaN) }
+    fun sendBrightness(value: Float) {
+        lastBrightnessSent[0] = value
+        onSetBrightness(value)
+    }
     fun wakeUp() {
+        val wasDimmed = ambient.tier != AmbientTier.ACTIVE
         ambient.reset(WallIdleReset.TASKS_INPUT, System.currentTimeMillis())
-        onSetBrightness(-1f)
+        if (wasDimmed || lastBrightnessSent[0] != -1f) sendBrightness(-1f)
     }
 
     // Overlays on this page hold the whole wall awake, but only while this page is in front, and
@@ -804,6 +883,8 @@ internal fun TaskWallScreen(
                     ?.taskList?.title ?: "Unknown"
                 showDetailOverlay = true
             }
+            MENU_PURCHASE_ORDERED -> onSetPurchaseOrdered(task, true)
+            MENU_PURCHASE_NOT_ORDERED -> onSetPurchaseOrdered(task, false)
             "priority_high" -> onSetPriority(task, TaskPriority.HIGH)
             "priority_medium" -> onSetPriority(task, TaskPriority.MEDIUM)
             "priority_normal" -> onSetPriority(task, TaskPriority.NORMAL)
@@ -830,6 +911,11 @@ internal fun TaskWallScreen(
     val isModalOverlayOpen = contextMenuTask != null || showDetailOverlay || showSearchOverlay ||
         showRecurrencePicker || reorderModeTaskId != null || showSettings ||
         voiceState !is VoiceInputState.Idle || dayOrganizerState !is DayOrganizerState.Idle
+
+    // An overlay that takes the encoder ends the toast's focus, so no glow sits behind it.
+    LaunchedEffect(isModalOverlayOpen) {
+        if (isModalOverlayOpen) undoFocus = undoFocus.copy(focused = null)
+    }
 
     // See the key focus note above. Settings and the promotion sheet hold their own focus while
     // open; every other overlay is driven from this screen's key handler, so taking focus back
@@ -878,8 +964,28 @@ internal fun TaskWallScreen(
     // A key-down this screen swallowed (a wake, the tail of a double-click, an undo) must not
     // have its key-up act either. Every action here runs on key-down.
     var swallowNextKeyUp by remember { mutableStateOf(false) }
+    // Until when every key-down is the rest of the gesture that woke the wall (all of a turn's
+    // detents, not just the first), as on the calendar page.
+    var wakeGuardUntilMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     // Read at the moment the deferred single click fires, not when the click arrived.
     val modalOverlayOpenNow by rememberUpdatedState(isModalOverlayOpen)
+    // The delayed single click reads these when it fires, not when the click arrived, so a sync
+    // inside the 350 ms cannot redirect it to another task (see taskForDeferredClick).
+    val latestFocusOrder by rememberUpdatedState(focusOrder)
+    val latestOnTaskToggle by rememberUpdatedState(onTaskToggle)
+    val plannerHandlers = PlannerHandlers(
+        onMoveFocus = onDayOrganizerFocusChange,
+        onSetPendingRemove = onSetPendingRemoveBlock,
+        onConfirmRemove = onConfirmRemoveBlock,
+        onAccept = onAcceptDayPlan,
+        onAdjust = onAdjustDayPlan,
+        onCancel = onCancelDayOrganizer,
+        onRetry = onRetryDayOrganizer,
+        onPlanAnyway = onPlanAnywayDayOrganizer,
+        onRetryFailedBlocks = onRetryFailedDayPlanBlocks,
+        onAnswerQuestion = onAnswerDayPlanQuestion,
+        onPlanWithoutAnswer = onPlanDayWithoutAnswer
+    )
 
     fun cancelPendingClickJob() {
         pendingClickJob?.cancel()
@@ -903,18 +1009,19 @@ internal fun TaskWallScreen(
     LaunchedEffect(ambient.tier, ownsIdleState) {
         if (!ownsIdleState) return@LaunchedEffect
         when (ambient.tier) {
-            AmbientTier.SLEEP -> onSetBrightness(0.01f)
-            AmbientTier.QUIET -> onSetBrightness(0.15f)
-            AmbientTier.ACTIVE -> onSetBrightness(-1f)
+            AmbientTier.SLEEP -> sendBrightness(0.01f)
+            AmbientTier.QUIET -> sendBrightness(0.15f)
+            AmbientTier.ACTIVE -> sendBrightness(-1f)
         }
     }
 
     // Reset voice preview focus when a new draft appears. Keyed on the draft's tasks, not the
     // whole state, so switching the "New list" row on or off leaves focus on that row.
-    val previewTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasks
+    val previewTasks = (voiceState as? VoiceInputState.Preview)?.response?.tasksIgnoringPurchaseSwitch()
     LaunchedEffect(voiceState is VoiceInputState.Preview, previewTasks) {
         if (voiceState is VoiceInputState.Preview) {
             voicePreviewFocus = VOICE_FOCUS_CONFIRM
+            voiceDraftScrollState.scrollTo(0)
         }
     }
     LaunchedEffect(voiceState) {
@@ -934,7 +1041,13 @@ internal fun TaskWallScreen(
             .fillMaxSize()
             // Warm page background while active. True black only for the sleep tier (design
             // decision 9). The background sits outside the alpha layer below, so it never fades.
-            .background(if (ambient.tier == AmbientTier.SLEEP) Color.Black else colors.surfaceBackground)
+            .then(
+                when {
+                    ambient.tier == AmbientTier.SLEEP -> Modifier.background(Color.Black)
+                    hostPaintsPageColour -> Modifier
+                    else -> Modifier.background(colors.surfaceBackground)
+                }
+            )
             .focusRequester(focusRequester)
             .focusable()
             .onKeyEvent { keyEvent ->
@@ -951,6 +1064,7 @@ internal fun TaskWallScreen(
                         cancelPendingClickJob()
                         if (isClickDown) clickDetector.onClickConsumed(eventTimeMs) else clickDetector.cancelArmed()
                         swallowNextKeyUp = true
+                        wakeGuardUntilMs = eventTimeMs + WALL_WAKE_GUARD_MS
                         wakeUp()
                     }
                     return@onKeyEvent true
@@ -963,6 +1077,15 @@ internal fun TaskWallScreen(
                     swallowNextKeyUp = false
                     // Any input keeps the wall awake, overlays included.
                     wakeUp()
+                    // The rest of the gesture that woke the wall: every key-down, turns included.
+                    if (WallIdleRules.keyDown(AmbientTier.ACTIVE, eventTimeMs, wakeGuardUntilMs) ==
+                        WallKeyDecision.SWALLOW_TAIL
+                    ) {
+                        cancelPendingClickJob()
+                        clickDetector.cancelArmed()
+                        swallowNextKeyUp = true
+                        return@onKeyEvent true
+                    }
                 }
                 // The tail of a click gesture that was already used (wake, double-click, overlay
                 // row, undo, non-task row) is ignored wherever it lands.
@@ -972,15 +1095,37 @@ internal fun TaskWallScreen(
                     swallowNextKeyUp = true
                     return@onKeyEvent true
                 }
-                // Undo toast intercept: a click while undo is visible undoes and does nothing else.
-                // It acts on key-down and swallows the key-up; it used to undo on key-up while
-                // the key-down had already armed a completion of the focused task.
-                if (undoVisible && !isModalOverlayOpen && isClickDown) {
-                    cancelPendingClickJob()
-                    clickDetector.onClickConsumed(eventTimeMs)
-                    swallowNextKeyUp = true
-                    onUndo()
-                    return@onKeyEvent true
+                // The undo toast is a focus stop of its own (see UndoFocus). A turn counter-clockwise
+                // from where focus was puts the glow on the toast, and a click there undoes. A further
+                // counter-clockwise turn releases the toast and moves one item up. A click
+                // anywhere else acts on what has focus; it is never taken for Undo. Acts on key-down
+                // and swallows the key-up.
+                if (!isModalOverlayOpen && undoToastIds.isNotEmpty()) {
+                    if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key in ROTATION_KEYS) {
+                        val result = undoFocusTurn(
+                            state = undoFocus,
+                            toasts = undoToastIds,
+                            focusKey = if (isViewSwitcherFocused) "view-switcher" else selectedFocusKey ?: "none",
+                            counterClockwise = isCounterClockwiseKey(keyEvent.key)
+                        )
+                        undoFocus = result.state
+                        if (result.turn != UndoTurn.NOT_HANDLED) {
+                            cancelPendingClickJob()
+                            clickDetector.cancelArmed()
+                            performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                            return@onKeyEvent true
+                        }
+                    } else if (isClickDown) {
+                        val toast = undoFocusClick(undoFocus, undoToastIds)
+                        if (toast != null) {
+                            cancelPendingClickJob()
+                            clickDetector.onClickConsumed(eventTimeMs)
+                            swallowNextKeyUp = true
+                            undoFocus = undoFocus.copy(focused = null)
+                            if (toast == taskUndoToastId) onUndo() else onUndoPlanAcceptance()
+                            return@onKeyEvent true
+                        }
+                    }
                 }
                 // A click that an overlay below will use (run a row, close it) is not the first
                 // click of a pair on the list behind it.
@@ -997,90 +1142,24 @@ internal fun TaskWallScreen(
                         return@onKeyEvent true
                     }
                     if (keyEvent.type == KeyEventType.KeyDown) {
-                        when (dayOrganizerState) {
-                            is DayOrganizerState.Processing -> {
-                                // Processing: spinner only, no key actions
+                        // One key map for every card (see plannerKeyAction): rotate moves the
+                        // focus mark through the rows, click runs the focused row.
+                        val plannerKey = when (keyEvent.key) {
+                            Key.DirectionDown, Key.DirectionRight -> PlannerKey.NEXT
+                            Key.DirectionUp, Key.DirectionLeft -> PlannerKey.PREVIOUS
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> PlannerKey.CLICK
+                            Key.Escape, Key.Back -> PlannerKey.BACK
+                            else -> null
+                        }
+                        if (plannerKey != null) {
+                            val action = plannerKeyAction(dayOrganizerState, plannerKey)
+                            if (runPlannerAction(action, plannerHandlers)) {
+                                performAppHaptic(
+                                    view, context,
+                                    if (action is PlannerAction.MoveFocus) AppHapticPattern.NAVIGATE
+                                    else AppHapticPattern.CONFIRM
+                                )
                             }
-                            is DayOrganizerState.AwaitingAnswer -> {
-                                // Claude's question: Answer, Just plan it, Cancel. Rotate moves
-                                // focus, click acts. A click while the answer is being heard was
-                                // already taken above to stop listening.
-                                val fi = dayOrganizerState.focusedIndex
-                                when (keyEvent.key) {
-                                    Key.DirectionDown, Key.DirectionRight -> {
-                                        onDayOrganizerFocusChange(fi + 1)
-                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                    }
-                                    Key.DirectionUp, Key.DirectionLeft -> {
-                                        onDayOrganizerFocusChange(fi - 1)
-                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                    }
-                                    Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
-                                        when (fi) {
-                                            DayOrganizerState.AwaitingAnswer.ROW_ANSWER -> onAnswerDayPlanQuestion()
-                                            DayOrganizerState.AwaitingAnswer.ROW_JUST_PLAN -> onPlanDayWithoutAnswer()
-                                            else -> onCancelDayOrganizer()
-                                        }
-                                        performAppHaptic(view, context, AppHapticPattern.CONFIRM)
-                                    }
-                                    Key.Escape, Key.Back -> onCancelDayOrganizer()
-                                    else -> Unit
-                                }
-                            }
-                            is DayOrganizerState.PlanReady -> {
-                                // Same model as CalendarScreen: rows are the plan blocks, then
-                                // Accept, Adjust, Cancel. Rotate moves focus, click acts.
-                                val blockCount = dayOrganizerState.plan.blocks.size
-                                val fi = dayOrganizerState.focusedIndex
-                                when (keyEvent.key) {
-                                    Key.DirectionDown, Key.DirectionRight -> {
-                                        onSetPendingRemoveBlock(null)
-                                        onDayOrganizerFocusChange((fi + 1).coerceAtMost(blockCount + 2))
-                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                    }
-                                    Key.DirectionUp, Key.DirectionLeft -> {
-                                        onSetPendingRemoveBlock(null)
-                                        onDayOrganizerFocusChange((fi - 1).coerceAtLeast(0))
-                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
-                                    }
-                                    Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
-                                        when {
-                                            fi < blockCount -> {
-                                                // First click marks the block, second click removes it.
-                                                if (dayOrganizerState.pendingRemoveIndex == fi) {
-                                                    onConfirmRemoveBlock(fi)
-                                                } else {
-                                                    onSetPendingRemoveBlock(fi)
-                                                }
-                                            }
-                                            fi == blockCount -> onAcceptDayPlan()
-                                            fi == blockCount + 1 -> onAdjustDayPlan()
-                                            fi == blockCount + 2 -> onCancelDayOrganizer()
-                                        }
-                                        performAppHaptic(view, context, AppHapticPattern.CONFIRM)
-                                    }
-                                    Key.Escape, Key.Back -> onCancelDayOrganizer()
-                                    else -> Unit
-                                }
-                            }
-                            is DayOrganizerState.PartialSuccess -> {
-                                // As in CalendarScreen: click retries the failed blocks, rotating dismisses.
-                                when (keyEvent.key) {
-                                    Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter ->
-                                        onRetryFailedDayPlanBlocks(dayOrganizerState.failedBlocks)
-                                    Key.DirectionDown, Key.DirectionRight, Key.DirectionUp, Key.DirectionLeft,
-                                    Key.Escape, Key.Back -> onCancelDayOrganizer()
-                                    else -> Unit
-                                }
-                            }
-                            is DayOrganizerState.Error -> {
-                                if (keyEvent.key in CONFIRM_KEYS) {
-                                    if (dayOrganizerState.canRetry) onRetryDayOrganizer() else onCancelDayOrganizer()
-                                } else if (keyEvent.key == Key.Escape || keyEvent.key == Key.Back) {
-                                    onCancelDayOrganizer()
-                                }
-                            }
-                            else -> {}
                         }
                     }
                     return@onKeyEvent true
@@ -1091,20 +1170,38 @@ internal fun TaskWallScreen(
                         when (keyEvent.key) {
                             Key.DirectionRight, Key.DirectionDown, Key.DirectionLeft, Key.DirectionUp -> {
                                 val forward = keyEvent.key == Key.DirectionRight || keyEvent.key == Key.DirectionDown
-                                val next = nextVoicePreviewFocus(
+                                val turn = voicePreviewTurn(
                                     current = voicePreviewFocus,
                                     forward = forward,
-                                    hasNewListRow = voiceState.response.visibleNewListOffer() != null
+                                    hasNewListRow = voiceState.response.visibleNewListOffer() != null,
+                                    canScrollDown = voiceDraftScrollState.canScrollForward,
+                                    canScrollUp = voiceDraftScrollState.canScrollBackward,
+                                    hasPlanRow = showsSaveAndPlanRow(voiceState.response, hasCalendarScope),
+                                    hasRetryRow = showsRescheduleRetryRow(voiceState.response),
+                                    hasPurchaseRow = voiceState.response.visiblePurchase() != null
                                 )
-                                if (next != voicePreviewFocus) {
-                                    voicePreviewFocus = next
-                                    performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                when (turn) {
+                                    is VoicePreviewTurn.Focus -> if (turn.row != voicePreviewFocus) {
+                                        voicePreviewFocus = turn.row
+                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                    }
+                                    VoicePreviewTurn.ScrollDown -> {
+                                        clickScope.launch { voiceDraftScrollState.animateScrollBy(detailScrollStepPx) }
+                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                    }
+                                    VoicePreviewTurn.ScrollUp -> {
+                                        clickScope.launch { voiceDraftScrollState.animateScrollBy(-detailScrollStepPx) }
+                                        performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                    }
                                 }
                             }
-                            Key.Enter, Key.NumPadEnter -> {
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
                                 when (voicePreviewFocus) {
                                     VOICE_FOCUS_NEW_LIST -> onToggleVoiceNewList()
+                                    VOICE_FOCUS_PURCHASE -> onToggleVoicePurchase()
+                                    VOICE_FOCUS_SAVE_AND_PLAN -> onSaveAndPlanVoice()
                                     VOICE_FOCUS_CANCEL -> onCancelVoice()
+                                    VOICE_FOCUS_RETRY -> onRetryRescheduleVoice()
                                     else -> onConfirmVoice(null)
                                 }
                                 performAppHaptic(view, context, AppHapticPattern.CONFIRM)
@@ -1122,7 +1219,7 @@ internal fun TaskWallScreen(
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
                             }
-                            Key.Enter, Key.NumPadEnter -> {
+                            Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
                                 if (voiceState.canRetry && voiceErrorFocus == 0) {
                                     onRetryVoice()
                                 } else {
@@ -1149,11 +1246,11 @@ internal fun TaskWallScreen(
                     when (keyEvent.type) {
                         KeyEventType.KeyDown -> {
                             when (keyEvent.key) {
-                                Key.DirectionUp, Key.DirectionRight -> {
+                                Key.DirectionUp, Key.DirectionLeft -> {
                                     contextMenuSelectedIndex = (contextMenuSelectedIndex - 1).coerceAtLeast(0)
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
-                                Key.DirectionDown, Key.DirectionLeft -> {
+                                Key.DirectionDown, Key.DirectionRight -> {
                                     contextMenuSelectedIndex = (contextMenuSelectedIndex + 1)
                                         .coerceAtMost((contextMenuDisplayActions.size - 1).coerceAtLeast(0))
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
@@ -1180,11 +1277,11 @@ internal fun TaskWallScreen(
                     when (keyEvent.type) {
                         KeyEventType.KeyDown -> {
                             when (keyEvent.key) {
-                                Key.DirectionDown, Key.DirectionLeft -> {
+                                Key.DirectionDown, Key.DirectionRight -> {
                                     val _ = onMoveReorder(1) // whether the task could move further is not needed here
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
-                                Key.DirectionUp, Key.DirectionRight -> {
+                                Key.DirectionUp, Key.DirectionLeft -> {
                                     val _ = onMoveReorder(-1)
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
@@ -1208,11 +1305,11 @@ internal fun TaskWallScreen(
                 if (showRecurrencePicker) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         when (keyEvent.key) {
-                            Key.DirectionUp, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionLeft -> {
                                 recurrencePickerState.rotate(-1)
                                 performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                             }
-                            Key.DirectionDown, Key.DirectionLeft -> {
+                            Key.DirectionDown, Key.DirectionRight -> {
                                 recurrencePickerState.rotate(1)
                                 performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                             }
@@ -1244,13 +1341,13 @@ internal fun TaskWallScreen(
                 if (showDetailOverlay) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         when (keyEvent.key) {
-                            Key.DirectionUp, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionLeft -> {
                                 if (detailScrollState.value > 0) {
                                     clickScope.launch { detailScrollState.animateScrollBy(-detailScrollStepPx) }
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                                 }
                             }
-                            Key.DirectionDown, Key.DirectionLeft -> {
+                            Key.DirectionDown, Key.DirectionRight -> {
                                 if (detailScrollState.value < detailScrollState.maxValue) {
                                     clickScope.launch { detailScrollState.animateScrollBy(detailScrollStepPx) }
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
@@ -1276,15 +1373,15 @@ internal fun TaskWallScreen(
                 if (showSearchOverlay) {
                     if (keyEvent.type == KeyEventType.KeyDown) {
                         val rows = SearchFilterRows.order(
-                            showClearAll = activeFilters.isNotEmpty() || searchQuery != null
+                            showClearAll = activeFilters.isNotEmpty()
                         )
                         val position = rows.indexOf(searchOverlayIndex)
                         when (keyEvent.key) {
-                            Key.DirectionUp, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionLeft -> {
                                 searchOverlayIndex = rows[(position - 1).coerceAtLeast(0)]
                                 performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
                             }
-                            Key.DirectionDown, Key.DirectionLeft -> {
+                            Key.DirectionDown, Key.DirectionRight -> {
                                 // A stale index (row just hidden) lands on Done, never on an action.
                                 searchOverlayIndex = if (position < 0) {
                                     SearchFilterRows.DONE
@@ -1332,10 +1429,10 @@ internal fun TaskWallScreen(
                         when (keyEvent.key) {
                             // A turn is a new gesture: a waiting first click is dropped, so it can
                             // never complete whichever task the turn moved focus to.
-                            Key.DirectionUp, Key.DirectionRight -> {
+                            Key.DirectionUp, Key.DirectionLeft -> {
                                 cancelPendingClickJob(); clickDetector.cancelArmed(); navigateUp(); true
                             }
-                            Key.DirectionDown, Key.DirectionLeft -> {
+                            Key.DirectionDown, Key.DirectionRight -> {
                                 cancelPendingClickJob(); clickDetector.cancelArmed(); navigateDown(); true
                             }
                             Key.Enter, Key.NumPadEnter, Key.Spacebar -> {
@@ -1350,6 +1447,7 @@ internal fun TaskWallScreen(
                                         }
                                         EncoderClickDetector.Decision.ARM -> {
                                             val armedAt = eventTimeMs
+                                            val clickedKey = focusedNode.key
                                             cancelPendingClickJob()
                                             pendingClickJob = clickScope.launch {
                                                 delay(DOUBLE_CLICK_WINDOW_MS)
@@ -1359,7 +1457,16 @@ internal fun TaskWallScreen(
                                                     ambient.tier == AmbientTier.ACTIVE &&
                                                     !modalOverlayOpenNow
                                                 ) {
-                                                    selectCurrent()
+                                                    val task = taskForDeferredClick(
+                                                        clickedKey = clickedKey,
+                                                        selectedKey = selectedFocusKey,
+                                                        latestOrder = latestFocusOrder
+                                                    )
+                                                    if (task != null) {
+                                                        wakeUp()
+                                                        performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+                                                        latestOnTaskToggle(task)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1420,18 +1527,20 @@ internal fun TaskWallScreen(
                     },
                     isAmbientMode = isAmbientMode,
                     // Same coral glow and 2 dp edge as a focused task card, shared with the calendar page.
-                    modifier = Modifier.wallPillFocus(focused = isViewSwitcherFocused && !isAmbientMode)
+                    modifier = Modifier.wallPillFocus(focused = isViewSwitcherFocused && !isAmbientMode && focusedUndoToast == null)
                 )
                 if (!isAmbientMode && voiceState is VoiceInputState.Idle && dayOrganizerState is DayOrganizerState.Idle) {
-                    VoiceShortcutButton(
-                        isFocused = !isViewSwitcherFocused && selectedFocusKey == VoiceButtonKey,
-                        onClick = {
-                            wakeUp()
-                            isViewSwitcherFocused = false
-                            selectedFocusKey = VoiceButtonKey
-                            startVoiceWithPermission()
-                        }
-                    )
+                    FocusFlagReader(voiceButtonFocused) { focused ->
+                        VoiceShortcutButton(
+                            isFocused = focused,
+                            onClick = {
+                                wakeUp()
+                                isViewSwitcherFocused = false
+                                selectedFocusKey = VoiceButtonKey
+                                startVoiceWithPermission()
+                            }
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier.weight(1f),
@@ -1444,31 +1553,36 @@ internal fun TaskWallScreen(
                         isOnline = isOnline,
                         lastSyncTime = lastSyncTime,
                         lastSyncSuccess = lastSyncSuccess,
+                        staleAfterMinutes = staleAfterMinutes(syncIntervalMinutes),
                         onSyncClick = onRefresh
                     )
                 }
                 if (isSyncing && !isAmbientMode) SyncIndicator()
                 if (error != null && !isAmbientMode) ErrorBadge(error = error, onDismiss = onDismissError)
                 if (!isAmbientMode) {
-                    SearchShortcutButton(
-                        isFocused = !isViewSwitcherFocused && selectedFocusKey == SearchButtonKey,
-                        onClick = {
-                            wakeUp()
-                            isViewSwitcherFocused = false
-                            selectedFocusKey = SearchButtonKey
-                            showSearchOverlay = true
-                            searchOverlayIndex = 0
-                        }
-                    )
-                    SettingsShortcutButton(
-                        isFocused = !isViewSwitcherFocused && selectedFocusKey == SettingsButtonKey,
-                        onClick = {
-                            wakeUp()
-                            isViewSwitcherFocused = false
-                            selectedFocusKey = SettingsButtonKey
-                            showSettings = true
-                        }
-                    )
+                    FocusFlagReader(searchButtonFocused) { focused ->
+                        SearchShortcutButton(
+                            isFocused = focused,
+                            onClick = {
+                                wakeUp()
+                                isViewSwitcherFocused = false
+                                selectedFocusKey = SearchButtonKey
+                                showSearchOverlay = true
+                                searchOverlayIndex = 0
+                            }
+                        )
+                    }
+                    FocusFlagReader(settingsButtonFocused) { focused ->
+                        SettingsShortcutButton(
+                            isFocused = focused,
+                            onClick = {
+                                wakeUp()
+                                isViewSwitcherFocused = false
+                                selectedFocusKey = SettingsButtonKey
+                                showSettings = true
+                            }
+                        )
+                    }
                 }
             }
 
@@ -1477,44 +1591,17 @@ internal fun TaskWallScreen(
             // It is a band of its own above the list, not drawn over it: the list starts at the
             // band's bottom edge and clips there (see the LazyColumn below), so a row scrolled up
             // is cut cleanly at that edge and never sits half under the crumb text.
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = dims.headerContentGap),
-                contentAlignment = Alignment.Center
-            ) {
-                val crumb = lastBreadcrumb
-                val crumbStyle = MaterialTheme.typography.labelSmall
-                val textMeasurer = rememberTextMeasurer()
-                val availableWidthPx = constraints.maxWidth
-                // Uses the whole width, and only shortens names when the full text truly does not
-                // fit, measured in the real font. The focused task's own title is cut last.
-                val crumbText = remember(crumb, availableWidthPx, crumbStyle) {
-                    if (crumb == null) "" else fitBreadcrumb(crumb, availableWidthPx) { candidate ->
-                        textMeasurer.measure(
-                            text = candidate,
-                            style = crumbStyle,
-                            maxLines = 1,
-                            softWrap = false
-                        ).size.width
-                    }
-                }
-                Text(
-                    text = crumbText,
-                    style = crumbStyle,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.graphicsLayer { alpha = breadcrumbVisible.value }
-                )
-            }
+            FocusBreadcrumb(
+                crumb = lastBreadcrumb,
+                visible = breadcrumbVisible,
+                minHeight = dims.headerContentGap,
+                color = colors.textSecondary
+            )
 
             // Active search and filters, as a row in the column (not an overlay), so it can never sit
             // on top of the header. It appears only while a search or filter is on.
             if (isSearchActive) {
                 val filterLabel = buildString {
-                    if (searchQuery != null) append("\"$searchQuery\" ")
                     if (activeFilters.isNotEmpty()) {
                         append(activeFilters.joinToString(" \u00B7 ") { filter ->
                             when (filter) {
@@ -1553,8 +1640,19 @@ internal fun TaskWallScreen(
 
             when {
                 isLoading -> LoadingState(onRefresh = onRefresh, onStartVoice = startVoiceWithPermission)
-                ambient.tier == AmbientTier.QUIET -> QuietModeContent(tasks = quietTasks)
+                ambient.tier == AmbientTier.QUIET -> QuietModeContent(
+                    tasks = quietTasks,
+                    today = today,
+                    loadFailureReason = loadFailureReason.takeIf { taskLists.isEmpty() }
+                )
+                // Nothing loaded yet and the last try failed: say so, never "Nothing pending".
+                taskLists.isEmpty() && loadFailureReason != null -> LoadFailedState(
+                    reason = loadFailureReason,
+                    isAmbientMode = isAmbientMode,
+                    onRefresh = onRefresh
+                )
                 taskLists.isEmpty() -> EmptyState(isAmbientMode = isAmbientMode, onRefresh = onRefresh, onStartVoice = startVoiceWithPermission)
+                sectionModels.isEmpty() -> NoMatchState()
                 else -> {
                     LazyColumn(
                         state = listState,
@@ -1581,15 +1679,24 @@ internal fun TaskWallScreen(
                             items = sectionModels,
                             key = { model -> model.taskList.id }
                         ) { model ->
+                            // No task shows focus while the view switcher holds it. Read lazily by
+                            // the rows, so a detent recomposes only the rows whose answer changes.
+                            val folderId = model.taskList.id
+                            val folderFocusKey = remember(folderId, focusOrder, focusIndexByKey) {
+                                derivedStateOf {
+                                    if (!isViewSwitcherFocused && currentFocusedUndoToast == null && selectedFolderId == folderId) selectedFocusKey else null
+                                }
+                            }
                             FolderSection(
                                 model = model,
                                 isExpanded = model.taskList.id == expandedFolderId,
-                                // No task shows focus while the view switcher holds it.
-                                selectedFocusKey = if (!isViewSwitcherFocused && selectedFolderId == model.taskList.id) selectedFocusKey else null,
+                                selectedFocusKey = folderFocusKey,
                                 isAmbientMode = isAmbientMode,
                                 scheduledTaskIds = scheduledTaskIds,
                                 scheduledTaskTimes = scheduledTaskTimes,
                                 today = today,
+                                purchaseCountsByTask = purchaseCountsForTasks,
+                                listPurchaseCount = purchaseCountsForLists[model.taskList.id],
                                 holdProgressFraction = 0f,
                                 onHeaderClick = {
                                     wakeUp()
@@ -1660,10 +1767,11 @@ internal fun TaskWallScreen(
                 onDismiss = { showSettings = false },
                 onPlanDay = onPlanDay,
                 hasCalendarScope = hasCalendarScope,
-                groundingEnabled = groundingEnabled,
-                onGroundingToggle = onGroundingToggle,
                 energyProfile = energyProfile,
-                onEnergyProfileChange = onEnergyProfileChange
+                onEnergyProfileChange = onEnergyProfileChange,
+                calendars = calendars,
+                selectedCalendarId = selectedCalendarId,
+                onSelectCalendar = onSelectCalendar
             )
         }
 
@@ -1694,7 +1802,6 @@ internal fun TaskWallScreen(
             visible = showSearchOverlay,
             activeFilters = activeFilters,
             selectedIndex = searchOverlayIndex,
-            hasActiveSearch = searchQuery != null,
             onVoiceSearch = {
                 showSearchOverlay = false
                 startVoiceWithPermission()
@@ -1729,6 +1836,7 @@ internal fun TaskWallScreen(
         // Voice overlay — renders when voice state is not Idle
         TaskWallVoiceOverlay(
             voiceState = voiceState,
+            voiceAmplitude = voiceAmplitude,
             voicePreviewFocus = voicePreviewFocus,
             voiceErrorFocus = voiceErrorFocus,
             onStopVoice = onStopVoice,
@@ -1736,7 +1844,13 @@ internal fun TaskWallScreen(
             onCancelVoice = onCancelVoice,
             onRetryVoice = onRetryVoice,
             onDismissVoiceError = onDismissVoiceError,
-            onToggleNewList = onToggleVoiceNewList
+            onToggleNewList = onToggleVoiceNewList,
+            onTogglePurchase = onToggleVoicePurchase,
+            defaultListName = voiceDefaultListName,
+            calendarAvailable = hasCalendarScope,
+            onSaveAndPlan = onSaveAndPlanVoice,
+            onRetryReschedule = onRetryRescheduleVoice,
+            draftScrollState = voiceDraftScrollState
         )
 
         // Day organizer overlay (when unified voice routes to day planning)
@@ -1746,13 +1860,15 @@ internal fun TaskWallScreen(
             onAdjust = onAdjustDayPlan,
             onCancel = onCancelDayOrganizer,
             onRetry = onRetryDayOrganizer,
+            onPlanAnyway = onPlanAnywayDayOrganizer,
             onRetryFailed = onRetryFailedDayPlanBlocks,
             onSetPendingRemove = onSetPendingRemoveBlock,
             onConfirmRemoveBlock = onConfirmRemoveBlock,
             taskNameById = taskNameById,
             onAnswerQuestion = onAnswerDayPlanQuestion,
             onPlanWithoutAnswer = onPlanDayWithoutAnswer,
-            isListening = voiceState is VoiceInputState.Listening
+            isListening = voiceState is VoiceInputState.Listening,
+            notice = plannerNotice
         )
 
         // Bottom toasts — stacked in one column so they never sit on top of each other.
@@ -1765,39 +1881,15 @@ internal fun TaskWallScreen(
                 .padding(bottom = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Transient message toast
-            AnimatedVisibility(
-                visible = transientMessage != null,
-                enter = fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 2 },
-                exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { it / 2 }
-            ) {
-                transientMessage?.let { message ->
-                    // The gap lives inside the animated content so it leaves with the toast.
-                    Box(modifier = Modifier.padding(bottom = ToastStackGap)) {
-                        Box(
-                            modifier = Modifier
-                                .background(
-                                    colors.surfaceCard.copy(alpha = 0.95f),
-                                    MaterialTheme.shapes.medium
-                                )
-                                .padding(horizontal = 20.dp, vertical = 12.dp)
-                        ) {
-                            Text(
-                                message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
+            // Transient message toast. The calendar page draws the same one.
+            TransientMessageToast(message = transientMessage, bottomGap = ToastStackGap)
 
             // Plan undo toast — above the task undo toast
             UndoToast(
                 visible = planUndoState != null,
-                overrideMessage = planUndoState?.let { "Added ${it.eventCount} events to calendar" },
+                overrideMessage = planUndoState?.let { it.message ?: planAddedMessage(it.eventCount) },
+                actionLabel = if (planUndoState?.isRetry == true) "Try again" else "Undo",
+                focused = planUndoState != null && focusedUndoToast == planUndoStopId(planUndoState.serial),
                 onUndo = onUndoPlanAcceptance,
                 onDismiss = onDismissPlanUndo
             )
@@ -1814,6 +1906,7 @@ internal fun TaskWallScreen(
             UndoToast(
                 visible = undoVisible,
                 taskTitle = undoMessage,
+                focused = undoVisible && focusedUndoToast != null && focusedUndoToast == taskUndoToastId,
                 onUndo = onUndo,
                 onDismiss = onDismissUndo
             )
@@ -1880,6 +1973,68 @@ internal fun fitBreadcrumb(parts: List<String>, maxWidthPx: Int, widthOf: (Strin
         }
     }
     return best
+}
+
+/** Reads a focus flag in its own scope, so only the button it wraps recomposes when the flag flips. */
+@Composable
+private fun FocusFlagReader(flag: State<Boolean>, content: @Composable (Boolean) -> Unit) {
+    content(flag.value)
+}
+
+/**
+ * The focus breadcrumb band. Its own composable so a new crumb recomposes only this band. The
+ * available width comes from the band's laid-out size, and fitted text is cached per (crumb, width)
+ * so a revisited task needs no text measuring.
+ */
+@Composable
+private fun FocusBreadcrumb(
+    crumb: State<List<String>?>,
+    visible: Animatable<Float, AnimationVector1D>,
+    minHeight: Dp,
+    color: Color
+) {
+    val crumbStyle = MaterialTheme.typography.labelSmall
+    val textMeasurer = rememberTextMeasurer()
+    var availableWidthPx by remember { mutableIntStateOf(0) }
+    val fitCache = remember(crumbStyle) { HashMap<Pair<List<String>, Int>, String>() }
+    val currentCrumb = crumb.value
+    // Uses the whole width, and only shortens names when the full text truly does not
+    // fit, measured in the real font. The focused task's own title is cut last.
+    val crumbText = remember(currentCrumb, availableWidthPx, crumbStyle) {
+        if (currentCrumb == null || availableWidthPx <= 0) {
+            ""
+        } else {
+            val cacheKey = currentCrumb to availableWidthPx
+            fitCache[cacheKey] ?: fitBreadcrumb(currentCrumb, availableWidthPx) { candidate ->
+                textMeasurer.measure(
+                    text = candidate,
+                    style = crumbStyle,
+                    maxLines = 1,
+                    softWrap = false
+                ).size.width
+            }.also {
+                if (fitCache.size >= 24) fitCache.clear()
+                fitCache[cacheKey] = it
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .onSizeChanged { availableWidthPx = it.width },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = crumbText,
+            style = crumbStyle,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.graphicsLayer { alpha = visible.value }
+        )
+    }
 }
 
 /** Space kept free at the bottom of the task list for the page dots: 8 dp margin, 14 dp dots, 14 dp air. */

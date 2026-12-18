@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.todowallapp.data.model.Task
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.ui.theme.WallAnimations
 
@@ -51,6 +52,23 @@ data class TaskContextMenuAction(
     /** Suffix indicator shown on the right (e.g., "●" for current priority). */
     val trailingIndicator: String? = null
 )
+
+/** Menu id of the row that marks a purchase ordered. */
+const val MENU_PURCHASE_ORDERED = "purchase_ordered"
+
+/** Menu id of the row that puts an ordered purchase back to not ordered yet. */
+const val MENU_PURCHASE_NOT_ORDERED = "purchase_not_ordered"
+
+/**
+ * The one extra row an open item in the Purchases list gets: "Mark ordered", or "Not ordered yet"
+ * when it is already ordered. A plain row, so the encoder reaches it like any other.
+ */
+fun purchaseOrderedMenuAction(task: Task): TaskContextMenuAction =
+    if (task.purchase.ordered) {
+        TaskContextMenuAction(id = MENU_PURCHASE_NOT_ORDERED, label = "Not ordered yet")
+    } else {
+        TaskContextMenuAction(id = MENU_PURCHASE_ORDERED, label = "Mark ordered")
+    }
 
 @Composable
 fun TaskContextMenu(
@@ -155,7 +173,7 @@ fun TaskContextMenu(
                     Text(
                         text = action.label,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (action.isDestructive) MaterialTheme.colorScheme.error else colors.textPrimary,
+                        color = if (action.isDestructive) colors.danger else colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -168,7 +186,7 @@ fun TaskContextMenu(
                             Text(
                                 text = action.trailingIndicator,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = colors.accentPrimary
+                                color = colors.textPrimary
                             )
                         }
                         if (action.subActions != null) {
