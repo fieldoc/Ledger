@@ -246,4 +246,22 @@ class DayPlanTargetDateTest {
         assertEquals("Plan for Jul 22", dayPlanTitle(d(22), midMonth))
         assertEquals("Plan for Dec 23", dayPlanTitle(LocalDate.of(2026, 12, 23), midMonth))
     }
+
+    @Test
+    fun `the draft names the day before planning starts`() {
+        // midMonth is Wednesday 15 July 2026.
+        assertEquals("Plan today", dayPlanDraftHeading(midMonth, midMonth))
+        assertEquals("Plan tomorrow, Thu Jul 16", dayPlanDraftHeading(d(16), midMonth))
+        assertEquals("Plan Friday, Jul 17", dayPlanDraftHeading(d(17), midMonth))
+        assertEquals("Plan Wednesday, Jul 29", dayPlanDraftHeading(d(29), midMonth))
+
+        assertEquals("Plan today", dayPlanStartLabel(midMonth, midMonth))
+        assertEquals("Plan tomorrow", dayPlanStartLabel(d(16), midMonth))
+        assertEquals("Plan Tuesday", dayPlanStartLabel(d(21), midMonth))
+        assertEquals("Plan Jul 22", dayPlanStartLabel(d(22), midMonth))
+        assertEquals(
+            "Plan tomorrow, Thu Jul 16",
+            dayPlanDraftHeading(dayPlanTargetDate("plan my day tomorrow", midMonth), midMonth)
+        )
+    }
 }

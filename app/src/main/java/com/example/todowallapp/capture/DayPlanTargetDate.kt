@@ -180,3 +180,28 @@ fun dayPlanTitle(target: LocalDate, today: LocalDate): String {
         else -> "Plan for " + target.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " " + target.dayOfMonth
     }
 }
+
+/**
+ * The heading of the "plan your day" draft, so the day is clear before planning starts:
+ * "Plan today", "Plan tomorrow, Sat Dec 19", "Plan Friday, Dec 25".
+ */
+fun dayPlanDraftHeading(target: LocalDate, today: LocalDate): String {
+    val date = target.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " " + target.dayOfMonth
+    return when (java.time.temporal.ChronoUnit.DAYS.between(today, target)) {
+        0L -> "Plan today"
+        1L -> "Plan tomorrow, " + target.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " " + date
+        else -> "Plan " + target.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH) + ", " + date
+    }
+}
+
+/** The draft's button: "Plan today", "Plan tomorrow", "Plan Friday" within 6 days, "Plan Dec 23" beyond. */
+fun dayPlanStartLabel(target: LocalDate, today: LocalDate): String =
+    when (val ahead = java.time.temporal.ChronoUnit.DAYS.between(today, target)) {
+        0L -> "Plan today"
+        1L -> "Plan tomorrow"
+        else -> if (ahead in 2L..6L) {
+            "Plan " + target.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        } else {
+            "Plan " + target.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH) + " " + target.dayOfMonth
+        }
+    }
