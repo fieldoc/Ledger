@@ -75,6 +75,8 @@ On 18 Dec 2026 the frame and the back plate became single parts. They had each b
 
 On 18 Dec 2026 the pocket grew 2 mm longer, because the real tablet was slightly too tight end to end. All of the extra room is at the left end. The right end stays registered to the tablet's power button, because the power pin only moves 1.4 mm when pressed. The left ribs, the pocket's left wall, the two left screw bosses and the back plate's recess behind the barrel all moved 2 mm left, so the left wall is now 6 mm thick instead of 8. A foam pad on each left rib holds the tablet against the right end. The model fits a tablet from 210 up to 212 mm long, checked with a 212 mm dummy. The parameter is `end_clr`, and `src/end_clearance.py` makes the change.
 
+The two right end ribs were cut down on 18 Dec 2026, because on the first test print they stopped the tablet swinging in and had to be snapped off. They now reach back only to the tablet's edge at each rib, plus 1 mm (back faces at z -8.63 for the upper rib and z -6.91 for the lower one, the front end still joined to the lip), and each has a 2 mm 45 degree lead-in on its back edge on the tablet side. `src/short_end_ribs.py` makes the change, run after `premium_face.py`.
+
 ## Tablet fit
 
 Refitted on 14 Dec 2026 to the edge-on section measured with the desk test stand (`hardware/yoga-tab3-test-stand/tablet_profile.py`). The first version was modelled on a Fusion file with a 20 mm barrel, and the real barrel is about 2.9 mm bigger, so the tablet would not have gone in.

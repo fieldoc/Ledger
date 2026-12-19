@@ -5795,15 +5795,30 @@
     "corner": [
      105.2,
      -20,
-     -21
+     -8.63
     ],
     "length": "3.7",
     "width": "30",
-    "height": "24",
+    "height": "11.63",
     "operation": "join",
     "targets": [
      "Frame"
     ]
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "name": "SR LeadIn A",
+    "body": "Frame",
+    "edges": [
+     [
+      105.2,
+      -5.0,
+      -8.63
+     ]
+    ],
+    "distance": "2.0"
    }
   },
   {
@@ -5813,15 +5828,30 @@
     "corner": [
      105.2,
      -60,
-     -21
+     -6.91
     ],
     "length": "3.7",
     "width": "30",
-    "height": "24",
+    "height": "9.91",
     "operation": "join",
     "targets": [
      "Frame"
     ]
+   }
+  },
+  {
+   "command": "solid.chamfer",
+   "params": {
+    "name": "SR LeadIn B",
+    "body": "Frame",
+    "edges": [
+     [
+      105.2,
+      -45.0,
+      -6.91
+     ]
+    ],
+    "distance": "2.0"
    }
   },
   {
