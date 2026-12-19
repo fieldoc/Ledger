@@ -4,17 +4,26 @@ ESP32 sketch that turns the EC11 encoder into a Bluetooth keyboard called "ToDo 
 
 **Wiring (classic ESP32 dev board).** Encoder common and one switch pin to GND, A to GPIO 18, B to GPIO 19, the other switch pin to GPIO 21. No resistors: the sketch uses the internal pull-ups. On an ESP32-C3, GPIO 18 and 19 are the USB lines, so use other pins there.
 
-**Library fix needed on ESP32 core 3.x.** ESP32-BLE-Keyboard 0.3.2 doesn't compile on the esp32 core 3.x (`cannot convert std::string to String`). Two lines in `Documents\Arduino\libraries\ESP32_BLE_Keyboard\BleKeyboard.cpp` were changed on 18 Dec 2026 (original kept as `BleKeyboard.cpp.orig-before-core3-fix`):
+## Build with ESP32 core 2.0.17, not 3.x
 
-- `BLEDevice::init(deviceName);` became `BLEDevice::init(String(deviceName.c_str()));`
-- `hid->manufacturer()->setValue(deviceManufacturer);` became `hid->manufacturer()->setValue(String(deviceManufacturer.c_str()));`
+ESP32-BLE-Keyboard 0.3.2 was written for core 2.x. On core 3.x it doesn't compile, and with a two-line patch it compiles and pairs, but the wall tablet (Android 6) never opens it as a keyboard: it bonds, adds no input device, and doesn't reconnect. Built on 2.0.17 with the unpatched library, it works (checked 18 Dec 2026: the tablet lists "ToDo Encoder" as an input device and turns arrive).
 
-Reinstalling or updating the library undoes this.
-
-**Flashing the bench board (CP2102, COM12).** It needs the older Silicon Labs CP210x driver 6.7.6; the 11.x driver makes every write time out. The board's automatic reset into upload mode doesn't work, so hold BOOT, tap EN, let go of BOOT, then upload with the reset turned off at 115200 baud, from the build folder arduino-cli prints:
+Core 2.0.17 is installed in its own folder, `C:\Users\glm_6\.arduino-esp32-2.0.17`, with its own `arduino-cli.yaml` and an unpatched copy of the library under `user\libraries`, so the 3.x core that other projects use is untouched. Build with the Arduino IDE's bundled `arduino-cli.exe`:
 
 ```
-esptool --chip esp32 --port COM12 --baud 115200 --before no-reset --after hard-reset write-flash -z 0x10000 Encoder.ino.bin
+arduino-cli --config-file C:\Users\glm_6\.arduino-esp32-2.0.17\arduino-cli.yaml compile --fqbn esp32:esp32:esp32 --build-path C:\Users\glm_6\.arduino-esp32-2.0.17\build-encoder Arduino\Encoder
 ```
 
-That writes only the app; on a blank board also write the bootloader (0x1000), partitions (0x8000) and boot_app0 (0xe000). Its USB chip sometimes hangs and needs unplugging, and some cables don't work with it at all.
+The copy in `Documents\Arduino\libraries\ESP32_BLE_Keyboard` still carries the core 3.x patch (original kept as `BleKeyboard.cpp.orig-before-core3-fix`); don't build the encoder from it.
+
+## Flashing the bench board (CP2102 on COM12)
+
+- It needs the older Silicon Labs CP210x driver 6.7.6. With the 11.x driver every write times out.
+- The board's automatic reset can't put it into upload mode on its own. What works: start esptool with retries, then hold BOOT until it connects. Write all four parts after any change of core version:
+
+```
+esptool --chip esp32 --port COM12 --baud 115200 --connect-attempts 60 --before default-reset --after hard-reset write-flash -z 0x1000 Encoder.ino.bootloader.bin 0x8000 Encoder.ino.partitions.bin 0xe000 <core>\tools\partitions\boot_app0.bin 0x10000 Encoder.ino.bin
+```
+
+- Its USB chip sometimes hangs and needs unplugging, and some cables don't work with it at all.
+- Each reflash can change the pairing keys: on the tablet, forget "ToDo Encoder" and pair it again.
