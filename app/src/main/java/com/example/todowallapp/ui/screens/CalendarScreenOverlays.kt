@@ -41,6 +41,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.dayPlanDraftHeading
+import com.example.todowallapp.capture.dayPlanStartLabel
+import com.example.todowallapp.capture.dayPlanTargetDate
 import com.example.todowallapp.capture.purchaseDraftTitle
 import com.example.todowallapp.capture.purchaseQuantityNote
 import com.example.todowallapp.capture.visibleNewListOffer
@@ -351,6 +354,9 @@ private fun CalendarVoiceOverlay(
                 }
                 is VoiceInputState.Preview -> {
                     val response = state.response
+                    // The day the planner will plan, read from the words the same way it will be.
+                    val today = java.time.LocalDate.now()
+                    val planDay = dayPlanTargetDate(response.rawTranscript, today)
                     val intentLabel = when (response.intent) {
                         VoiceIntent.ADD -> if (response.tasks.size > 1) "Draft tasks" else "Draft task"
                         VoiceIntent.COMPLETE -> "Complete task"
@@ -358,7 +364,7 @@ private fun CalendarVoiceOverlay(
                         VoiceIntent.RESCHEDULE -> "Reschedule task"
                         VoiceIntent.QUERY -> "Tasks found"
                         VoiceIntent.AMEND -> "Amended task"
-                        VoiceIntent.DAY_PLAN -> "Plan day"
+                        VoiceIntent.DAY_PLAN -> dayPlanDraftHeading(planDay, today)
                     }
                     Card(
                         modifier = Modifier.fillMaxWidth(0.7f).padding(Spacing.xxl),
@@ -430,7 +436,7 @@ private fun CalendarVoiceOverlay(
                             }
                             Spacer(modifier = Modifier.height(Spacing.xl))
                             VoicePreviewActions(
-                                confirmLabel = "Confirm",
+                                confirmLabel = if (response.intent == VoiceIntent.DAY_PLAN) dayPlanStartLabel(planDay, today) else "Confirm",
                                 focus = voicePreviewFocus,
                                 onConfirm = { onConfirmVoice(null) },
                                 onCancel = onCancelVoice

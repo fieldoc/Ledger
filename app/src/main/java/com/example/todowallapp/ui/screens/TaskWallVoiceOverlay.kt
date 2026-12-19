@@ -58,6 +58,9 @@ import com.example.todowallapp.capture.visibleNewListOffer
 import com.example.todowallapp.capture.visiblePurchase
 import com.example.todowallapp.data.model.PURCHASES_LIST_TITLE
 import com.example.todowallapp.capture.offersSaveAndPlan
+import com.example.todowallapp.capture.dayPlanDraftHeading
+import com.example.todowallapp.capture.dayPlanStartLabel
+import com.example.todowallapp.capture.dayPlanTargetDate
 import com.example.todowallapp.capture.repository.ParsedVoiceResponse
 import com.example.todowallapp.data.model.TaskPriority
 import com.example.todowallapp.ui.components.WaveformVisualizer
@@ -179,6 +182,8 @@ internal fun TaskWallVoiceOverlay(
                 }
                 is VoiceInputState.Preview -> {
                     val response = state.response
+                    // The day the planner will plan, read from the words the same way it will be.
+                    val planDay = dayPlanTargetDate(response.rawTranscript, LocalDate.now())
                     val intentLabel = when (response.intent) {
                         VoiceIntent.ADD -> if (response.tasks.size > 1) "Draft tasks" else "Draft task"
                         VoiceIntent.COMPLETE -> "Complete task"
@@ -186,7 +191,7 @@ internal fun TaskWallVoiceOverlay(
                         VoiceIntent.RESCHEDULE -> "Reschedule task"
                         VoiceIntent.QUERY -> "Tasks found"
                         VoiceIntent.AMEND -> "Amended task"
-                        VoiceIntent.DAY_PLAN -> "Plan your day"
+                        VoiceIntent.DAY_PLAN -> dayPlanDraftHeading(planDay, LocalDate.now())
                     }
                     Card(
                         modifier = Modifier
@@ -362,7 +367,7 @@ internal fun TaskWallVoiceOverlay(
                                 VoiceIntent.RESCHEDULE -> "Reschedule"
                                 VoiceIntent.QUERY -> "Dismiss"
                                 VoiceIntent.AMEND -> "Confirm"
-                                VoiceIntent.DAY_PLAN -> "Start planning"
+                                VoiceIntent.DAY_PLAN -> dayPlanStartLabel(planDay, LocalDate.now())
                             }
                             VoicePreviewActions(
                                 confirmLabel = confirmLabel,
