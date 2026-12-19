@@ -28,7 +28,7 @@ The EC11 encoder, its bracket and the 33 mm knob are gone. In their place is a d
 
 ## Design overhaul (18 Dec 2026)
 
-**Do not print the frame until the screen window and the light sensor hole have been measured on the real tablet.** The window position (`scr_cx`, `scr_cy`) and the sensor position (`sens_x`, `sens_y`) are placeholders taken from the old Fusion model, not measured values. Print `print\window-test-strip.stl` first. It is only the 4 mm lip with the window, sensor and speaker holes, 220 x 158 mm. Lay it on the tablet with a calibration image showing, and check that no black glass border shows and no pixels are cut off. Then set the four parameters and rebuild the frame.
+**The screen window fits.** On 18 Dec 2026 Graham fitted the real tablet into a white test print of the frame, with the calibration image showing, and found the window right, so `scr_cx` and `scr_cy` stay as they are. **The light sensor hole is still unconfirmed.** `sens_x` and `sens_y` are placeholders taken from the old Fusion model. Before the final print, check that covering the hole drops the tablet's light reading.
 
 The look of the unit was reworked on 18 Dec 2026 for a quieter face. The scripts are in `src\` and were applied in this order: `taller_frame.py`, `front_face.py`, `edges_back.py`, `power_button.py`. Everything is in the model and the print STLs.
 
@@ -179,7 +179,7 @@ The click switch wires to a spare GPIO on the ESP32 and to ground, with the inte
 - Measure the real AS5600 board, bearings and magnet before printing the knob housing. The board recess is 23.5 x 23.5 mm.
 - Check the click feels crisp. If it feels mushy, the guide pins are too tight: ream the housing's holes to 5.1 mm and add a smear of PTFE grease. If the knob rattles, add a turn of tape round each pin.
 
-- Before printing the frame, measure the position of the screen's active area and of the light sensor on the real tablet, and set the four parameters `scr_cx`, `scr_cy`, `sens_x` and `sens_y`. Check them with the window test strip.
+- The screen window was confirmed by a test print on 18 Dec 2026. Still to do: confirm the light sensor sees through its hole, and set `sens_x` and `sens_y` if it does not.
   - Found on 18 Dec 2026, without calipers. Lenovo's service manual gives the tablet as 210 x 146 mm, and 3 to 7 mm thick. It gives no screen position and does not show the light sensor. Nor does iFixit's main board guide.
   - A straightened photo of the tablet showing a white line on its edge pixels gave these margins from the glass edge to the screen, with the tablet hanging barrel up: right (USB) end 20.3, left (logo) end 20.0, bottom (thin edge) 9.7, top (barrel) about 28, all ±0.5 mm. The photo read the length as 212.6 mm against Lenovo's 210, so the ends are probably about 19.0 and 18.7, close to the model's 18.85. The bottom margin may be as low as about 8.5, against the model's 10.0, so measure it.
   - Light sensor: in a fingertip test with the reading logged over adb, a fingertip read 0 lux somewhere in the first sweep, but the spot was not pinned down. Not it: the middle of the right end's border (only a partial dip), that border near the barrel, the same border near the bottom corner, the middle of the left end's border. Not yet tried: the black strip between the screen and the barrel, the barrel's front face, the bottom border.
