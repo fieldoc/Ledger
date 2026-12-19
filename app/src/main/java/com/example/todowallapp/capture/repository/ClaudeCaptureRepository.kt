@@ -430,9 +430,9 @@ class ClaudeCaptureRepository(
         val root = JsonParser.parseString(responseJson).asJsonObject
         val tasksById = knownTasks.associateBy { it.id }
 
-        val parsedDate = try {
-            LocalDate.parse(root.get("targetDate").asString)
-        } catch (_: Exception) { targetDate }
+        // The day asked for, not the day Claude echoes back: its blocks are written to the calendar
+        // on this date, so a mistaken echo must not move a plan to another day.
+        val parsedDate = targetDate
 
         val confidence = runCatching { root.get("confidence")?.asFloat }.getOrNull() ?: 0.7f
         val warning = root.stringValue("warning")

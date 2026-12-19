@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.dayPlanTitle
 import com.example.todowallapp.capture.PlannerErrorRow
 import com.example.todowallapp.data.model.DayPlan
 import com.example.todowallapp.data.model.Flexibility
@@ -234,8 +235,7 @@ private fun PlanPreviewContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (plan.targetDate == LocalDate.now()) "Today's plan"
-                       else plan.targetDate.format(DateTimeFormatter.ofPattern("EEEE")) + "'s plan",
+                text = dayPlanTitle(plan.targetDate, LocalDate.now()),
                 color = colors.textPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,

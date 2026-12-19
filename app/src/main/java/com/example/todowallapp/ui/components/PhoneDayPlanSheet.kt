@@ -35,12 +35,14 @@ import androidx.compose.ui.text.style.TextAlign
 import com.example.todowallapp.capture.DayOrganizerState
 import com.example.todowallapp.capture.PlanTimelineRow
 import com.example.todowallapp.capture.PlannerRetry
+import com.example.todowallapp.capture.dayPlanTitle
 import com.example.todowallapp.capture.planTimelineRows
 import com.example.todowallapp.data.model.Flexibility
 import com.example.todowallapp.data.model.PlanBlock
 import com.example.todowallapp.ui.theme.LocalWallColors
 import com.example.todowallapp.ui.theme.Spacing
 import com.example.todowallapp.voice.VoiceInputState
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
@@ -132,7 +134,7 @@ fun PhoneDayPlanSheet(
                         when (organizerState) {
                             is DayOrganizerState.AwaitingAnswer -> "Listening for your answer"
                             is DayOrganizerState.PlanReady -> "What should change?"
-                            else -> "What's on today?"
+                            else -> "What's on the day?"
                         },
                         highlight = true
                     )
@@ -157,7 +159,7 @@ fun PhoneDayPlanSheet(
                 else -> when (organizerState) {
                     DayOrganizerState.Idle -> {
                         SheetTitle("Plan my day")
-                        SheetBody("Say what you want to fit in today, and Claude arranges it around your calendar.")
+                        SheetBody("Say what you want to fit in, and the day if it isn't today, and Claude arranges it around your calendar.")
                         MainButton("Speak", onListenAgain, mic = true)
                         TextButton(onClick = onCancel) { Text("Cancel") }
                     }
@@ -190,7 +192,10 @@ fun PhoneDayPlanSheet(
 
                     is DayOrganizerState.PlanReady -> {
                         val rows = remember(organizerState.plan) { planTimelineRows(organizerState.plan) }
-                        SheetTitle("Your day")
+                        SheetTitle(
+                            if (organizerState.plan.targetDate == LocalDate.now()) "Your day"
+                            else dayPlanTitle(organizerState.plan.targetDate, LocalDate.now())
+                        )
                         if (organizerState.plan.summary.isNotBlank()) SheetBody(organizerState.plan.summary)
                         organizerState.plan.warning?.let { SheetBody(it) }
                         Column(
@@ -248,7 +253,7 @@ fun PhoneDayPlanSheet(
                     is DayOrganizerState.Error -> {
                         if (organizerState.retry == PlannerRetry.CALENDAR_READ) {
                             SheetTitle(organizerState.message)
-                            SheetBody("You can plan without it, but Claude will not know what is already on today.")
+                            SheetBody("You can plan without it, but Claude will not know what is already on that day.")
                             MainButton("Try again", onTryCalendarAgain)
                             TextButton(onClick = onPlanAnyway) { Text("Plan anyway") }
                             TextButton(onClick = onCancel) { Text("Close") }

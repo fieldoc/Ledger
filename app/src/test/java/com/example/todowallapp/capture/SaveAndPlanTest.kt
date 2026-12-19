@@ -337,7 +337,7 @@ class SaveAndPlanTest {
         val system = prompt.systemInstruction
         assertTrue(system, system.contains("every task in EXISTING GOOGLE TASKS that is due on the TARGET DATE"))
         assertTrue(system, system.contains("Schedule an overdue task, a task with no due date or a task due later only when the user mentions it."))
-        assertTrue(system, system.contains("one due today that you are scheduling"))
+        assertTrue(system, system.contains("one due on the TARGET DATE that you are scheduling"))
         assertTrue(prompt.userContent, prompt.userContent.contains("those due on the target date are scheduled by default"))
     }
 

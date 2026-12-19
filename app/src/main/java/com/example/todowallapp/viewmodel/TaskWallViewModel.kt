@@ -407,16 +407,21 @@ class TaskWallViewModel(
     }
 
     /** Today's events in the calendar the user has selected, as one line each for Claude. */
-    private suspend fun todaysEventSummaries(mustRead: Boolean = false): List<String> {
-        val today = LocalDate.now()
+    private suspend fun todaysEventSummaries(): List<String> = eventSummaries(LocalDate.now())
+
+    /**
+     * The events of [date] in the calendar the user has selected, as one line each for Claude. The
+     * day planner asks with [mustRead] so a failed read stops it, and it asks for the day it plans.
+     */
+    private suspend fun eventSummaries(date: LocalDate, mustRead: Boolean = false): List<String> {
         val read = calendarRepository.getEventsForDateRange(
-            today, today, _uiState.value.selectedCalendarId
+            date, date, _uiState.value.selectedCalendarId
         )
-        // The day planner must not take "could not read" for "nothing on today".
+        // The day planner must not take "could not read" for "nothing on that day".
         if (mustRead) read.exceptionOrNull()?.let { throw CalendarReadFailed(it) }
         val events = read.getOrElse { emptyMap() }
         val fmt = DateTimeFormatter.ofPattern("HH:mm")
-        return events[today]?.map { event ->
+        return events[date]?.map { event ->
             if (event.isAllDay) "All day ${event.title} (all-day)"
             else {
                 val start = event.startDateTime?.toLocalTime()
@@ -426,7 +431,10 @@ class TaskWallViewModel(
         } ?: emptyList()
     }
 
-    private fun todaysWeatherName(): String? = _weatherForecast.value[LocalDate.now()]?.name
+    private fun todaysWeatherName(): String? = weatherNameFor(LocalDate.now())
+
+    /** The forecast's name for [date], or null when the forecast does not reach that day. */
+    private fun weatherNameFor(date: LocalDate): String? = _weatherForecast.value[date]?.name
 
     private fun existingListRefs(): List<ExistingListRef> =
         _uiState.value.taskLists.map { list -> ExistingListRef(id = list.id, title = list.title) }
@@ -1540,30 +1548,39 @@ class TaskWallViewModel(
         }
         launchWallPlanner(
             transcription = saveAndPlanRequestText(response, LocalDate.now(), eventsOnCalendar),
-            justSaved = summary.savedTasks.toList()
+            justSaved = summary.savedTasks.toList(),
+            // The request text names the saved items, which may say "tomorrow"; it plans today.
+            targetDate = LocalDate.now()
         )
     }
 
     /**
-     * Opens the day planner with [transcription] as the request. Tasks due today, and any
-     * [justSaved] by "Save and plan my day", are shown to the planner first (see [dayPlanTaskRefs]).
+     * Opens the day planner with [transcription] as the request. The day planned is the one the
+     * words name ("plan my day tomorrow"), or [targetDate] when given, else today. Tasks due that
+     * day, and any [justSaved] by "Save and plan my day", are shown to the planner first (see
+     * [dayPlanTaskRefs]).
      */
-    private fun launchWallPlanner(transcription: String, justSaved: List<ExistingTaskRef> = emptyList()) {
+    private fun launchWallPlanner(
+        transcription: String,
+        justSaved: List<ExistingTaskRef> = emptyList(),
+        targetDate: LocalDate? = null
+    ) {
         dayOrganizerCoordinator.generatePlan(
             transcription = transcription,
             scope = viewModelScope,
             listProvider = ::existingListRefs,
-            taskProvider = { dayPlanTaskRefs(_uiState.value.allTaskLists, LocalDate.now(), justSaved) },
-            eventsProvider = { todaysEventSummaries(mustRead = true) },
+            taskProvider = { date -> dayPlanTaskRefs(_uiState.value.allTaskLists, date, justSaved) },
+            eventsProvider = { date -> eventSummaries(date, mustRead = true) },
             selectedCalendarId = _uiState.value.selectedCalendarId,
-            weatherProvider = { todaysWeatherName() },
+            weatherProvider = { date -> weatherNameFor(date) },
             wakeHour = _sleepEndHour.value,
             sleepHour = _sleepStartHour.value,
             focusedListTitle = _uiState.value.selectedTaskListTitle.takeIf {
                 _uiState.value.selectedTaskListId != null
             },
             energyProfile = _energyProfile.value,
-            purchaseContext = dayPlanPurchaseContext(_uiState.value.allTaskLists)
+            purchaseContext = dayPlanPurchaseContext(_uiState.value.allTaskLists),
+            targetDate = targetDate
         )
     }
 
@@ -1935,7 +1952,11 @@ class TaskWallViewModel(
             // The notice belongs to the plan or question it was said about.
             dayOrganizerCoordinator.state.collect { state ->
                 // The calendar shows a plan in 3-day view and goes back to his view afterwards.
-                planViewTracker.onPlannerState(state, _uiState.value.calendarViewMode)?.let { showCalendarView(it) }
+                planViewTracker.onPlannerState(
+                    state,
+                    _uiState.value.calendarViewMode,
+                    _uiState.value.selectedCalendarDate
+                )?.let { showPlanView(it) }
                 if (state !is DayOrganizerState.PlanReady && state !is DayOrganizerState.AwaitingAnswer) {
                     plannerNoticeJob?.cancel()
                     _dayPlannerNotice.value = null
@@ -2052,6 +2073,15 @@ class TaskWallViewModel(
                     .onFailure { error -> Log.e(TAG, "Saving the calendar view failed", error) }
             }
         }
+    }
+
+    /**
+     * Shows the planner's view of the calendar: 3-day view from the plan's day, or the view and day
+     * he had when the planner closes. Neither is saved or counted as his choice.
+     */
+    private fun showPlanView(change: PlanViewChange) {
+        _uiState.update { it.copy(calendarViewMode = change.mode, selectedCalendarDate = change.date) }
+        loadCalendarRange(change.mode, change.date)
     }
 
     /** Shows [mode] without saving it or counting it as his choice (the planner uses this). */

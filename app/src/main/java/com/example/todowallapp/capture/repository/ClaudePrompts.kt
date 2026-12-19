@@ -82,7 +82,7 @@ internal fun createDayPlanClaudePrompt(
     val dayTypeLabel = if (isWeekend) "WEEKEND" else "WEEKDAY"
 
     val weatherRule = if (!weatherForecast.isNullOrEmpty()) """
-11. Weather-aware scheduling: today's forecast is $weatherForecast. If weather is bad (RAIN, SNOW, STORM), prefer indoor tasks and avoid outdoor errands. If clear, outdoor errands and exercise are fine."""
+11. Weather-aware scheduling: the forecast for the TARGET DATE is $weatherForecast. If weather is bad (RAIN, SNOW, STORM), prefer indoor tasks and avoid outdoor errands. If clear, outdoor errands and exercise are fine."""
     else ""
 
     val weekendRule = if (isWeekend) """
@@ -106,7 +106,7 @@ ${purchaseContext.trim()}
 """
 
     val systemInstruction = """
-You are a day planning assistant. The user described what they want to accomplish today.
+You are a day planning assistant. The user described what they want to accomplish on the TARGET DATE (given below; it is usually today).
 Produce a time-blocked schedule as a JSON object.
 
 RULES:
@@ -127,7 +127,7 @@ RULES:
 4. MEAL blocks at natural meal windows: breakfast $wakeTime–${String.format(Locale.ROOT, "%02d:00", wakeHour + 2)}, lunch 12:00–14:00, dinner 18:00–20:00.
 5. For PASSIVE tasks with follow-up (e.g., laundry needs changeover), add a notes field and schedule a brief follow-up block at the appropriate time.
 6. Estimate durations reasonably. If the user provided durations, use them. Common defaults: dog walk 30min, run 30-45min, bank 30min, grocery 45min, phone call 20-30min.
-7. When a block is for an existing Google Task (one due today that you are scheduling, or one the user mentioned by name, fuzzy match), set sourceTaskId and sourceTaskListId to the id and listId shown in that task's [id=..., listId=...] tag, copied exactly. Only use ids that appear in the EXISTING GOOGLE TASKS list; never invent one and never put a task title in either field. Otherwise leave both null. Respect task metadata: HIGH priority tasks should be scheduled earlier; tasks with a preferred time (morning/afternoon/evening) should be placed accordingly.
+7. When a block is for an existing Google Task (one due on the TARGET DATE that you are scheduling, or one the user mentioned by name, fuzzy match), set sourceTaskId and sourceTaskListId to the id and listId shown in that task's [id=..., listId=...] tag, copied exactly. Only use ids that appear in the EXISTING GOOGLE TASKS list; never invent one and never put a task title in either field. Otherwise leave both null. Respect task metadata: HIGH priority tasks should be scheduled earlier; tasks with a preferred time (morning/afternoon/evening) should be placed accordingly.
 8. Leave at least 15 minutes buffer between blocks that require location changes. Use COMMUTE category for travel time > 15 minutes.
 9. Return confidence 0.0-1.0 for overall plan AND per-block confidence. Low per-block confidence when: ambiguous duration, unclear categorization, or conflicting constraints.
 10. Set flexibility per block: RIGID for meetings, appointments, and events with fixed times; FLEXIBLE for everything else.
@@ -135,7 +135,7 @@ RULES:
 12. Do NOT use emoji in titles. Plain text only.$weatherRule$weekendRule
 
 WHAT TO SCHEDULE:
-Schedule what the user asked for AND every task in EXISTING GOOGLE TASKS that is due on the TARGET DATE, even when the user did not mention it, so a bare "plan my day" plans today's tasks. Schedule an overdue task, a task with no due date or a task due later only when the user mentions it.
+Schedule what the user asked for AND every task in EXISTING GOOGLE TASKS that is due on the TARGET DATE, even when the user did not mention it, so a bare "plan my day" plans the tasks due that day. Schedule an overdue task, a task with no due date or a task due later only when the user mentions it.
 $purchaseSection
 CLARIFYING QUESTION:
 Almost always set question to null and plan. Ask only when an item's length could differ by hours depending on what the user means (e.g. "work on the car" could be a full brake job or a quick wash), or the request is too unclear to schedule. Then set question to one short question (it may cover two items) and return blocks as an empty array. Never ask about something you can sensibly guess.
@@ -319,7 +319,7 @@ internal fun buildVoiceClaudePrompt(
     sleepHour: Int = 23
 ): ClaudePrompt {
     val dayPlanIntent = """
-   - "day_plan" — ONLY when the user explicitly asks you to plan, organize, or schedule their day/morning/afternoon/evening. Examples: "plan my day", "what should I do today", "organize my afternoon". A plain list of things to do, even with clock times in it ("I need to exercise, have a meeting at 2, and do groceries"), is NOT a day plan: it is "add", one task per item."""
+   - "day_plan" — ONLY when the user explicitly asks you to plan, organize, or schedule their day/morning/afternoon/evening. Examples: "plan my day", "what should I do today", "organize my afternoon", "plan my day tomorrow", "plan Friday", "schedule my day for December 23". The day may be any day, and the words are kept as said. A plain list of things to do, even with clock times in it ("I need to exercise, have a meeting at 2, and do groceries"), is NOT a day plan: it is "add", one task per item."""
 
     val systemInstruction = """
 You are an expert voice-to-task assistant. You convert natural, conversational speech into structured task operations. Users speak casually and verbosely — your job is to extract precise, actionable intent.

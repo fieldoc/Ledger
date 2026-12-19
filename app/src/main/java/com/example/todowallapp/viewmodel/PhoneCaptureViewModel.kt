@@ -207,6 +207,9 @@ class PhoneCaptureViewModel(
     /** The tasks "Save and plan my day" saved, kept with [pendingPlanTranscript] while access is asked for. */
     private var pendingPlanJustSaved: List<ExistingTaskRef> = emptyList()
 
+    /** The day fixed for the waiting plan ("Save and plan my day" plans today), or null to read it from the words. */
+    private var pendingPlanTargetDate: LocalDate? = null
+
     private data class PhonePlanUndo(
         val eventIds: List<String>,
         val calendarId: String,
@@ -225,9 +228,12 @@ class PhoneCaptureViewModel(
      * Today's weather by name, for the planner and the voice parse, as the wall gives it. Read
      * from the shared forecast source, which keeps its own cache; null when there is none.
      */
-    private suspend fun todaysWeatherName(): String? {
+    private suspend fun todaysWeatherName(): String? = weatherNameFor(LocalDate.now())
+
+    /** The forecast's name for [date]; null when there is no forecast that reaches that day. */
+    private suspend fun weatherNameFor(date: LocalDate): String? {
         val repo = weatherRepository ?: return null
-        return suspendRunCatching { repo.getForecast() }.getOrNull()?.get(LocalDate.now())?.name
+        return suspendRunCatching { repo.getForecast() }.getOrNull()?.get(date)?.name
     }
 
     /** The calendar chosen in Settings, kept current from the saved settings; null means primary. */
@@ -1264,6 +1270,7 @@ class PhoneCaptureViewModel(
         if (dayOrganizerCoordinator.state.value !is DayOrganizerState.Idle) return
         pendingPlanTranscript = null
         pendingPlanJustSaved = emptyList()
+        pendingPlanTargetDate = null
         if (!authManager.hasCalendarScope()) {
             _uiState.update { it.copy(dayPlanNeedsCalendar = true) }
             return
@@ -1298,21 +1305,29 @@ class PhoneCaptureViewModel(
         closeVoiceSheet()
         startPlanFromTranscript(
             transcript = saveAndPlanRequestText(response, LocalDate.now(), eventsOnCalendar),
-            justSaved = summary.savedTasks.toList()
+            justSaved = summary.savedTasks.toList(),
+            // The request text names the saved items, which may say "tomorrow"; it plans today.
+            targetDate = LocalDate.now()
         )
     }
 
     /** Hands spoken words to the shared planner, or first asks for calendar access. */
-    private fun startPlanFromTranscript(transcript: String, justSaved: List<ExistingTaskRef> = emptyList()) {
+    private fun startPlanFromTranscript(
+        transcript: String,
+        justSaved: List<ExistingTaskRef> = emptyList(),
+        targetDate: LocalDate? = null
+    ) {
         _uiState.update { it.copy(showDayPlanSheet = true, dayPlanNotice = null) }
         if (!authManager.hasCalendarScope()) {
             pendingPlanTranscript = transcript
             pendingPlanJustSaved = justSaved
+            pendingPlanTargetDate = targetDate
             _uiState.update { it.copy(dayPlanNeedsCalendar = true) }
             return
         }
         pendingPlanTranscript = null
         pendingPlanJustSaved = emptyList()
+        pendingPlanTargetDate = null
         _uiState.update { it.copy(dayPlanNeedsCalendar = false) }
         dayOrganizerCoordinator.generatePlan(
             transcription = transcript,
@@ -1321,17 +1336,18 @@ class PhoneCaptureViewModel(
                 _uiState.value.taskLists.map { ExistingListRef(id = it.taskList.id, title = it.taskList.title) }
             },
             // Tasks due today, and any just saved, first, so the cap cannot cut them off.
-            taskProvider = { dayPlanTaskRefs(_uiState.value.taskLists, LocalDate.now(), justSaved) },
+            taskProvider = { date -> dayPlanTaskRefs(_uiState.value.taskLists, date, justSaved) },
             // A calendar that could not be read stops the planner with a choice, not a day it takes for free.
-            eventsProvider = {
-                plannerEventLines(fetchTodayEvents().getOrElse { throw CalendarReadFailed(it) })
+            eventsProvider = { date ->
+                plannerEventLines(fetchEventsOn(date).getOrElse { throw CalendarReadFailed(it) })
             },
             selectedCalendarId = plannerCalendarId(),
-            weatherProvider = { todaysWeatherName() },
+            weatherProvider = { date -> weatherNameFor(date) },
             wakeHour = wakeHour,
             sleepHour = sleepHour,
             energyProfile = energyProfile,
-            purchaseContext = dayPlanPurchaseContext(_uiState.value.taskLists)
+            purchaseContext = dayPlanPurchaseContext(_uiState.value.taskLists),
+            targetDate = targetDate
         )
     }
 
@@ -1359,7 +1375,7 @@ class PhoneCaptureViewModel(
         if (state.showDayPlanSheet && state.dayPlanNeedsCalendar) {
             _uiState.update { it.copy(dayPlanNeedsCalendar = false) }
             val waiting = pendingPlanTranscript
-            if (waiting != null) startPlanFromTranscript(waiting, pendingPlanJustSaved) else listenForPlanRequest()
+            if (waiting != null) startPlanFromTranscript(waiting, pendingPlanJustSaved, pendingPlanTargetDate) else listenForPlanRequest()
         }
     }
 
@@ -1531,6 +1547,7 @@ class PhoneCaptureViewModel(
         returnRecognizerToVoiceParser()
         pendingPlanTranscript = null
         pendingPlanJustSaved = emptyList()
+        pendingPlanTargetDate = null
         _uiState.update { it.copy(showDayPlanSheet = false, dayPlanNeedsCalendar = false, dayPlanNotice = null) }
     }
 
@@ -1562,11 +1579,13 @@ class PhoneCaptureViewModel(
      * primary, or an empty list without calendar access. This matches the wall, which reads
      * only its selected calendar.
      */
-    private suspend fun fetchTodayEvents(): Result<List<CalendarEvent>> {
+    private suspend fun fetchTodayEvents(): Result<List<CalendarEvent>> = fetchEventsOn(LocalDate.now())
+
+    /** The events of [date] from the same calendar; the day planner reads the day it plans. */
+    private suspend fun fetchEventsOn(date: LocalDate): Result<List<CalendarEvent>> {
         if (!authManager.hasCalendarScope()) return Result.success(emptyList())
-        val today = LocalDate.now()
-        return calendarRepository.getEventsForDateRange(today, today, plannerCalendarId())
-            .map { it[today].orEmpty() }
+        return calendarRepository.getEventsForDateRange(date, date, plannerCalendarId())
+            .map { it[date].orEmpty() }
     }
 
     /** Reloads the Today tab's schedule. A failed load keeps what is showing. */

@@ -232,9 +232,12 @@ class DayOrganizerCoordinator(
     // Stored when generatePlan is called
     private var scope: CoroutineScope? = null
     private var listProvider: (() -> List<ExistingListRef>)? = null
-    private var taskProvider: (() -> List<ExistingTaskRef>)? = null
-    private var eventsProvider: (suspend () -> List<String>)? = null
-    private var weatherProvider: (suspend () -> String?)? = null
+    private var taskProvider: ((LocalDate) -> List<ExistingTaskRef>)? = null
+    private var eventsProvider: (suspend (LocalDate) -> List<String>)? = null
+    private var weatherProvider: (suspend (LocalDate) -> String?)? = null
+
+    /** A day the caller fixed, so words in the request are not read for one (see [generatePlan]). */
+    private var fixedTargetDate: LocalDate? = null
     private var selectedCalendarId: String = CalendarRepository.PRIMARY_CALENDAR_ID
     private var wakeHour: Int = 7
     private var sleepHour: Int = 23
@@ -251,7 +254,7 @@ class DayOrganizerCoordinator(
 
         /** Stands in for the event list when the person chose to plan without the calendar. */
         internal const val CALENDAR_UNKNOWN_NOTE =
-            "(The calendar could not be read, so today's existing events are unknown. Plan without assuming the day is free, and say so in the warning.)"
+            "(The calendar could not be read, so the day's existing events are unknown. Plan without assuming the day is free, and say so in the warning.)"
 
         internal const val ADJUSTMENT_LIMIT_MESSAGE = "That is as many changes as one plan takes. Accept it, or cancel and start again."
 
@@ -271,18 +274,20 @@ class DayOrganizerCoordinator(
         transcription: String,
         scope: CoroutineScope,
         listProvider: () -> List<ExistingListRef>,
-        taskProvider: () -> List<ExistingTaskRef>,
-        eventsProvider: suspend () -> List<String>,
+        taskProvider: (LocalDate) -> List<ExistingTaskRef>,
+        eventsProvider: suspend (LocalDate) -> List<String>,
         selectedCalendarId: String = CalendarRepository.PRIMARY_CALENDAR_ID,
-        weatherProvider: (suspend () -> String?)? = null,
+        weatherProvider: (suspend (LocalDate) -> String?)? = null,
         wakeHour: Int = 7,
         sleepHour: Int = 23,
         focusedListTitle: String? = null,
         energyProfile: EnergyProfile = EnergyProfile.BALANCED,
-        purchaseContext: String? = null
+        purchaseContext: String? = null,
+        targetDate: LocalDate? = null
     ) {
         if (_state.value !is DayOrganizerState.Idle) return
         this.scope = scope
+        this.fixedTargetDate = targetDate
         planWithoutCalendar = false
         this.listProvider = listProvider
         this.taskProvider = taskProvider
@@ -504,6 +509,7 @@ class DayOrganizerCoordinator(
         taskProvider = null
         eventsProvider = null
         weatherProvider = null
+        fixedTargetDate = null
         focusedListTitle = null
         energyProfile = EnergyProfile.BALANCED
         wakeHour = 7
@@ -569,6 +575,10 @@ class DayOrganizerCoordinator(
         questionAsked = false
         returnFromProcessing = null
         lastQuestion = null
+        // The day is read from the words once, here, so a retry and every later turn of this
+        // plan (answer, changes) keep it.
+        val targetDate = fixedTargetDate ?: dayPlanTargetDate(trimmed, LocalDate.now())
+        planTargetDate = targetDate
         _state.value = DayOrganizerState.Processing()
 
         parseJob = scope?.launch {
@@ -587,7 +597,7 @@ class DayOrganizerCoordinator(
                         listOf(CALENDAR_UNKNOWN_NOTE)
                     } else {
                         try {
-                            eventsProvider?.invoke() ?: emptyList()
+                            eventsProvider?.invoke(targetDate) ?: emptyList()
                         } catch (e: CalendarReadFailed) {
                             Log.w(TAG, "Calendar could not be read for the plan", e)
                             if (_state.value is DayOrganizerState.Idle) return@launch
@@ -599,9 +609,8 @@ class DayOrganizerCoordinator(
                             return@launch
                         }
                     }
-                    val tasks = taskProvider?.invoke() ?: emptyList()
-                    val weather = weatherProvider?.invoke()
-                    val targetDate = LocalDate.now()
+                    val tasks = taskProvider?.invoke(targetDate) ?: emptyList()
+                    val weather = weatherProvider?.invoke(targetDate)
 
                     val prompt: ClaudePrompt = claudeCaptureRepository.buildDayPlanClaudePrompt(
                         rawTranscription = trimmed,
@@ -621,7 +630,6 @@ class DayOrganizerCoordinator(
                     planSystemInstruction = prompt.systemInstruction
                     planCallSettings = prompt.settings
                     planKnownTasks = tasks
-                    planTargetDate = targetDate
 
                     val responseJson = withContext(Dispatchers.IO) {
                         withTimeout(CLAUDE_TIMEOUT_MS) {

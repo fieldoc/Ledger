@@ -442,7 +442,7 @@ class DayOrganizerCoordinatorTest {
 
     // ── A calendar that could not be read ─────────────────────────────
 
-    private fun DayOrganizerCoordinator.startWith(scope: CoroutineScope, events: suspend () -> List<String>) = generatePlan(
+    private fun DayOrganizerCoordinator.startWith(scope: CoroutineScope, events: suspend (LocalDate) -> List<String>) = generatePlan(
         transcription = "plan my day, some time on my car and a few chores",
         scope = scope,
         listProvider = { emptyList() },
@@ -492,6 +492,112 @@ class DayOrganizerCoordinatorTest {
         val sent = claude.requests.single().toString()
         assertTrue(sent.contains("calendar could not be read"))
         assertTrue(!sent.contains("No existing events"))
+    }
+
+    // ── Planning another day ──────────────────────────────────────────
+
+    private class Seen {
+        val taskDates = mutableListOf<LocalDate>()
+        val eventDates = mutableListOf<LocalDate>()
+        val weatherDates = mutableListOf<LocalDate>()
+    }
+
+    private fun DayOrganizerCoordinator.startWords(scope: CoroutineScope, words: String, seen: Seen, fixed: LocalDate? = null) =
+        generatePlan(
+            transcription = words,
+            scope = scope,
+            listProvider = { emptyList() },
+            taskProvider = { date -> seen.taskDates += date; emptyList() },
+            eventsProvider = { date -> seen.eventDates += date; emptyList() },
+            weatherProvider = { date -> seen.weatherDates += date; null },
+            targetDate = fixed
+        )
+
+    private fun planFor(date: LocalDate) = reply(null, true).replace("\"targetDate\":\"${LocalDate.now()}\"", "\"targetDate\":\"$date\"")
+
+    @Test
+    fun `plan my day tomorrow reads tomorrow's tasks, events and weather and plans tomorrow`() = runBlocking {
+        val tomorrow = LocalDate.now().plusDays(1)
+        val claude = FakeClaude(reply(null, true))
+        val seen = Seen()
+        val c = coordinator(claude)
+        c.startWords(this, "plan my day tomorrow", seen)
+
+        val ready = c.awaitState<DayOrganizerState.PlanReady>()
+        assertEquals(listOf(tomorrow), seen.taskDates)
+        assertEquals(listOf(tomorrow), seen.eventDates)
+        assertEquals(listOf(tomorrow), seen.weatherDates)
+        assertTrue(claude.requests.single().toString().contains("TARGET DATE: $tomorrow"))
+        assertEquals(tomorrow, ready.plan.targetDate)
+        assertTrue(ready.plan.blocks.all { it.startTime.toLocalDate() == tomorrow })
+    }
+
+    @Test
+    fun `a plain plan my day plans today`() = runBlocking {
+        val today = LocalDate.now()
+        val claude = FakeClaude(reply(null, true))
+        val seen = Seen()
+        val c = coordinator(claude)
+        c.startWords(this, "plan my day", seen)
+
+        val ready = c.awaitState<DayOrganizerState.PlanReady>()
+        assertEquals(listOf(today), seen.eventDates)
+        assertEquals(listOf(today), seen.taskDates)
+        assertEquals(today, ready.plan.targetDate)
+    }
+
+    @Test
+    fun `a model reply that names another date does not move the plan`() = runBlocking {
+        val tomorrow = LocalDate.now().plusDays(1)
+        val claude = FakeClaude(planFor(LocalDate.now().minusDays(3)))
+        val c = coordinator(claude)
+        c.startWords(this, "plan my day tomorrow", Seen())
+
+        assertEquals(tomorrow, c.awaitState<DayOrganizerState.PlanReady>().plan.targetDate)
+    }
+
+    @Test
+    fun `an answer and a change keep the day, and the system prompt stays the same`() = runBlocking {
+        val friday = LocalDate.now().plusDays(3)
+        val claude = FakeClaude(reply("Full brake job or a wash?", false), reply(null, true), reply(null, true))
+        val c = coordinator(claude)
+        c.startWords(this, "plan my day in 3 days, work on the car", Seen())
+        c.awaitState<DayOrganizerState.AwaitingAnswer>()
+
+        c.answerQuestion("a wash")
+        val afterAnswer = c.awaitState<DayOrganizerState.PlanReady>()
+        assertEquals(friday, afterAnswer.plan.targetDate)
+
+        c.adjustPlan("move the wash later")
+        withTimeout(10_000) { while (claude.requests.size < 3) delay(10) }
+        val adjusted = withTimeout(10_000) { c.state.first { it is DayOrganizerState.PlanReady && it.plan !== afterAnswer.plan } } as DayOrganizerState.PlanReady
+        assertEquals(friday, adjusted.plan.targetDate)
+        assertEquals(claude.requests[0].get("system").toString(), claude.requests[2].get("system").toString())
+    }
+
+    @Test
+    fun `Try again keeps the day`() = runBlocking {
+        val tomorrow = LocalDate.now().plusDays(1)
+        val seen = Seen()
+        val c = coordinator(FakeClaude(ClaudeError.NoNetwork("down"), reply(null, true)))
+        c.startWords(this, "plan tomorrow", seen)
+        c.awaitState<DayOrganizerState.Error>()
+
+        c.retryFailedStep()
+
+        assertEquals(tomorrow, c.awaitState<DayOrganizerState.PlanReady>().plan.targetDate)
+        assertEquals(listOf(tomorrow, tomorrow), seen.eventDates)
+    }
+
+    @Test
+    fun `a day fixed by the caller wins over words in the request`() = runBlocking {
+        val today = LocalDate.now()
+        val seen = Seen()
+        val c = coordinator(FakeClaude(reply(null, true)))
+        c.startWords(this, "Plan my day. I just saved these as tasks for today: Pack for tomorrow", seen, fixed = today)
+
+        assertEquals(today, c.awaitState<DayOrganizerState.PlanReady>().plan.targetDate)
+        assertEquals(listOf(today), seen.eventDates)
     }
 
     // ── A second click on Accept ──────────────────────────────────────

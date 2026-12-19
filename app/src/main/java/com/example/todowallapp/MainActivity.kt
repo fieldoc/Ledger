@@ -955,7 +955,9 @@ private fun WallModeContent(
             launch {
                 snapshotFlow { pagerState.targetPage }.collect { page ->
                     if (page == 1) {
-                        if (!keepCalendarDateOnArrival.getAndSet(false)) {
+                        // A plan on screen keeps the calendar on the plan's day, which may not be today.
+                        val planShowing = viewModel.dayOrganizerState.value is DayOrganizerState.PlanReady
+                        if (!keepCalendarDateOnArrival.getAndSet(false) && !planShowing) {
                             viewModel.selectCalendarDate(LocalDate.now(), reload = false)
                         }
                     } else {
