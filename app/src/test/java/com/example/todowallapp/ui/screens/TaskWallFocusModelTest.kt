@@ -82,15 +82,58 @@ class TaskWallFocusModelTest {
     }
 
     @Test
-    fun expandedFolder_addsCompletedHeaderAndCompletedTasksLast() {
-        val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2", done = true))))
+    fun foldedCompleted_hasTheCompletedHeaderButNoCompletedTasks() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2", done = true), task("3", done = true))))
 
         val nodes = buildFocusOrder(models, expandedFolderId = "a")
+
+        assertEquals(
+            listOf(FocusNodeType.FOLDER_HEADER, FocusNodeType.PENDING_PARENT, FocusNodeType.COMPLETED_HEADER),
+            nodes.drop(3).map { it.type }
+        )
+        assertEquals("completed-a", nodes.last().key)
+    }
+
+    @Test
+    fun unfoldedCompleted_addsTheHeaderThenTheCompletedTasksLast() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2", done = true))))
+
+        val nodes = buildFocusOrder(models, expandedFolderId = "a", completedOpenFolderId = "a")
 
         assertEquals(
             listOf(FocusNodeType.FOLDER_HEADER, FocusNodeType.PENDING_PARENT, FocusNodeType.COMPLETED_HEADER, FocusNodeType.COMPLETED_TASK),
             nodes.drop(3).map { it.type }
         )
+    }
+
+    @Test
+    fun completedUnfoldedForAnotherFolder_leavesThisOneFolded() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2", done = true)), list("b")))
+
+        val nodes = buildFocusOrder(models, expandedFolderId = "a", completedOpenFolderId = "b")
+
+        assertTrue(nodes.none { it.type == FocusNodeType.COMPLETED_TASK })
+        assertTrue(nodes.any { it.type == FocusNodeType.COMPLETED_HEADER })
+    }
+
+    @Test
+    fun noCompletedTasks_meansNoCompletedHeader() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2"))))
+
+        val folded = buildFocusOrder(models, expandedFolderId = "a")
+        val unfolded = buildFocusOrder(models, expandedFolderId = "a", completedOpenFolderId = "a")
+
+        assertTrue(folded.none { it.type == FocusNodeType.COMPLETED_HEADER })
+        assertTrue(unfolded.none { it.type == FocusNodeType.COMPLETED_HEADER })
+    }
+
+    @Test
+    fun aCollapsedFolder_hasNoCompletedHeader() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1", done = true))))
+
+        val nodes = buildFocusOrder(models, expandedFolderId = null, completedOpenFolderId = "a")
+
+        assertTrue(nodes.none { it.type == FocusNodeType.COMPLETED_HEADER || it.type == FocusNodeType.COMPLETED_TASK })
     }
 
     @Test
@@ -186,6 +229,72 @@ class TaskWallFocusModelTest {
         val after = order(task("1", done = true))
 
         assertEquals("folder-a", focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun completingATaskIntoAnUnfoldedSection_stillPicksTheNextOpenTask() {
+        fun unfolded(vararg tasks: Task) = buildFocusOrder(
+            buildFolderSectionModels(listOf(list("a", *tasks))),
+            expandedFolderId = "a",
+            completedOpenFolderId = "a"
+        )
+        val before = unfolded(task("1", position = "01"), task("2", position = "02"), task("9", done = true))
+        val after = unfolded(task("1", position = "01", done = true), task("2", position = "02"), task("9", done = true))
+
+        assertTrue(after.any { it.key == "task-a-1" && it.type == FocusNodeType.COMPLETED_TASK })
+        assertEquals("task-a-2", focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun completingATaskIntoAFoldedSection_picksTheNextOpenTask() {
+        // Folded: the completed task has no stop, so it simply vanishes from the order.
+        val before = order(task("1", position = "01"), task("2", position = "02"), task("9", done = true))
+        val after = order(task("1", position = "01", done = true), task("2", position = "02"), task("9", done = true))
+
+        assertTrue(after.none { it.key == "task-a-1" })
+        assertEquals("task-a-2", focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun completingTheLastOpenTaskIntoAFoldedSection_picksTheOneAboveIt() {
+        val before = order(task("1", position = "01"), task("2", position = "02"), task("9", done = true))
+        val after = order(task("1", position = "01"), task("2", position = "02", done = true), task("9", done = true))
+
+        assertEquals("task-a-1", focusKeyAfterCompletion(before, after, "task-a-2"))
+    }
+
+    @Test
+    fun completingTheOnlyOpenTaskIntoAFoldedSection_picksTheFolderHeader() {
+        val before = order(task("1"))
+        val after = order(task("1", done = true))
+
+        assertEquals("folder-a", focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun completingASubtaskIntoAFoldedSection_picksTheNextOpenTask() {
+        val before = order(task("p", position = "01"), task("c1", parentId = "p", position = "01"), task("c2", parentId = "p", position = "02"))
+        val after = order(task("p", position = "01"), task("c1", parentId = "p", position = "01", done = true), task("c2", parentId = "p", position = "02"))
+
+        assertEquals("task-a-c2", focusKeyAfterCompletion(before, after, "task-a-c1"))
+    }
+
+    @Test
+    fun aTaskThatVanishesWhenItsFolderIsNoLongerExpanded_isNotACompletion() {
+        val models = buildFolderSectionModels(listOf(list("a", task("1"), task("2", done = true)), list("b", task("3"))))
+        val before = buildFocusOrder(models, expandedFolderId = "a")
+        val after = buildFocusOrder(models, expandedFolderId = "b")
+
+        assertNull(focusKeyAfterCompletion(before, after, "task-a-1"))
+    }
+
+    @Test
+    fun aTaskThatVanishesFromAFolderWithNoCompletedTasks_isNotACompletion() {
+        // Deleted (or moved) rather than completed: no Completed row exists to have received it.
+        val before = order(task("1"), task("2"))
+        val after = order(task("2"))
+
+        assertNull(focusKeyAfterCompletion(before, after, "task-a-1"))
     }
 
     @Test

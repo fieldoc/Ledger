@@ -472,12 +472,14 @@ internal fun TaskWallScreen(
         }
     }
     var expandedFolderId by remember { mutableStateOf<String?>(null) }
+    // The folder whose completed tasks are unfolded under its Completed row, or null (folded, the
+    // default). A folder always reopens folded, so it is cleared whenever the open folder changes.
+    var completedOpenFolderId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(expandedFolderId) { completedOpenFolderId = null }
 
-    // The "Completed" divider is a plain label, so it is not an encoder stop: a detent there
-    // showed nothing on screen. Every remaining stop has a visible focused look.
-    val focusOrder = remember(sectionModels, expandedFolderId) {
-        buildFocusOrder(sectionModels, expandedFolderId)
-            .filterNot { node -> node.type == FocusNodeType.COMPLETED_HEADER }
+    // The Completed row is one encoder stop. Its completed tasks are stops only while unfolded.
+    val focusOrder = remember(sectionModels, expandedFolderId, completedOpenFolderId) {
+        buildFocusOrder(sectionModels, expandedFolderId, completedOpenFolderId)
     }
     val focusIndexByKey = remember(focusOrder) {
         buildMap(focusOrder.size) {
@@ -841,6 +843,12 @@ internal fun TaskWallScreen(
                 selectedFocusKey = focusOrder.firstOrNull { node ->
                     node.folderId == selectedNode.folderId && (node.type == FocusNodeType.PENDING_PARENT || node.type == FocusNodeType.PENDING_CHILD || node.type == FocusNodeType.COMPLETED_TASK)
                 }?.key ?: selectedNode.key
+            }
+            FocusNodeType.COMPLETED_HEADER -> {
+                // Folds or unfolds this folder's completed tasks. Focus stays on the row.
+                performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+                completedOpenFolderId =
+                    if (completedOpenFolderId == selectedNode.folderId) null else selectedNode.folderId
             }
             FocusNodeType.PENDING_PARENT -> {
                 val parentTask = selectedNode.task ?: return
@@ -1481,8 +1489,12 @@ internal fun TaskWallScreen(
                                     // click cannot land as a fresh click on whatever it focuses next
                                     // (a folder header click moves focus onto that folder's first task).
                                     cancelPendingClickJob()
-                                    clickDetector.onClickConsumed(eventTimeMs)
-                                    selectCurrent()
+                                    val tailOfEarlierClick = clickDetector.onClickConsumed(eventTimeMs)
+                                    // The Completed row folds and unfolds, so the second half of a
+                                    // double-click must not undo the first.
+                                    if (!(tailOfEarlierClick && focusedNode?.type == FocusNodeType.COMPLETED_HEADER)) {
+                                        selectCurrent()
+                                    }
                                 }
                                 true
                             }
@@ -1708,6 +1720,15 @@ internal fun TaskWallScreen(
                                     }
                                     selectedFocusKey = folderHeaderKey(model.taskList.id)
                                     performAppHaptic(view, context, AppHapticPattern.NAVIGATE)
+                                },
+                                completedOpen = model.taskList.id == completedOpenFolderId,
+                                onCompletedClick = {
+                                    wakeUp()
+                                    isViewSwitcherFocused = false
+                                    selectedFocusKey = completedHeaderKey(model.taskList.id)
+                                    performAppHaptic(view, context, AppHapticPattern.CONFIRM)
+                                    completedOpenFolderId =
+                                        if (completedOpenFolderId == model.taskList.id) null else model.taskList.id
                                 },
                                 onParentClick = { parent ->
                                     wakeUp()

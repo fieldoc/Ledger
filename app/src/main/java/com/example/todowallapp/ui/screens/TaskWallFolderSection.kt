@@ -48,9 +48,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
+import android.os.SystemClock
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -135,7 +139,10 @@ internal fun FolderSection(
     purchaseCountsByTask: Map<String, PurchaseCount> = emptyMap(),
     /** Open purchases waiting on this whole list, if any. */
     listPurchaseCount: PurchaseCount? = null,
+    /** This folder's completed tasks are unfolded under its Completed row (folded by default). */
+    completedOpen: Boolean = false,
     onHeaderClick: () -> Unit,
+    onCompletedClick: () -> Unit = {},
     onParentClick: (Task) -> Unit,
     onTaskToggle: (Task) -> Unit,
     onTaskLongClick: (Task) -> Unit = {},
@@ -145,6 +152,21 @@ internal fun FolderSection(
     val isPurchasesFolder = model.taskList.isPurchasesList()
     val listPurchaseLabel = remember(listPurchaseCount) { listPurchaseCount?.let(::purchaseLabel) }
     val colors = LocalWallColors.current
+    // Tasks that just completed while the Completed row is folded stay drawn for a moment under it,
+    // so the card can drift down and its ripple can play before the rows close up.
+    val linger = remember(folderId) { CompletionLinger() }
+    var lingerTick by remember(folderId) { mutableIntStateOf(0) }
+    val lingering = linger.refresh(
+        model = model,
+        track = isExpanded && !completedOpen,
+        nowMs = SystemClock.uptimeMillis(),
+        recomposeToken = lingerTick
+    )
+    LaunchedEffect(lingering) {
+        val due = linger.nextExpiryMs() ?: return@LaunchedEffect
+        delay((due - SystemClock.uptimeMillis()).coerceAtLeast(0L) + 20L)
+        lingerTick++
+    }
     val sectionShape = FolderSectionShape
     val headerRipple = rememberRoundedRipple(FolderHeaderShape)
     val headerKey = remember(folderId) { folderHeaderKey(folderId) }
@@ -366,11 +388,11 @@ internal fun FolderSection(
                 enter = expandVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing)),
                 exit = shrinkVertically(animationSpec = tween(FOLDER_BLOOM_MS, easing = FocusGlowEasing))
             ) {
-                // Every row (open parent, open subtask, the Completed label, completed task) is a
+                // Every row (open parent, open subtask, the Completed row, completed task) is a
                 // sibling in one keyed loop, in focus order. A task keeps its key, and so its row and
                 // its animation state, when it moves from the open rows to the completed ones, and
                 // driftPlacement glides it there instead of it jumping (drift to bottom).
-                val rows = folderRows(model, isExpanded)
+                val rows = folderRows(model, isExpanded, completedOpen, lingering)
                 // The bloom's fade, applied per draw rather than through an offscreen layer (as fadeIn did).
                 val bloomFade = bloomFadeAlpha()
                 Column(modifier = Modifier.bloomFade(bloomFade).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
@@ -390,8 +412,32 @@ internal fun FolderSection(
                                     .padding(top = gap)
                             ) {
                                 when (row) {
-                                    FolderRow.CompletedLabel -> CompletedLabelRow()
-                                    is FolderRow.TaskRow -> FolderTaskRow(
+                                    is FolderRow.CompletedHeader -> CompletedHeaderRow(
+                                        folderId = folderId,
+                                        count = row.count,
+                                        isOpen = row.isOpen,
+                                        selectedFocusKey = selectedFocusKey,
+                                        isAmbientMode = isAmbientMode,
+                                        onClick = onCompletedClick
+                                    )
+                                    is FolderRow.TaskRow -> if (row.lingering) LingerFade {
+                                        FolderTaskRow(
+                                            row = row,
+                                            folderId = folderId,
+                                            selectedFocusKey = selectedFocusKey,
+                                            isAmbientMode = isAmbientMode,
+                                            scheduledTaskIds = scheduledTaskIds,
+                                            scheduledTaskTimes = scheduledTaskTimes,
+                                            today = today,
+                                            holdProgressFraction = holdProgressFraction,
+                                            onParentClick = onParentClick,
+                                            onTaskToggle = onTaskToggle,
+                                            onTaskLongClick = onTaskLongClick,
+                                            onOpenScheduledTask = onOpenScheduledTask,
+                                            isPurchasesFolder = isPurchasesFolder,
+                                            purchaseCountsByTask = purchaseCountsByTask
+                                        )
+                                    } else FolderTaskRow(
                                         row = row,
                                         folderId = folderId,
                                         selectedFocusKey = selectedFocusKey,
@@ -426,21 +472,28 @@ private sealed interface FolderRow {
         val task: Task,
         val kind: Kind,
         /** For an open parent: its subtasks are shown under it. */
-        val showsChildren: Boolean = false
+        val showsChildren: Boolean = false,
+        /** A task that just completed under a folded Completed row, drawn briefly while it settles. */
+        val lingering: Boolean = false
     ) : FolderRow {
         enum class Kind { PENDING_PARENT, PENDING_CHILD, COMPLETED }
         override val key: String get() = task.id
         val isChild: Boolean get() = kind == Kind.PENDING_CHILD
     }
 
-    /** The plain "COMPLETED" divider. Not an encoder stop. */
-    data object CompletedLabel : FolderRow {
+    /** The "COMPLETED" row: one encoder stop that folds and unfolds the completed tasks under it. */
+    class CompletedHeader(val count: Int, val isOpen: Boolean) : FolderRow {
         // Task ids from Google never contain a space, so this cannot clash with one.
         override val key: String = "completed label"
     }
 }
 
-private fun folderRows(model: FolderSectionModel, isExpanded: Boolean): List<FolderRow> {
+private fun folderRows(
+    model: FolderSectionModel,
+    isExpanded: Boolean,
+    completedOpen: Boolean,
+    lingering: Set<String>
+): List<FolderRow> {
     val rows = mutableListOf<FolderRow>()
     model.pendingGroups.forEach { group ->
         val showChildren = isExpanded && group.children.isNotEmpty()
@@ -452,8 +505,13 @@ private fun folderRows(model: FolderSectionModel, isExpanded: Boolean): List<Fol
         }
     }
     if (model.shownCompletedTasks.isNotEmpty()) {
-        rows += FolderRow.CompletedLabel
-        model.shownCompletedTasks.forEach { rows += FolderRow.TaskRow(it, FolderRow.TaskRow.Kind.COMPLETED) }
+        rows += FolderRow.CompletedHeader(count = model.completedCount, isOpen = completedOpen)
+        model.shownCompletedTasks.forEach { task ->
+            when {
+                completedOpen -> rows += FolderRow.TaskRow(task, FolderRow.TaskRow.Kind.COMPLETED)
+                task.id in lingering -> rows += FolderRow.TaskRow(task, FolderRow.TaskRow.Kind.COMPLETED, lingering = true)
+            }
+        }
     }
     // A task listed twice (a data glitch) would give two rows one key and crash the loop.
     return rows.distinctBy { it.key }
@@ -519,13 +577,62 @@ private fun FolderTaskRow(
     }
 }
 
+/**
+ * The Completed row: thin dividers either side of "COMPLETED · 12" and a small chevron (down while
+ * folded, up while open). It is an encoder stop, and shows the same coral glow, fill and edge as a
+ * focused folder header. A click or tap folds or unfolds the completed tasks under it.
+ */
 @Composable
-private fun CompletedLabelRow() {
+private fun CompletedHeaderRow(
+    folderId: String,
+    count: Int,
+    isOpen: Boolean,
+    selectedFocusKey: State<String?>,
+    isAmbientMode: Boolean,
+    onClick: () -> Unit
+) {
     val colors = LocalWallColors.current
+    val focusKey = remember(folderId) { completedHeaderKey(folderId) }
+    val isSelected by remember(focusKey, selectedFocusKey) { derivedStateOf { selectedFocusKey.value == focusKey } }
+    val focused = isSelected && !isAmbientMode
+    // Keeps the row on screen when the encoder turns onto it, as the task rows and folder header do.
+    val focusFollow = rememberFocusFollowModifier(isFocused = isSelected)
+    val ripple = rememberRoundedRipple(CompletedRowShape)
+    val fill by animateColorAsState(
+        targetValue = if (focused) lerp(colors.surfaceCard, colors.accentPrimary, 0.06f) else Color.Transparent,
+        animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
+        label = "completedRowFill"
+    )
+    val edge by animateColorAsState(
+        targetValue = if (focused) colors.accentPrimary else Color.Transparent,
+        animationSpec = tween(durationMillis = WallAnimations.MEDIUM, easing = FocusGlowEasing),
+        label = "completedRowEdge"
+    )
+    val chevronRotation = animateFloatAsState(
+        targetValue = if (isOpen) 180f else 0f,
+        animationSpec = tween(durationMillis = FOLDER_BLOOM_MS, easing = FocusGlowEasing),
+        label = "completedChevronRotation"
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .then(focusFollow)
+            .wallFocusGlow(
+                focused = focused,
+                cornerRadius = WallShapes.LargeCornerRadius.dp,
+                spread = 10.dp
+            )
+            .drawBehind {
+                if (fill.alpha > 0f) {
+                    drawRoundRect(
+                        color = fill,
+                        cornerRadius = CornerRadius(minOf(CompletedRowRadius.toPx(), size.minDimension / 2f))
+                    )
+                }
+            }
+            .border(2.dp, edge, CompletedRowShape)
+            .clickable(interactionSource = null, indication = ripple, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         HorizontalDivider(
@@ -533,20 +640,81 @@ private fun CompletedLabelRow() {
             thickness = 1.dp,
             color = colors.dividerColor
         )
-        // A plain label, not an encoder stop: the encoder steps straight from
-        // the last open task to the first completed one.
         Text(
-            text = "COMPLETED",
+            text = "COMPLETED \u00B7 $count",
             style = MaterialTheme.typography.labelSmall,
-            color = colors.textMuted,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            color = if (focused) colors.textPrimary else colors.textMuted,
+            fontWeight = if (focused) FontWeight.SemiBold else null,
+            modifier = Modifier.padding(start = 8.dp, end = 4.dp)
         )
+        if (!isAmbientMode) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (focused) colors.accentPrimary else colors.textMuted,
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { rotationZ = chevronRotation.value }
+            )
+        }
+        Spacer(modifier = Modifier.width(4.dp))
         HorizontalDivider(
             modifier = Modifier.weight(1f),
             thickness = 1.dp,
             color = colors.dividerColor
         )
     }
+}
+
+private val CompletedRowRadius = WallShapes.LargeCornerRadius.dp
+private val CompletedRowShape = RoundedCornerShape(CompletedRowRadius)
+
+/** How long a task that just completed stays drawn under a folded Completed row. */
+private const val COMPLETION_LINGER_MS = 800L
+
+/** The last part of that time, over which the card fades out. */
+private const val COMPLETION_FADE_MS = 250L
+
+/**
+ * Remembers which tasks completed while the Completed row is folded, so their rows can stay for
+ * [COMPLETION_LINGER_MS] before closing up. A task counts only if the last composition saw it
+ * open, so opening a folder, a sync of old data or a restore never lingers anything. Plain
+ * fields, written during composition but always to the same result for the same input.
+ */
+private class CompletionLinger {
+    private val until = HashMap<String, Long>()
+    private var openIds: Set<String> = emptySet()
+
+    /** The ids to keep drawing now. [recomposeToken] only makes the caller re-read this when time passes. */
+    @Suppress("UNUSED_PARAMETER")
+    fun refresh(model: FolderSectionModel, track: Boolean, nowMs: Long, recomposeToken: Int): Set<String> {
+        val pendingNow = HashSet<String>()
+        model.pendingGroups.forEach { group ->
+            pendingNow += group.parent.id
+            group.children.forEach { pendingNow += it.id }
+        }
+        until.entries.removeAll { it.key in pendingNow || it.value <= nowMs }
+        if (track) {
+            model.shownCompletedTasks.forEach { task ->
+                if (task.id in openIds && task.id !in until) until[task.id] = nowMs + COMPLETION_LINGER_MS
+            }
+        }
+        openIds = pendingNow
+        return until.keys.toSet()
+    }
+
+    fun nextExpiryMs(): Long? = until.values.minOrNull()
+}
+
+/** Fades what it holds out over the last [COMPLETION_FADE_MS] of the linger, so the row leaves gently. */
+@Composable
+private fun LingerFade(content: @Composable () -> Unit) {
+    val alpha = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        delay(COMPLETION_LINGER_MS - COMPLETION_FADE_MS)
+        alpha.animateTo(0f, tween(COMPLETION_FADE_MS.toInt(), easing = FocusGlowEasing))
+    }
+    Box(modifier = Modifier.graphicsLayer { this.alpha = alpha.value }) { content() }
 }
 
 /** Drift to bottom (design decision 1): about 300 ms, ease-in-out. */

@@ -330,6 +330,10 @@ internal fun buildPendingTaskGroups(
  * detents away from the open list. Instead focus stays where it was in the open list: on the
  * task that took its place, or the one above it when it was last, or the folder header when
  * nothing open is left. [previous] and [current] are the focus orders before and after.
+ *
+ * While the Completed row is folded the task has no stop of its own afterwards, so it simply
+ * vanishes from [current]. That counts as a completion only while that folder is still showing
+ * its Completed row, so a task that vanished because its folder closed does not move focus.
  */
 internal fun focusKeyAfterCompletion(
     previous: List<FocusNode>,
@@ -338,8 +342,13 @@ internal fun focusKeyAfterCompletion(
 ): String? {
     val before = previous.firstOrNull { it.key == selectedKey } ?: return null
     if (before.type != FocusNodeType.PENDING_PARENT && before.type != FocusNodeType.PENDING_CHILD) return null
-    val after = current.firstOrNull { it.key == selectedKey } ?: return null
-    if (after.type != FocusNodeType.COMPLETED_TASK) return null
+    val after = current.firstOrNull { it.key == selectedKey }
+    if (after != null) {
+        if (after.type != FocusNodeType.COMPLETED_TASK) return null
+    } else {
+        val completedHeader = completedHeaderKey(before.folderId)
+        if (current.none { it.key == completedHeader }) return null
+    }
 
     val stillOpen = current
         .filter { it.type == FocusNodeType.PENDING_PARENT || it.type == FocusNodeType.PENDING_CHILD }
@@ -355,7 +364,16 @@ internal fun focusKeyAfterCompletion(
     return (next ?: above)?.key ?: folderHeaderKey(before.folderId)
 }
 
-internal fun buildFocusOrder(models: List<FolderSectionModel>, expandedFolderId: String?): List<FocusNode> {
+/**
+ * The encoder's stops, in order. An open folder with completed tasks always has one Completed
+ * row after its open tasks. Its completed tasks are stops of their own only while that folder is
+ * [completedOpenFolderId] (the user clicked the Completed row open).
+ */
+internal fun buildFocusOrder(
+    models: List<FolderSectionModel>,
+    expandedFolderId: String?,
+    completedOpenFolderId: String? = null
+): List<FocusNode> {
     val focusOrder = mutableListOf<FocusNode>()
     focusOrder += FocusNode(key = VoiceButtonKey, folderId = "", type = FocusNodeType.VOICE_BUTTON)
     focusOrder += FocusNode(key = SearchButtonKey, folderId = "", type = FocusNodeType.SEARCH_BUTTON)
@@ -372,8 +390,10 @@ internal fun buildFocusOrder(models: List<FolderSectionModel>, expandedFolderId:
             }
             if (model.shownCompletedTasks.isNotEmpty()) {
                 focusOrder += FocusNode(key = completedHeaderKey(folderId), folderId = folderId, type = FocusNodeType.COMPLETED_HEADER)
-                model.shownCompletedTasks.forEach { task ->
-                    focusOrder += FocusNode(key = taskFocusKey(folderId, task.id), folderId = folderId, type = FocusNodeType.COMPLETED_TASK, task = task)
+                if (folderId == completedOpenFolderId) {
+                    model.shownCompletedTasks.forEach { task ->
+                        focusOrder += FocusNode(key = taskFocusKey(folderId, task.id), folderId = folderId, type = FocusNodeType.COMPLETED_TASK, task = task)
+                    }
                 }
             }
         }
