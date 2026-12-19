@@ -34,6 +34,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.PLAN_ADJUST_EXAMPLES
+import com.example.todowallapp.capture.PLAN_ADJUST_HINT
+import com.example.todowallapp.capture.PLAN_ADJUST_LISTENING
 import com.example.todowallapp.capture.dayPlanTitle
 import com.example.todowallapp.capture.PlannerErrorRow
 import com.example.todowallapp.data.model.DayPlan
@@ -125,6 +128,7 @@ fun DayOrganizerOverlay(
                         canAccept = state.canAccept,
                         taskNameById = taskNameById,
                         notice = notice,
+                        isListening = isListening,
                         onAccept = onAccept,
                         onAdjust = onAdjust,
                         onCancel = onCancel,
@@ -208,6 +212,7 @@ private fun PlanPreviewContent(
     pendingRemoveIndex: Int?,
     taskNameById: Map<String, String>,
     notice: String?,
+    isListening: Boolean,
     onAccept: () -> Unit,
     onAdjust: () -> Unit,
     onCancel: () -> Unit,
@@ -310,6 +315,11 @@ private fun PlanPreviewContent(
             }
         }
 
+        // What Adjust can do: one line while Adjust has focus, the examples while the change is
+        // being heard. Nothing otherwise, so the plan stays quiet.
+        val adjustRow = blockCount + if (canAccept) 1 else 0
+        AdjustGuide(isListening = isListening, adjustFocused = focusedIndex == adjustRow)
+
         HorizontalDivider(color = colors.dividerColor)
 
         // Action bar. Accept is the one filled button; focus on it shows as a ring so it stays
@@ -408,6 +418,50 @@ private fun QuestionContent(
                     isPrimary = row == DayOrganizerState.AwaitingAnswer.ROW_ANSWER,
                     isFocused = row == focusedIndex,
                     onClick = labelAndAction.second
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Says what a spoken change can do. While it is being heard: the listening line and four examples.
+ * While Adjust only has focus: one line. Otherwise nothing.
+ */
+@Composable
+private fun AdjustGuide(isListening: Boolean, adjustFocused: Boolean) {
+    if (!isListening && !adjustFocused) return
+    val colors = LocalWallColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.xl, vertical = Spacing.m),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+    ) {
+        if (isListening) {
+            Text(
+                text = PLAN_ADJUST_LISTENING,
+                color = colors.textPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
+            )
+        }
+        Text(
+            text = PLAN_ADJUST_HINT,
+            color = colors.textSecondary,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center
+        )
+        if (isListening) {
+            Spacer(Modifier.height(Spacing.xs))
+            PLAN_ADJUST_EXAMPLES.forEach { example ->
+                Text(
+                    text = example,
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    textAlign = TextAlign.Center
                 )
             }
         }

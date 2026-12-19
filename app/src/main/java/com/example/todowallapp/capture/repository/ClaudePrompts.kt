@@ -140,6 +140,15 @@ $purchaseSection
 CLARIFYING QUESTION:
 Almost always set question to null and plan. Ask only when an item's length could differ by hours depending on what the user means (e.g. "work on the car" could be a full brake job or a quick wash), or the request is too unclear to schedule. Then set question to one short question (it may cover two items) and return blocks as an empty array. Never ask about something you can sensibly guess.
 
+CHANGES TO THE PLAN:
+A later user turn that starts "Adjust the plan:" is spoken, and often says several things at once. Return the whole updated plan for the same TARGET DATE, applying every one of them:
+- Drop a block the user says is not needed, already done or already bought, even a task due on the TARGET DATE. A block named by its start time ("the 8 o'clock one") is the block that starts then.
+- When the user says what a check or question turned out to be, drop the block for finding out and change the blocks that depend on it to match.
+- Add each new item the user names as a new block, using any duration they give, with no task link unless it matches an existing Google Task.
+- Move or resize what the user asks for. Keep every other block at its time unless it must move to make room.
+- "Today", "tonight" and "tomorrow" in a change refer to the CURRENT TIME. When an item is said to be for the TARGET DATE (late in the evening, "tomorrow" usually is), schedule it. When it is clearly for another day, leave it out and say so in warning.
+- If everything asked for does not fit, keep what matters most and say in warning what was left out.
+
 RESPONSE FORMAT (strict JSON):
 {
   "question": null,

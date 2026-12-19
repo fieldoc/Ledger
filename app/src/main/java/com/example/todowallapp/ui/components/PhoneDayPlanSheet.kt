@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import com.example.todowallapp.capture.DayOrganizerState
+import com.example.todowallapp.capture.PLAN_ADJUST_EXAMPLES
+import com.example.todowallapp.capture.PLAN_ADJUST_HINT
 import com.example.todowallapp.capture.PlanTimelineRow
 import com.example.todowallapp.capture.PlannerRetry
 import com.example.todowallapp.capture.dayPlanTitle
@@ -138,6 +140,10 @@ fun PhoneDayPlanSheet(
                         },
                         highlight = true
                     )
+                    if (organizerState is DayOrganizerState.PlanReady) {
+                        SheetBody(PLAN_ADJUST_HINT)
+                        SheetBody(PLAN_ADJUST_EXAMPLES.joinToString("\n"))
+                    }
                     WaveformVisualizer(
                         amplitudeLevel = amplitudeLevel,
                         isActive = true,
@@ -228,6 +234,7 @@ fun PhoneDayPlanSheet(
                             ButtonIcon(Icons.Outlined.Mic)
                             Text("Change something")
                         }
+                        SheetBody(PLAN_ADJUST_HINT)
                         TextButton(onClick = onCancel) { Text("Cancel") }
                     }
 
