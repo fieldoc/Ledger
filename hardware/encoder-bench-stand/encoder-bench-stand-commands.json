@@ -1,0 +1,438 @@
+{
+ "commands": [
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "deck_top_z",
+    "expression": "14",
+    "unit": "mm",
+    "comment": "top face of deck above bench"
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "deck_t",
+    "expression": "2",
+    "unit": "mm",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "wall_t",
+    "expression": "2.5",
+    "unit": "mm",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "flange_t",
+    "expression": "2.5",
+    "unit": "mm",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "lug_slot_x",
+    "expression": "3.4",
+    "unit": "mm",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "lug_slot_y",
+    "expression": "2.0",
+    "unit": "mm",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "pin_open_y",
+    "expression": "8.5",
+    "unit": "mm",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "enc_open_x",
+    "expression": "3.5",
+    "unit": "mm",
+    "comment": ""
+   }
+  },
+  {
+   "command": "parameters.add",
+   "params": {
+    "name": "sw_open_x",
+    "expression": "3.5",
+    "unit": "mm",
+    "comment": ""
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand deck",
+    "corner": [
+     -20,
+     -15,
+     "deck_top_z-deck_t"
+    ],
+    "length": "(20)-(-20)",
+    "width": "(15)-(-15)",
+    "height": "(deck_top_z)-(deck_top_z-deck_t)",
+    "operation": "new",
+    "body_name": "Encoder bench stand"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand wall +y",
+    "corner": [
+     -20,
+     "15-wall_t",
+     0
+    ],
+    "length": "(20)-(-20)",
+    "width": "(15)-(15-wall_t)",
+    "height": "(deck_top_z-deck_t)-(0)",
+    "operation": "join",
+    "body_name": "Encoder bench stand",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand wall -y",
+    "corner": [
+     -20,
+     -15,
+     0
+    ],
+    "length": "(20)-(-20)",
+    "width": "(-15+wall_t)-(-15)",
+    "height": "(deck_top_z-deck_t)-(0)",
+    "operation": "join",
+    "body_name": "Encoder bench stand",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand flange +y",
+    "corner": [
+     -20,
+     15,
+     0
+    ],
+    "length": "(20)-(-20)",
+    "width": "(23)-(15)",
+    "height": "(flange_t)-(0)",
+    "operation": "join",
+    "body_name": "Encoder bench stand",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand flange -y",
+    "corner": [
+     -20,
+     -23,
+     0
+    ],
+    "length": "(20)-(-20)",
+    "width": "(-15)-(-23)",
+    "height": "(flange_t)-(0)",
+    "operation": "join",
+    "body_name": "Encoder bench stand",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "Stand screw hole 1",
+    "base": [
+     13,
+     19.5,
+     -1
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "diameter": "3.4",
+    "height": "flange_t+2",
+    "operation": "cut",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "Stand screw hole 2",
+    "base": [
+     -13,
+     19.5,
+     -1
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "diameter": "3.4",
+    "height": "flange_t+2",
+    "operation": "cut",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "Stand screw hole 3",
+    "base": [
+     13,
+     -19.5,
+     -1
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "diameter": "3.4",
+    "height": "flange_t+2",
+    "operation": "cut",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "Stand screw hole 4",
+    "base": [
+     -13,
+     -19.5,
+     -1
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "diameter": "3.4",
+    "height": "flange_t+2",
+    "operation": "cut",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand encoder pin opening",
+    "corner": [
+     -9.25,
+     "-pin_open_y/2",
+     "deck_top_z-deck_t-1"
+    ],
+    "length": "(-9.25+enc_open_x)-(-9.25)",
+    "width": "(pin_open_y/2)-(-pin_open_y/2)",
+    "height": "(deck_top_z+1)-(deck_top_z-deck_t-1)",
+    "operation": "cut",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand switch pin opening",
+    "corner": [
+     5.25,
+     "-pin_open_y/2",
+     "deck_top_z-deck_t-1"
+    ],
+    "length": "(5.25+sw_open_x)-(5.25)",
+    "width": "(pin_open_y/2)-(-pin_open_y/2)",
+    "height": "(deck_top_z+1)-(deck_top_z-deck_t-1)",
+    "operation": "cut",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand lug slot +y",
+    "corner": [
+     "-lug_slot_x/2",
+     "5.6-lug_slot_y/2",
+     "deck_top_z-deck_t-1"
+    ],
+    "length": "(lug_slot_x/2)-(-lug_slot_x/2)",
+    "width": "(5.6+lug_slot_y/2)-(5.6-lug_slot_y/2)",
+    "height": "(deck_top_z+1)-(deck_top_z-deck_t-1)",
+    "operation": "cut",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand lug slot -y",
+    "corner": [
+     "-lug_slot_x/2",
+     "-5.6-lug_slot_y/2",
+     "deck_top_z-deck_t-1"
+    ],
+    "length": "(lug_slot_x/2)-(-lug_slot_x/2)",
+    "width": "(-5.6+lug_slot_y/2)-(-5.6-lug_slot_y/2)",
+    "height": "(deck_top_z+1)-(deck_top_z-deck_t-1)",
+    "operation": "cut",
+    "targets": [
+     "Encoder bench stand"
+    ]
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "name": "Stand flange fillet +y",
+    "body": "Encoder bench stand",
+    "edges": [
+     [
+      0,
+      15,
+      2.5
+     ]
+    ],
+    "radius": "2"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "name": "Stand flange fillet -y",
+    "body": "Encoder bench stand",
+    "edges": [
+     [
+      0,
+      -15,
+      2.5
+     ]
+    ],
+    "radius": "2"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "name": "Stand ref body",
+    "corner": [
+     -6,
+     -5.85,
+     "deck_top_z"
+    ],
+    "length": "(6)-(-6)",
+    "width": "(5.85)-(-5.85)",
+    "height": "(deck_top_z+4.5)-(deck_top_z)",
+    "operation": "new",
+    "body_name": "EC11 (reference)"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "Stand ref bushing",
+    "base": [
+     0,
+     0,
+     "deck_top_z+4.5"
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "diameter": "7",
+    "height": "7",
+    "operation": "join",
+    "targets": [
+     "EC11 (reference)"
+    ]
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "name": "Stand ref shaft",
+    "base": [
+     0,
+     0,
+     "deck_top_z+11.5"
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "diameter": "6",
+    "height": "13",
+    "operation": "join",
+    "targets": [
+     "EC11 (reference)"
+    ]
+   }
+  },
+  {
+   "command": "body.print_face",
+   "params": {
+    "body": "Encoder bench stand",
+    "point": [
+     -18,
+     19,
+     0
+    ]
+   }
+  }
+ ]
+}
